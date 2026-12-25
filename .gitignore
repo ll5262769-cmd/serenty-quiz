@@ -9,3 +9,4 @@ shells/android-webview/app/build/
 shells/android-webview/local.properties
 .DS_Store
 Thumbs.db
+dist/release/

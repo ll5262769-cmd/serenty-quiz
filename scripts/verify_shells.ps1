@@ -4,7 +4,7 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
+$projRoot = Split-Path -Parent $PSScriptRoot
 $pwaDir = Join-Path $projRoot 'dist\pwa'
 $shotsDir = Join-Path $projRoot 'shots'
 $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
@@ -383,19 +383,23 @@ try {
   $hasAndroidX = $gProps -match 'android\.useAndroidX=true'
 
   # Validate ZIP archives have POSIX forward slashes & expected roots
-  $pwaZip = [System.IO.Compression.ZipFile]::OpenRead('G:\我的云端硬盘\Serenty_iPhone_PWA离线包.zip')
+  $pwaZipPath = Join-Path $projRoot 'dist\release\Serenty_iPhone_PWA离线包.zip'
+  $srcZipPath = Join-Path $projRoot 'dist\release\Serenty_三端源码与云端打包工程.zip'
+  if (-not (Test-Path -LiteralPath $pwaZipPath)) { $pwaZipPath = 'G:\我的云端硬盘\Serenty_iPhone_PWA离线包.zip' }
+  if (-not (Test-Path -LiteralPath $srcZipPath)) { $srcZipPath = 'G:\我的云端硬盘\Serenty_三端源码与云端打包工程.zip' }
+  $pwaZip = [System.IO.Compression.ZipFile]::OpenRead($pwaZipPath)
   $pwaEntries = @($pwaZip.Entries | ForEach-Object { $_.FullName })
   $pwaZip.Dispose()
   $pwaZipOk = ($pwaEntries -contains 'index.html') -and ($pwaEntries -contains 'manifest.webmanifest') -and ($pwaEntries -contains 'sw.js') -and (-not ($pwaEntries | Where-Object { $_ -match '\\' }))
 
-  $srcZip = [System.IO.Compression.ZipFile]::OpenRead('G:\我的云端硬盘\Serenty_三端源码与云端打包工程.zip')
+  $srcZip = [System.IO.Compression.ZipFile]::OpenRead($srcZipPath)
   $srcEntries = @($srcZip.Entries | ForEach-Object { $_.FullName })
   $srcZip.Dispose()
   $srcZipOk = ($srcEntries -contains '.github/workflows/build-three-platforms.yml') -and ($srcEntries -contains 'shells/desktop-tauri/src-tauri/src/lib.rs') -and ($srcEntries -contains 'shells/android-webview/app/src/main/java/com/serenty/app/MainActivity.kt') -and (-not ($srcEntries | Where-Object { $_ -match '\\' }))
 
   # Scan all source/config/output text for forbidden brand names & legacy Google icon hexes
   $scanPaths = @(
-    'G:\我的云端硬盘\Serenty_三合一专业课刷题.html',
+    (Join-Path $projRoot 'dist\Serenty_三合一专业课刷题.html'),
     (Join-Path $pwaDir 'index.html'),
     (Join-Path $pwaDir 'sw.js'),
     (Join-Path $pwaDir 'manifest.webmanifest'),

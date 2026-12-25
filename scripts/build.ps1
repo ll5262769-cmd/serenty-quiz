@@ -5,7 +5,9 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
+$projRoot = Split-Path -Parent $PSScriptRoot
+$releaseDir = Join-Path $projRoot 'dist\release'
+New-Item -ItemType Directory -Force $releaseDir | Out-Null
 $css = [System.IO.File]::ReadAllText((Join-Path $projRoot 'src\styles\app.css'), $utf8NoBom)
 
 $courseIds = @('hvi-2026', 'ps-2026', 'em-2026')
@@ -262,14 +264,10 @@ $distDir = Join-Path $projRoot 'dist'
 New-Item -ItemType Directory -Force $distDir | Out-Null
 
 $outDistSerenty = Join-Path $distDir 'Serenty_三合一专业课刷题.html'
-$outDriveSerenty = 'G:\我的云端硬盘\Serenty_三合一专业课刷题.html'
 $outDistLegacy = Join-Path $distDir '三合一专业课_考前交互刷题版.html'
-$outDriveLegacy = 'G:\我的云端硬盘\三合一专业课_考前交互刷题版.html'
 
 [System.IO.File]::WriteAllText($outDistSerenty, $singleHtml, $utf8NoBom)
-[System.IO.File]::WriteAllText($outDriveSerenty, $singleHtml, $utf8NoBom)
 [System.IO.File]::WriteAllText($outDistLegacy, $singleHtml, $utf8NoBom)
-[System.IO.File]::WriteAllText($outDriveLegacy, $singleHtml, $utf8NoBom)
 
 # 2. Windows Tauri 2 frontend bundle
 $tauriFrontDir = Join-Path $projRoot 'shells\desktop-tauri\frontend'
@@ -416,23 +414,36 @@ $headersTxt = @"
 "@
 [System.IO.File]::WriteAllText((Join-Path $pwaDir '_headers'), $headersTxt, $utf8NoBom)
 
-# 5. Package clean POSIX ZIP archives to Google Drive + Guide copy
-$pwaZip = 'G:\我的云端硬盘\Serenty_iPhone_PWA离线包.zip'
+# 5. Package clean POSIX ZIP archives + guide copy under dist\release
+$pwaZip = Join-Path $releaseDir 'Serenty_iPhone_PWA离线包.zip'
 New-PosixZip $pwaDir $pwaZip $null
 
-$srcZip = 'G:\我的云端硬盘\Serenty_三端源码与云端打包工程.zip'
+$srcZip = Join-Path $releaseDir 'Serenty_三端源码与云端打包工程.zip'
 New-PosixZip $projRoot $srcZip {
   param($rel)
+  if ($rel -match '^\.git/') { return $true }
   if ($rel -match '^shots/') { return $true }
   if ($rel -match '^dist/[^/]+\.html$') { return $true }
+  if ($rel -match '^dist/release/') { return $true }
   if ($rel -match 'target/|build/|\.gradle/') { return $true }
   if ($rel -match '\.tmp$|\.log$') { return $true }
   return $false
 }
 
-Copy-Item -LiteralPath (Join-Path $projRoot 'README_三端打包与使用指南.md') -Destination 'G:\我的云端硬盘\Serenty_三端安装与使用指南.md' -Force
+$guideOut = Join-Path $releaseDir 'Serenty_三端安装与使用指南.md'
+Copy-Item -LiteralPath (Join-Path $projRoot 'README_三端打包与使用指南.md') -Destination $guideOut -Force
 
-$fiHtml = Get-Item -LiteralPath $outDriveSerenty
+# Optional: keep the original Google Drive handoff folder in sync when mounted.
+$driveDir = 'G:\我的云端硬盘'
+if (Test-Path -LiteralPath $driveDir) {
+  Copy-Item -LiteralPath $outDistSerenty -Destination (Join-Path $driveDir 'Serenty_三合一专业课刷题.html') -Force
+  Copy-Item -LiteralPath $outDistLegacy -Destination (Join-Path $driveDir '三合一专业课_考前交互刷题版.html') -Force
+  Copy-Item -LiteralPath $pwaZip -Destination $driveDir -Force
+  Copy-Item -LiteralPath $srcZip -Destination $driveDir -Force
+  Copy-Item -LiteralPath $guideOut -Destination $driveDir -Force
+}
+
+$fiHtml = Get-Item -LiteralPath $outDistSerenty
 $fiPwaZip = Get-Item -LiteralPath $pwaZip
 $fiSrcZip = Get-Item -LiteralPath $srcZip
 Write-Output ("BUILD OK! Single HTML: {0:N0} bytes ({1:N2} MB)" -f $fiHtml.Length, ($fiHtml.Length / 1MB))
