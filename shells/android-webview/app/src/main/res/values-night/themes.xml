@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Serenty" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowBackground">#1F1E1D</item>
+        <item name="android:statusBarColor">#1F1E1D</item>
+        <item name="android:navigationBarColor">#1F1E1D</item>
+    </style>
+</resources>

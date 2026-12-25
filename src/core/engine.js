@@ -1,0 +1,375 @@
+(function (global) {
+  'use strict';
+  const UQ = (global.UQ = global.UQ || {});
+
+  const DISP_KEYS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+
+  function shuffleArr(arr) {
+    const res = arr.slice();
+    for (let i = res.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const t = res[i]; res[i] = res[j]; res[j] = t;
+    }
+    return res;
+  }
+
+  function shuffleDifferent(arr) {
+    if (!arr || arr.length <= 1) return (arr || []).slice();
+    for (let k = 0; k < 8; k++) {
+      const res = shuffleArr(arr);
+      for (let i = 0; i < arr.length; i++) {
+        if (res[i] !== arr[i]) return res;
+      }
+    }
+    const res = arr.slice();
+    const t = res[0]; res[0] = res[1]; res[1] = t;
+    return res;
+  }
+
+  function indexCourse(pack) {
+    const qMap = new Map();
+    const topicMap = new Map();
+    const groupMap = new Map();
+    const metaTabs = (pack.courseMeta && Array.isArray(pack.courseMeta.tabs) && pack.courseMeta.tabs.length > 0)
+      ? pack.courseMeta.tabs
+      : null;
+
+    ((pack.courseMeta && pack.courseMeta.groups) || []).forEach(g => groupMap.set(g.id, g));
+    ((pack.courseMeta && pack.courseMeta.topics) || []).forEach(t => topicMap.set(t.id, t));
+
+    const kindSet = new Set();
+    (pack.questions || []).forEach(q => {
+      qMap.set(q.id, q);
+      kindSet.add(q.kind);
+    });
+
+    let tabs;
+    if (metaTabs) {
+      tabs = metaTabs.map(t => ({
+        id: t.id,
+        label: t.label,
+        kinds: Array.isArray(t.kinds) ? t.kinds : []
+      }));
+    } else {
+      tabs = [];
+      if (kindSet.has('single') || kindSet.has('multi')) tabs.push({ id: 'exam', label: '选择题', kinds: ['single', 'multi'] });
+      if (kindSet.has('judge')) tabs.push({ id: 'judge', label: '判断题', kinds: ['judge'] });
+      if (kindSet.has('cloze')) tabs.push({ id: 'cloze', label: '填空题', kinds: ['cloze'] });
+      if (kindSet.has('flashcard')) tabs.push({ id: 'bank', label: '抽背库', kinds: ['flashcard'] });
+      if (kindSet.has('calc')) tabs.push({ id: 'major', label: '简答计算', kinds: ['calc'] });
+    }
+
+    const byTab = {};
+    const kindToTab = new Map();
+    const searchIndex = new Map();
+    const strip = UQ.sanitizer.stripHtml;
+    tabs.forEach(t => {
+      byTab[t.id] = [];
+      t.kinds.forEach(k => kindToTab.set(k, t.id));
+    });
+    (pack.questions || []).forEach(q => {
+      const tid = kindToTab.get(q.kind);
+      if (tid && byTab[tid]) byTab[tid].push(q.id);
+      const optsText = (q.options || []).map(o => strip(o.html) + ' ' + strip(o.note || '')).join(' ');
+      const teachText = q.expTeach
+        ? [q.expTeach.intuition, q.expTeach.derivation, q.expTeach.pitfall].join(' ')
+        : '';
+      const blanksText = Array.isArray(q.blanks) ? q.blanks.map(b => (b.accept || []).join(' ')).join(' ') : '';
+      const stepsText = Array.isArray(q.steps) ? q.steps.map(s => (s.title || '') + ' ' + strip(s.content || '')).join(' ') : '';
+      const hay = strip([q.stem, optsText, q.expBrief, q.answerHtml, teachText, blanksText, stepsText, q.source, q.num].join(' '));
+      searchIndex.set(q.id, { hay, hayLower: hay.toLowerCase(), title: strip(q.stem).slice(0, 62) });
+    });
+
+    return { pack, qMap, topicMap, groupMap, tabs, byTab, kindToTab, searchIndex, total: qMap.size };
+  }
+
+  function getOptOrder(q, progress) {
+    const orig = (q.options || []).map(o => o.key);
+    if (q.allowOptionShuffle === false) return orig;
+    const saved = progress && progress.optOrder && progress.optOrder[q.id];
+    if (Array.isArray(saved) && saved.length === orig.length && orig.every(k => saved.includes(k))) {
+      return saved;
+    }
+    return orig;
+  }
+
+  function resolveOptPlaceholders(html, q, optOrder) {
+    if (!html || typeof html !== 'string' || html.indexOf('{{opt:') === -1) return html || '';
+    const map = {};
+    (optOrder || []).forEach((origKey, idx) => {
+      map[origKey] = DISP_KEYS[idx] || origKey;
+    });
+    return html.replace(/\{\{opt:([A-H])\}\}/g, (_, k) => map[k] || k);
+  }
+
+  function formatDispAnswer(q, keys, optOrder) {
+    const list = Array.isArray(keys) ? keys : (keys ? [String(keys)] : []);
+    const disp = [];
+    (optOrder || []).forEach((origKey, idx) => {
+      if (list.includes(origKey)) disp.push(DISP_KEYS[idx] || origKey);
+    });
+    return disp.sort().join('');
+  }
+
+  function evaluateAnswer(idx, q, rec, isOk, choice, opts) {
+    const now = (opts && opts.now) || Date.now();
+    const cooldownMs = ((opts && opts.cooldownSec) !== undefined ? opts.cooldownSec : 600) * 1000;
+    const streakEnabled = !opts || opts.streakEnabled !== false;
+    const streakTarget = Math.max(1, (opts && opts.streakTarget) || 2);
+    const inRetestRound = !!(opts && opts.inRetestRound);
+
+    const next = Object.assign({}, UQ.merge.normRec(rec));
+    const wasInWrongBook = next.inWrongBook;
+    next.choice = choice;
+    next.updatedAt = now;
+
+    let feedback = { movedOut: false, antiFakeBlocked: false, streakNow: next.streak };
+
+    if (isOk) {
+      next.status = 'correct';
+      if (wasInWrongBook) {
+        if (!streakEnabled) {
+          next.inWrongBook = false;
+          next.wrongBookUpdatedAt = now;
+          next.streak = streakTarget;
+          feedback.movedOut = true;
+        } else {
+          const refTime = Math.max(next.lastWrongAt || 0, next.lastValidCorrectAt || 0);
+          const cooled = (now - refTime) >= cooldownMs;
+          if (inRetestRound || cooled || refTime === 0) {
+            next.streak = (next.streak || 0) + 1;
+            next.lastValidCorrectAt = now;
+            if (next.streak >= streakTarget) {
+              next.inWrongBook = false;
+              next.wrongBookUpdatedAt = now;
+              feedback.movedOut = true;
+            }
+          } else {
+            // Cooldown anti-fake protection: do NOT increment streak
+            feedback.antiFakeBlocked = true;
+          }
+        }
+      } else {
+        next.streak = Math.max(next.streak || 0, 1);
+        next.lastValidCorrectAt = now;
+      }
+      feedback.streakNow = next.streak;
+    } else {
+      next.status = 'wrong';
+      next.wrongCount = (next.wrongCount || 0) + 1;
+      next.lastWrongAt = now;
+      next.streak = 0;
+      next.inWrongBook = true;
+      next.wrongBookUpdatedAt = now;
+      feedback.streakNow = 0;
+    }
+    return { record: next, feedback };
+  }
+
+  function computeTopicDiagnostics(idx, progress) {
+    const recs = (progress && progress.records) || {};
+    const stats = [];
+    ((idx.pack.courseMeta && idx.pack.courseMeta.topics) || []).forEach(topic => {
+      let total = 0, done = 0, ok = 0, wrong = 0;
+      idx.qMap.forEach(q => {
+        if (q.topicId !== topic.id) return;
+        total++;
+        const r = recs[q.id];
+        if (!r) return;
+        if (q.kind === 'flashcard' || q.kind === 'calc' || q.kind === 'cloze') {
+          if (r.inWrongBook) { done++; wrong++; }
+          else if (r.status === 'mastered') { done++; ok++; }
+        } else {
+          if (r.status === 'correct') { done++; ok++; }
+          else if (r.status === 'wrong') { done++; wrong++; }
+        }
+      });
+      const acc = done > 0 ? Math.round((ok / done) * 100) : null;
+      stats.push({
+        topicId: topic.id,
+        name: topic.name,
+        shortName: topic.shortName || topic.name,
+        groupId: topic.groupId || '',
+        total, done, ok, wrong, acc,
+        isWeak: acc !== null && acc < 75
+      });
+    });
+
+    const ranked = stats
+      .filter(s => s.done >= 1 && s.acc !== null && s.acc < 85)
+      .sort((a, b) => a.acc - b.acc || b.wrong - a.wrong);
+    const weakestIds = new Set(ranked.slice(0, 2).map(s => s.topicId));
+    stats.forEach(s => { s.isTopWeak = weakestIds.has(s.topicId); });
+    return { stats, weakest: ranked.slice(0, 2) };
+  }
+
+  function buildMockPaper(idx, presetId) {
+    const presets = (idx.pack.courseMeta && idx.pack.courseMeta.mockPresets) || [];
+    const preset = presets.find(p => p.id === presetId) || presets[0] || {
+      id: 'default25',
+      name: '25 题仿真模考',
+      durationMin: 30,
+      poolGroupIds: [],
+      rules: [{ kind: 'single', count: 20, score: 2 }, { kind: 'multi', count: 5, score: 2 }]
+    };
+    const poolSet = Array.isArray(preset.poolGroupIds) && preset.poolGroupIds.length > 0
+      ? new Set(preset.poolGroupIds) : null;
+
+    const picked = [];
+    const used = new Set();
+    let maxScore = 0;
+
+    (preset.rules || []).forEach(rule => {
+      const cands = [];
+      idx.qMap.forEach(q => {
+        if (q.kind !== rule.kind) return;
+        if (poolSet && !poolSet.has(q.groupId)) return;
+        if (!used.has(q.id)) cands.push(q.id);
+      });
+      const take = shuffleArr(cands).slice(0, Math.min(rule.count, cands.length));
+      take.forEach(id => {
+        used.add(id);
+        picked.push({ id, score: Number(rule.score) || 2 });
+        maxScore += Number(rule.score) || 2;
+      });
+    });
+
+    return {
+      preset,
+      items: picked,
+      maxScore,
+      durationSec: (Number(preset.durationMin) || 30) * 60,
+      startedAt: Date.now()
+    };
+  }
+
+  function globalSearch(idx, progress, query, limit) {
+    const kw = String(query || '').trim().toLowerCase();
+    if (!kw) return { questions: [], cheatHits: [] };
+    const strip = UQ.sanitizer.stripHtml;
+    const recs = (progress && progress.records) || {};
+    const maxN = limit || 60;
+    const qHits = [];
+
+    idx.qMap.forEach(q => {
+      if (qHits.length >= maxN) return;
+      const pre = idx.searchIndex && idx.searchIndex.get(q.id);
+      const noteText = (recs[q.id] && recs[q.id].note) || '';
+      let hay = pre ? pre.hay : '';
+      let hayLower = pre ? pre.hayLower : '';
+      if (noteText) {
+        hay = hay + ' ' + noteText;
+        hayLower = hayLower + ' ' + noteText.toLowerCase();
+      }
+      const pos = hayLower.indexOf(kw);
+      if (pos >= 0) {
+        const snippetStart = Math.max(0, pos - 18);
+        const snippet = hay.slice(snippetStart, Math.min(hay.length, pos + kw.length + 34));
+        const t = idx.topicMap.get(q.topicId);
+        qHits.push({
+          id: q.id,
+          kind: q.kind,
+          num: q.num || q.id,
+          source: q.source || '',
+          topicName: t ? (t.shortName || t.name) : '',
+          title: pre ? pre.title : strip(q.stem).slice(0, 62),
+          snippet: (snippetStart > 0 ? '…' : '') + snippet + (pos + kw.length + 34 < hay.length ? '…' : '')
+        });
+      }
+    });
+
+    const cheatHits = [];
+    (idx.pack.cheatSheets || []).forEach(cs => {
+      (cs.blocks || []).forEach(b => {
+        if (b.type === 'list' && Array.isArray(b.items)) {
+          b.items.forEach(it => {
+            const plain = strip(it);
+            if (plain.toLowerCase().indexOf(kw) >= 0) {
+              cheatHits.push({ sheetTitle: cs.title, text: plain.slice(0, 110) });
+            }
+          });
+        } else if (b.type === 'table' && Array.isArray(b.rows)) {
+          b.rows.forEach(row => {
+            const plain = row.map(c => strip(c)).join(' → ');
+            if (plain.toLowerCase().indexOf(kw) >= 0) {
+              cheatHits.push({ sheetTitle: cs.title, text: plain.slice(0, 110) });
+            }
+          });
+        }
+      });
+    });
+
+    return { questions: qHits, cheatHits };
+  }
+
+  function highlightText(plain, kw) {
+    const safe = UQ.sanitizer.escapeHtml(plain);
+    const q = String(kw || '').trim();
+    if (!q) return safe;
+    const escQ = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return safe.replace(new RegExp('(' + escQ + ')', 'gi'), '<mark class="hl">$1</mark>');
+  }
+
+  function getWrongBookIds(idx, progress, filterKind, pinStubborn) {
+    const recs = (progress && progress.records) || {};
+    const out = [];
+    idx.qMap.forEach(q => {
+      const r = recs[q.id];
+      if (!r || !r.inWrongBook) return;
+      if (filterKind === 'choice' && !(q.kind === 'single' || q.kind === 'multi')) return;
+      if (filterKind === 'judge' && q.kind !== 'judge') return;
+      if (filterKind === 'bank' && !['flashcard', 'calc', 'cloze'].includes(q.kind)) return;
+      out.push({ id: q.id, wrongCount: Number(r.wrongCount) || 1, lastWrongAt: Number(r.lastWrongAt) || 0 });
+    });
+    if (pinStubborn) {
+      out.sort((a, b) => b.wrongCount - a.wrongCount || b.lastWrongAt - a.lastWrongAt);
+    } else {
+      out.sort((a, b) => b.lastWrongAt - a.lastWrongAt);
+    }
+    return out.map(x => x.id);
+  }
+
+  function computeOverallStats(idx, progress) {
+    const recs = (progress && progress.records) || {};
+    let done = 0, objDone = 0, objOk = 0, mastered = 0, wrongBook = 0, starred = 0;
+    idx.qMap.forEach(q => {
+      const r = recs[q.id];
+      if (!r) return;
+      if (r.inWrongBook) wrongBook++;
+      if (r.starred) starred++;
+      if (q.kind === 'flashcard' || q.kind === 'calc' || q.kind === 'cloze') {
+        if (r.status === 'mastered') { mastered++; done++; }
+      } else {
+        if (r.status === 'correct') { objDone++; objOk++; done++; }
+        else if (r.status === 'wrong') { objDone++; done++; }
+      }
+    });
+    return {
+      total: idx.total,
+      done,
+      pct: idx.total > 0 ? Math.min(100, Math.round((done / idx.total) * 100)) : 0,
+      objDone,
+      objAcc: objDone > 0 ? Math.round((objOk / objDone) * 100) : null,
+      mastered,
+      wrongBook,
+      starred
+    };
+  }
+
+  UQ.engine = {
+    DISP_KEYS,
+    shuffleArr,
+    shuffleDifferent,
+    indexCourse,
+    getOptOrder,
+    resolveOptPlaceholders,
+    formatDispAnswer,
+    evaluateAnswer,
+    computeTopicDiagnostics,
+    buildMockPaper,
+    globalSearch,
+    highlightText,
+    getWrongBookIds,
+    computeOverallStats
+  };
+})(window);

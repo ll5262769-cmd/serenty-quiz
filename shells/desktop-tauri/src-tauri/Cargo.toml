@@ -1,0 +1,19 @@
+[package]
+name = "serenty"
+version = "1.0.0"
+description = "Serenty offline multi-course quiz desktop app"
+authors = ["Serenty"]
+edition = "2021"
+
+[lib]
+name = "serenty_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["image-png"] }
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

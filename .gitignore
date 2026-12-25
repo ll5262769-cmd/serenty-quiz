@@ -1,0 +1,11 @@
+shots/
+*.log
+*.tmp
+shells/desktop-tauri/src-tauri/target/
+shells/desktop-tauri/src-tauri/gen/
+shells/android-webview/.gradle/
+shells/android-webview/build/
+shells/android-webview/app/build/
+shells/android-webview/local.properties
+.DS_Store
+Thumbs.db

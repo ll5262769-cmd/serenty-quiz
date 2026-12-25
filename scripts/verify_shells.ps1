@@ -1,0 +1,439 @@
+﻿$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+
+$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
+$pwaDir = Join-Path $projRoot 'dist\pwa'
+$shotsDir = Join-Path $projRoot 'shots'
+$chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+New-Item -ItemType Directory -Force $shotsDir | Out-Null
+
+$failed = 0
+function Check([string]$name, [bool]$ok, [string]$detail) {
+  if ($ok) { Write-Host "[PASS] $name  $detail" -ForegroundColor Green }
+  else { Write-Host "[FAIL] $name  $detail" -ForegroundColor Red; $script:failed++ }
+}
+
+# ===== Start lightweight local HTTP server on 127.0.0.1 for PWA Service Worker test =====
+$tcp = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+$tcp.Start()
+$httpPort = $tcp.LocalEndpoint.Port
+$tcp.Stop()
+$prefix = "http://127.0.0.1:$httpPort/"
+
+$serverScript = {
+  param($rootDir, $urlPrefix)
+  $listener = New-Object System.Net.HttpListener
+  $listener.Prefixes.Add($urlPrefix)
+  $listener.Start()
+  $mime = @{
+    '.html'        = 'text/html; charset=utf-8'
+    '.js'          = 'application/javascript; charset=utf-8'
+    '.webmanifest' = 'application/manifest+json; charset=utf-8'
+    '.json'        = 'application/json; charset=utf-8'
+    '.png'         = 'image/png'
+    '.ico'         = 'image/x-icon'
+    '.svg'         = 'image/svg+xml'
+  }
+  try {
+    while ($listener.IsListening) {
+      $ctx = $listener.GetContext()
+      $reqPath = $ctx.Request.Url.AbsolutePath.TrimStart('/')
+      if ([string]::IsNullOrEmpty($reqPath)) { $reqPath = 'index.html' }
+      if ($reqPath -eq '__stop__') {
+        $ctx.Response.StatusCode = 200
+        $ctx.Response.Close()
+        break
+      }
+      $fullPath = [System.IO.Path]::Combine($rootDir, ($reqPath -replace '/', '\'))
+      if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) {
+        $ctx.Response.StatusCode = 404
+        $ctx.Response.Close()
+        continue
+      }
+      $ext = [System.IO.Path]::GetExtension($fullPath).ToLowerInvariant()
+      $ct = if ($mime.ContainsKey($ext)) { $mime[$ext] } else { 'application/octet-stream' }
+      $bytes = [System.IO.File]::ReadAllBytes($fullPath)
+      $ctx.Response.StatusCode = 200
+      $ctx.Response.ContentType = $ct
+      $ctx.Response.ContentLength64 = $bytes.Length
+      if ($reqPath -eq 'sw.js') { $ctx.Response.AddHeader('Cache-Control', 'no-cache') }
+      $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+      $ctx.Response.Close()
+    }
+  } finally {
+    try { $listener.Stop(); $listener.Close() } catch {}
+  }
+}
+
+$psServer = [powershell]::Create().AddScript($serverScript).AddArgument($pwaDir).AddArgument($prefix)
+$serverAsync = $psServer.BeginInvoke()
+Start-Sleep -Milliseconds 500
+
+$tcp2 = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+$tcp2.Start()
+$cdpPort = $tcp2.LocalEndpoint.Port
+$tcp2.Stop()
+$tcp3 = New-Object System.Net.Sockets.TcpListener([System.Net.IPAddress]::Loopback, 0)
+$tcp3.Start()
+$androidCdpPort = $tcp3.LocalEndpoint.Port
+$tcp3.Stop()
+$userData = Join-Path $env:TEMP ("serenty_shells_" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force $userData | Out-Null
+$proc = Start-Process -FilePath $chrome -ArgumentList @(
+  '--headless=new', '--disable-gpu', "--remote-debugging-port=$cdpPort",
+  "--user-data-dir=$userData", '--no-first-run', '--no-default-browser-check',
+  '--window-size=390,844', $prefix
+) -PassThru
+
+$wsUrl = $null
+for ($i = 0; $i -lt 40; $i++) {
+  Start-Sleep -Milliseconds 250
+  try {
+    $tabs = Invoke-RestMethod "http://127.0.0.1:$cdpPort/json/list" -TimeoutSec 2
+    $page = $tabs | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
+    if ($page -and $page.webSocketDebuggerUrl) { $wsUrl = $page.webSocketDebuggerUrl; break }
+  } catch {}
+}
+if (-not $wsUrl) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue; throw 'Failed to connect CDP' }
+
+$ws = New-Object System.Net.WebSockets.ClientWebSocket
+$ct = [System.Threading.CancellationToken]::None
+$null = $ws.ConnectAsync([Uri]$wsUrl, $ct).GetAwaiter().GetResult()
+$script:cmdId = 0
+
+function Send-Cdp([string]$method, [hashtable]$params = @{}) {
+  $script:cmdId++
+  $id = $script:cmdId
+  $payload = @{ id = $id; method = $method; params = $params } | ConvertTo-Json -Depth 10 -Compress
+  $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+  $null = $ws.SendAsync((New-Object System.ArraySegment[byte]($bytes, 0, $bytes.Length)), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $ct).GetAwaiter().GetResult()
+  $buf = New-Object byte[] 65536
+  while ($true) {
+    $ms = New-Object System.IO.MemoryStream
+    do {
+      $res = $ws.ReceiveAsync((New-Object System.ArraySegment[byte]($buf, 0, $buf.Length)), $ct).GetAwaiter().GetResult()
+      $ms.Write($buf, 0, $res.Count)
+    } while (-not $res.EndOfMessage)
+    $obj = [System.Text.Encoding]::UTF8.GetString($ms.ToArray()) | ConvertFrom-Json
+    if ($obj.id -eq $id) {
+      if ($obj.error) { throw "CDP error ($method): $($obj.error.message)" }
+      return $obj.result
+    }
+  }
+}
+
+function Eval-Js([string]$expr) {
+  $r = Send-Cdp 'Runtime.evaluate' @{ expression = $expr; returnByValue = $true; awaitPromise = $true }
+  if ($r.exceptionDetails) { throw "JS Exception: $($r.exceptionDetails.text) | $($r.exceptionDetails.exception.description)" }
+  return $r.result.value
+}
+
+try {
+  $null = Send-Cdp 'Page.enable'
+  $null = Send-Cdp 'Runtime.enable'
+  $null = Send-Cdp 'Network.enable'
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 390; height = 844; deviceScaleFactor = 2; mobile = $true }
+  Start-Sleep -Milliseconds 1200
+
+  # S1: PWA manifest & 8 dual-theme icons (Light A + Dark B) HTTP 200 + decoded
+  $s1 = Eval-Js @'
+(async function(){
+  const mr = await fetch('./manifest.webmanifest');
+  const m = await mr.json();
+  const iconUrls = [
+    './icons/apple-touch-icon-180.png',
+    './icons/icon-192.png',
+    './icons/icon-512.png',
+    './icons/icon-512-maskable.png',
+    './icons/apple-touch-icon-180-dark.png',
+    './icons/icon-192-dark.png',
+    './icons/icon-512-dark.png',
+    './icons/icon-512-maskable-dark.png'
+  ];
+  const decoded = await Promise.all(iconUrls.map(u => new Promise(res => {
+    const im = new Image();
+    im.onload = () => res({ u, w: im.naturalWidth, h: im.naturalHeight });
+    im.onerror = () => res({ u, w: 0, h: 0 });
+    im.src = u;
+  })));
+  const bad = decoded.filter(x => x.w <= 0).map(x => x.u);
+  return JSON.stringify({ status: mr.status, name: m.name, display: m.display, iconCount: decoded.length, bad });
+})()
+'@ | ConvertFrom-Json
+  Check 'S1. PWA manifest & 8 dual-theme icons HTTP 200 + valid PNG' ($s1.status -eq 200 -and $s1.name -eq 'Serenty' -and $s1.display -eq 'standalone' -and $s1.iconCount -eq 8 -and $s1.bad.Count -eq 0) ($s1 | ConvertTo-Json -Compress)
+
+  # S2: Service Worker activated & precached
+  $s2 = Eval-Js @'
+(async function(){
+  const reg = await navigator.serviceWorker.ready;
+  await new Promise(r => setTimeout(r, 400));
+  const keys = await caches.keys();
+  const serentyKey = keys.find(k => k.startsWith('serenty-pwa-v1-')) || '';
+  let cachedPaths = [];
+  if (serentyKey) {
+    const c = await caches.open(serentyKey);
+    const reqs = await c.keys();
+    cachedPaths = reqs.map(r => new URL(r.url).pathname);
+  }
+  return JSON.stringify({ active: !!(reg && reg.active), serentyKey, cachedCount: cachedPaths.length, hasIndex: cachedPaths.some(p => p.endsWith('/index.html') || p === '/'), hasManifest: cachedPaths.some(p => p.endsWith('/manifest.webmanifest')) });
+})()
+'@ | ConvertFrom-Json
+  Check 'S2. Service Worker activated & versioned cache populated' ($s2.active -and $s2.serentyKey -ne '' -and $s2.hasIndex -and $s2.hasManifest) ($s2 | ConvertTo-Json -Compress)
+
+  # S3: True OFFLINE reload test via CDP Network emulation
+  $null = Send-Cdp 'Network.emulateNetworkConditions' @{ offline = $true; latency = 0; downloadThroughput = 0; uploadThroughput = 0 }
+  $null = Send-Cdp 'Page.reload' @{ ignoreCache = $false }
+  Start-Sleep -Milliseconds 1400
+  $s3 = Eval-Js @'
+(async function(){
+  const ov = document.getElementById('serenty-splash-overlay');
+  if (ov) ov.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 600));
+  const rt = window.__QUIZ_APP__.getState();
+  const sum = (window.__EMBEDDED_COURSES__ || []).reduce((acc, c) => acc + c.questions.length, 0);
+  return JSON.stringify({ errs: window.__errs || [], courses: rt.coursesList.length, sum, offlineTitle: document.title, sw: document.documentElement.scrollWidth, iw: window.innerWidth });
+})()
+'@ | ConvertFrom-Json
+  $shot = Send-Cdp 'Page.captureScreenshot' @{ format = 'png' }
+  [IO.File]::WriteAllBytes((Join-Path $shotsDir '13_ios_pwa_offline_390.png'), [Convert]::FromBase64String($shot.data))
+  $null = Send-Cdp 'Network.emulateNetworkConditions' @{ offline = $false; latency = 0; downloadThroughput = -1; uploadThroughput = -1 }
+  Check 'S3. PWA true OFFLINE reload boots 3 courses / 622 Qs' ($s3.errs.Count -eq 0 -and $s3.courses -eq 3 -and $s3.sum -eq 622 -and $s3.sw -le $s3.iw) ($s3 | ConvertTo-Json -Compress)
+
+  # S4: Simulated Windows Tauri 2 native bridge
+  $tauriHtmlUrl = 'file:///' + ((Join-Path $projRoot 'shells\desktop-tauri\frontend\index.html') -replace '\\', '/')
+  $mockTauri = @'
+(function(){
+  const kv = {};
+  window.__MOCK_DIR__ = { dataDir: 'C:\\Users\\Demo\\AppData\\Roaming\\com.serenty.quiz', isCustomDir: false };
+  window.__TAURI_CALLS__ = [];
+  window.__TAURI__ = {
+    core: {
+      invoke: async function(cmd, args) {
+        window.__TAURI_CALLS__.push(cmd);
+        if (cmd === 'get_storage_info') return window.__MOCK_DIR__;
+        if (cmd === 'kv_get') return Object.prototype.hasOwnProperty.call(kv, args.key) ? kv[args.key] : null;
+        if (cmd === 'kv_set') { kv[args.key] = args.value; return null; }
+        if (cmd === 'kv_delete') { delete kv[args.key]; return null; }
+        if (cmd === 'kv_list_prefix') return Object.keys(kv).filter(k => k.startsWith(args.prefix));
+        if (cmd === 'choose_data_dir') { window.__MOCK_DIR__ = { dataDir: 'G:\\Cloud\\SerentyData', isCustomDir: true }; return window.__MOCK_DIR__; }
+        if (cmd === 'reset_data_dir') { window.__MOCK_DIR__ = { dataDir: 'C:\\Users\\Demo\\AppData\\Roaming\\com.serenty.quiz', isCustomDir: false }; return window.__MOCK_DIR__; }
+        if (cmd === 'pick_json_file') return { name: 'demo.json', text: JSON.stringify({ schemaVersion: 1, courseMeta: { courseId: 'tauri-demo', title: 'Tauri 测试课', version: '1.0', topics: [{ id: 't1', name: '专题一' }] }, assets: {}, questions: [{ id: 'T1', kind: 'judge', topicId: 't1', stem: '测试判断题', answer: true, expBrief: '测试' }], cheatSheets: [] }) };
+        if (cmd === 'save_text_file') return true;
+        return null;
+      }
+    }
+  };
+  window.__DUMP_KV_KEYS__ = () => Object.keys(kv);
+})();
+'@
+  $null = Send-Cdp 'Page.addScriptToEvaluateOnNewDocument' @{ source = $mockTauri }
+  $null = Send-Cdp 'Page.navigate' @{ url = $tauriHtmlUrl }
+  Start-Sleep -Milliseconds 900
+  $s4 = Eval-Js @'
+(async function(){
+  const ov = document.getElementById('serenty-splash-overlay');
+  if (ov) ov.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 400));
+  window.__QUIZ_APP__.openModal('settings-modal');
+  const txt = document.getElementById('settings-body').innerText;
+  const hasDirSection = txt.indexOf('桌面端数据目录') >= 0 && txt.indexOf('windows-tauri') >= 0;
+  const keysBefore = window.__DUMP_KV_KEYS__();
+  const noBuiltinRedundancy = !keysBefore.some(k => k.indexOf('courses/hvi-2026') === 0 || k.indexOf('courses/ps-2026') === 0);
+  // Trigger dir switch & native save
+  document.querySelector('[data-act="choose-data-dir"]').click();
+  await new Promise(r => setTimeout(r, 200));
+  const switchedTxt = document.getElementById('settings-body').innerText;
+  const dirSwitched = switchedTxt.indexOf('G:\\Cloud\\SerentyData') >= 0;
+  document.querySelector('[data-act="export-prog-json"]').click();
+  await new Promise(r => setTimeout(r, 150));
+  const saveCalled = window.__TAURI_CALLS__.includes('save_text_file');
+  // Toggle dark mode -> verify set_window_theme + dynamic favicon + data-theme sync
+  window.__QUIZ_APP__.getState().prefs.theme = 'dark';
+  window.__QUIZ_APP__.applyTheme();
+  await new Promise(r => setTimeout(r, 100));
+  const themeCalled = window.__TAURI_CALLS__.includes('set_window_theme');
+  const favHref = (document.getElementById('app-favicon') || {}).getAttribute ? (document.getElementById('app-favicon').getAttribute('href') || '') : '';
+  const darkFavOk = document.documentElement.getAttribute('data-theme') === 'dark' && favHref.includes('%231E1D1B');
+  return JSON.stringify({ hasDirSection, noBuiltinRedundancy, dirSwitched, saveCalled, themeCalled, darkFavOk, calls: window.__TAURI_CALLS__.slice(0, 12) });
+})()
+'@ | ConvertFrom-Json
+  Check 'S4. Tauri 2 bridge (backend, no builtin dup, dir, save, dual icon theme)' ($s4.hasDirSection -and $s4.noBuiltinRedundancy -and $s4.dirSwitched -and $s4.saveCalled -and $s4.themeCalled -and $s4.darkFavOk) ($s4 | ConvertTo-Json -Compress)
+
+  # S5: Simulated Android WebView bridge + back key + theme sync
+  # Reload fresh page with Android mock (clear previous addScript by opening new tab or simple fresh inject via fresh navigate after removing script)
+  $androidProc = Start-Process -FilePath $chrome -ArgumentList @(
+    '--headless=new', '--disable-gpu', "--remote-debugging-port=$androidCdpPort",
+    "--user-data-dir=${userData}_and", '--no-first-run', '--no-default-browser-check',
+    '--window-size=390,844', 'about:blank'
+  ) -PassThru
+  $awsUrl = $null
+  for ($i = 0; $i -lt 30; $i++) {
+    Start-Sleep -Milliseconds 200
+    try {
+      $tabs2 = Invoke-RestMethod "http://127.0.0.1:$androidCdpPort/json/list" -TimeoutSec 2
+      $p2 = $tabs2 | Where-Object { $_.type -eq 'page' } | Select-Object -First 1
+      if ($p2 -and $p2.webSocketDebuggerUrl) { $awsUrl = $p2.webSocketDebuggerUrl; break }
+    } catch {}
+  }
+  $aws = New-Object System.Net.WebSockets.ClientWebSocket
+  $null = $aws.ConnectAsync([Uri]$awsUrl, $ct).GetAwaiter().GetResult()
+  $script:acmdId = 0
+  function Send-ACdp([string]$method, [hashtable]$params = @{}) {
+    $script:acmdId++
+    $id = $script:acmdId
+    $payload = @{ id = $id; method = $method; params = $params } | ConvertTo-Json -Depth 10 -Compress
+    $bytes = [System.Text.Encoding]::UTF8.GetBytes($payload)
+    $null = $aws.SendAsync((New-Object System.ArraySegment[byte]($bytes, 0, $bytes.Length)), [System.Net.WebSockets.WebSocketMessageType]::Text, $true, $ct).GetAwaiter().GetResult()
+    $buf = New-Object byte[] 65536
+    while ($true) {
+      $ms = New-Object System.IO.MemoryStream
+      do {
+        $res = $aws.ReceiveAsync((New-Object System.ArraySegment[byte]($buf, 0, $buf.Length)), $ct).GetAwaiter().GetResult()
+        $ms.Write($buf, 0, $res.Count)
+      } while (-not $res.EndOfMessage)
+      $obj = [System.Text.Encoding]::UTF8.GetString($ms.ToArray()) | ConvertFrom-Json
+      if ($obj.id -eq $id) { return $obj.result }
+    }
+  }
+  try {
+    $null = Send-ACdp 'Page.enable'
+    $null = Send-ACdp 'Runtime.enable'
+    $mockAnd = @'
+(function(){
+  const kv = {};
+  window.__AND_THEMES__ = [];
+  window.AndroidQuizBridge = {
+    getDataDir: () => '/data/user/0/com.serenty.app/files/quiz_data',
+    kvGet: (k) => Object.prototype.hasOwnProperty.call(kv, k) ? kv[k] : '',
+    kvSet: (k, v) => { kv[k] = String(v); },
+    kvDelete: (k) => { delete kv[k]; },
+    kvListPrefix: (p) => JSON.stringify(Object.keys(kv).filter(k => k.startsWith(p))),
+    setTheme: (t) => { window.__AND_THEMES__.push(t); },
+    pickJsonFile: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, null), 10),
+    saveTextFile: (reqId, name, content) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10)
+  };
+})();
+'@
+    $null = Send-ACdp 'Page.addScriptToEvaluateOnNewDocument' @{ source = $mockAnd }
+    $andUrl = 'file:///' + ((Join-Path $projRoot 'shells\android-webview\app\src\main\assets\www\index.html') -replace '\\', '/')
+    $null = Send-ACdp 'Page.navigate' @{ url = $andUrl }
+    Start-Sleep -Milliseconds 900
+    $s5Raw = Send-ACdp 'Runtime.evaluate' @{ expression = @'
+(async function(){
+  // First verify handleBack closes splash overlay cleanly
+  const backClosedSplash = window.__QUIZ_APP__.handleBack();
+  await new Promise(r => setTimeout(r, 350));
+  window.__QUIZ_APP__.openModal('settings-modal');
+  const txt = document.getElementById('settings-body').innerText;
+  const isAndroidBackend = txt.indexOf('android-webview') >= 0;
+  // Back closes modal
+  const backClosedModal = window.__QUIZ_APP__.handleBack();
+  const backWhenIdle = window.__QUIZ_APP__.handleBack();
+  // Toggle dark theme syncs native status bar
+  window.__QUIZ_APP__.getState().prefs.theme = 'dark';
+  window.__QUIZ_APP__.applyTheme();
+  const themeSynced = window.__AND_THEMES__.includes('dark');
+  const saved = await window.__QUIZ_BRIDGE__.saveTextFile('test.json', '{}');
+  return JSON.stringify({ backClosedSplash, isAndroidBackend, backClosedModal, backWhenIdle, themeSynced, saved });
+})()
+'@; returnByValue = $true; awaitPromise = $true }
+    $s5 = $s5Raw.result.value | ConvertFrom-Json
+    Check 'S5. Android WebView bridge (backend, handleBack, theme, SAF cb)' ($s5.backClosedSplash -and $s5.isAndroidBackend -and $s5.backClosedModal -and (-not $s5.backWhenIdle) -and $s5.themeSynced -and $s5.saved) ($s5 | ConvertTo-Json -Compress)
+  } finally {
+    try { $aws.Dispose() } catch {}
+    Stop-Process -Id $androidProc.Id -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 200
+    Remove-Item -Recurse -Force "${userData}_and" -ErrorAction SilentlyContinue
+  }
+
+  # S6: Static integrity of shells, CI workflows, ZIP archives & zero forbidden brands
+  $mustFiles = @(
+    'shells\desktop-tauri\src-tauri\Cargo.toml',
+    'shells\desktop-tauri\src-tauri\build.rs',
+    'shells\desktop-tauri\src-tauri\src\main.rs',
+    'shells\desktop-tauri\src-tauri\src\lib.rs',
+    'shells\desktop-tauri\src-tauri\tauri.conf.json',
+    'shells\desktop-tauri\src-tauri\capabilities\default.json',
+    'shells\desktop-tauri\src-tauri\icons\icon.ico',
+    'shells\desktop-tauri\src-tauri\icons\icon-light-128.png',
+    'shells\desktop-tauri\src-tauri\icons\icon-dark-128.png',
+    'shells\desktop-tauri\frontend\index.html',
+    'shells\android-webview\settings.gradle.kts',
+    'shells\android-webview\gradle.properties',
+    'shells\android-webview\build.gradle.kts',
+    'shells\android-webview\app\build.gradle.kts',
+    'shells\android-webview\app\src\main\AndroidManifest.xml',
+    'shells\android-webview\app\src\main\res\mipmap-night-xxxhdpi\ic_launcher.png',
+    'shells\android-webview\app\src\main\java\com\serenty\app\MainActivity.kt',
+    'shells\android-webview\app\src\main\java\com\serenty\app\QuizBridge.kt',
+    'shells\android-webview\app\src\main\assets\www\index.html',
+    '.github\workflows\build-three-platforms.yml',
+    '.github\workflows\deploy-iphone-pwa.yml',
+    'README_三端打包与使用指南.md'
+  )
+  $missing = @($mustFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $projRoot $_)) })
+  # Validate JSON syntax of Tauri configs & PWA manifest
+  $null = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\tauri.conf.json'), $utf8NoBom) | ConvertFrom-Json
+  $null = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\capabilities\default.json'), $utf8NoBom) | ConvertFrom-Json
+  $null = [IO.File]::ReadAllText((Join-Path $pwaDir 'manifest.webmanifest'), $utf8NoBom) | ConvertFrom-Json
+  $gProps = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\gradle.properties'), $utf8NoBom)
+  $hasAndroidX = $gProps -match 'android\.useAndroidX=true'
+
+  # Validate ZIP archives have POSIX forward slashes & expected roots
+  $pwaZip = [System.IO.Compression.ZipFile]::OpenRead('G:\我的云端硬盘\Serenty_iPhone_PWA离线包.zip')
+  $pwaEntries = @($pwaZip.Entries | ForEach-Object { $_.FullName })
+  $pwaZip.Dispose()
+  $pwaZipOk = ($pwaEntries -contains 'index.html') -and ($pwaEntries -contains 'manifest.webmanifest') -and ($pwaEntries -contains 'sw.js') -and (-not ($pwaEntries | Where-Object { $_ -match '\\' }))
+
+  $srcZip = [System.IO.Compression.ZipFile]::OpenRead('G:\我的云端硬盘\Serenty_三端源码与云端打包工程.zip')
+  $srcEntries = @($srcZip.Entries | ForEach-Object { $_.FullName })
+  $srcZip.Dispose()
+  $srcZipOk = ($srcEntries -contains '.github/workflows/build-three-platforms.yml') -and ($srcEntries -contains 'shells/desktop-tauri/src-tauri/src/lib.rs') -and ($srcEntries -contains 'shells/android-webview/app/src/main/java/com/serenty/app/MainActivity.kt') -and (-not ($srcEntries | Where-Object { $_ -match '\\' }))
+
+  # Scan all source/config/output text for forbidden brand names & legacy Google icon hexes
+  $scanPaths = @(
+    'G:\我的云端硬盘\Serenty_三合一专业课刷题.html',
+    (Join-Path $pwaDir 'index.html'),
+    (Join-Path $pwaDir 'sw.js'),
+    (Join-Path $pwaDir 'manifest.webmanifest'),
+    (Join-Path $projRoot 'shells\desktop-tauri\src-tauri\src\lib.rs'),
+    (Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\MainActivity.kt'),
+    (Join-Path $projRoot 'README_三端打包与使用指南.md')
+  )
+  $brandHits = 0
+  foreach ($sp in $scanPaths) {
+    $txt = [IO.File]::ReadAllText($sp, $utf8NoBom)
+    $brandHits += ([regex]::Matches($txt, '(?i)\b(?:claude|anthropic)\b')).Count
+  }
+
+  $legacyHexHits = 0
+  foreach ($lp in @(
+    (Join-Path $projRoot 'src\ui\app.js'),
+    (Join-Path $projRoot 'src\core\particles.js'),
+    (Join-Path $projRoot 'scripts\build.ps1'),
+    (Join-Path $projRoot 'scripts\generate_icons.ps1')
+  )) {
+    $ltxt = [IO.File]::ReadAllText($lp, $utf8NoBom)
+    $legacyHexHits += ([regex]::Matches($ltxt, '(?i)#(?:4285F4|EA4335|FBBC05|34A853)')).Count
+  }
+
+  Check 'S6. Shells, configs, POSIX zips, zero brand & legacy hex hits' ($missing.Count -eq 0 -and $hasAndroidX -and $pwaZipOk -and $srcZipOk -and $brandHits -eq 0 -and $legacyHexHits -eq 0) ("miss=$($missing.Count), androidX=$hasAndroidX, pwaZipOk=$pwaZipOk($($pwaEntries.Count)), srcZipOk=$srcZipOk($($srcEntries.Count)), brandHits=$brandHits, legacyHexHits=$legacyHexHits")
+
+  Write-Host ("`n=== SHELLS SUMMARY: failed={0} ===" -f $failed)
+  if ($failed -gt 0) { exit 1 }
+} finally {
+  try { $ws.Dispose() } catch {}
+  Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+  try {
+    $wc = New-Object System.Net.WebClient
+    $null = $wc.DownloadString($prefix + '__stop__')
+    $wc.Dispose()
+  } catch {}
+  try { $psServer.BeginStop($null, $null) | Out-Null } catch {}
+  try { $psServer.Dispose() } catch {}
+  Start-Sleep -Milliseconds 300
+  Remove-Item -Recurse -Force $userData -ErrorAction SilentlyContinue
+}

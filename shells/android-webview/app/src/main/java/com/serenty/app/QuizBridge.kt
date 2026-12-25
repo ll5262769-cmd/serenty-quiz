@@ -1,0 +1,118 @@
+package com.serenty.app
+
+import android.content.Context
+import android.webkit.JavascriptInterface
+import org.json.JSONArray
+import java.io.File
+
+class QuizBridge(
+    private val context: Context,
+    private val onPickJson: (String) -> Unit,
+    private val onSaveText: (String, String, String) -> Unit,
+    private val onThemeChange: (Boolean) -> Unit
+) {
+    private val rootDir: File by lazy {
+        File(context.filesDir, "quiz_data").apply { mkdirs() }
+    }
+
+    private fun sanitizeKey(raw: String?): String? {
+        val k = (raw ?: "").trim()
+        if (k.isEmpty() || k.length > 160) return null
+        if (k.startsWith("/") || k.contains("\\") || k.contains("..")) return null
+        for (ch in k) {
+            val ok = ch.isLetterOrDigit() && ch.code < 128 || ch == '.' || ch == '_' || ch == '-' || ch == '/'
+            if (!ok) return null
+        }
+        val clean = k.removeSuffix(".json")
+        if (clean.isEmpty() || clean.endsWith("/") || clean.contains("//")) return null
+        return clean
+    }
+
+    private fun keyToFile(key: String): File? {
+        val clean = sanitizeKey(key) ?: return null
+        val target = File(rootDir, "$clean.json")
+        val rootCanonical = rootDir.canonicalPath
+        val targetCanonical = target.canonicalPath
+        if (!targetCanonical.startsWith(rootCanonical + File.separator)) return null
+        return target
+    }
+
+    private fun atomicWrite(target: File, value: String) {
+        target.parentFile?.mkdirs()
+        val tmp = File(target.parentFile, "${target.name}.tmp")
+        tmp.writeText(value, Charsets.UTF_8)
+        if (target.exists()) target.delete()
+        if (!tmp.renameTo(target)) {
+            target.writeText(value, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+
+    @JavascriptInterface
+    fun getDataDir(): String = rootDir.absolutePath
+
+    @JavascriptInterface
+    fun kvGet(key: String): String {
+        return try {
+            val f = keyToFile(key) ?: return ""
+            if (!f.exists()) "" else f.readText(Charsets.UTF_8)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    @JavascriptInterface
+    fun kvSet(key: String, value: String) {
+        try {
+            val f = keyToFile(key) ?: return
+            atomicWrite(f, value)
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun kvDelete(key: String) {
+        try {
+            val f = keyToFile(key) ?: return
+            if (f.exists()) f.delete()
+        } catch (_: Exception) {
+        }
+    }
+
+    @JavascriptInterface
+    fun kvListPrefix(prefix: String): String {
+        return try {
+            val p = prefix.trim().trimEnd('/')
+            if (p.contains("..") || p.contains("\\") || p.startsWith("/")) return "[]"
+            val dir = if (p.isEmpty()) rootDir else File(rootDir, p)
+            val arr = JSONArray()
+            if (dir.exists() && dir.isDirectory) {
+                dir.listFiles()
+                    ?.filter { it.isFile && it.name.endsWith(".json") }
+                    ?.sortedBy { it.name }
+                    ?.forEach { f ->
+                        val stem = f.name.removeSuffix(".json")
+                        arr.put(if (p.isEmpty()) stem else "$p/$stem")
+                    }
+            }
+            arr.toString()
+        } catch (_: Exception) {
+            "[]"
+        }
+    }
+
+    @JavascriptInterface
+    fun pickJsonFile(reqId: String) {
+        onPickJson(reqId)
+    }
+
+    @JavascriptInterface
+    fun saveTextFile(reqId: String, filename: String, content: String) {
+        onSaveText(reqId, filename, content)
+    }
+
+    @JavascriptInterface
+    fun setTheme(theme: String) {
+        onThemeChange(theme == "dark")
+    }
+}

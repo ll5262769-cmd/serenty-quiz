@@ -1,0 +1,109 @@
+name: Build Serenty (Windows EXE + Android APK + iPhone PWA)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build-windows-tauri:
+    name: Windows Tauri 2 (.exe)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Generate Cargo.lock
+        working-directory: shells/desktop-tauri/src-tauri
+        run: cargo generate-lockfile
+
+      - name: Cache Rust dependencies
+        uses: swatinem/rust-cache@v2
+        continue-on-error: true
+        with:
+          workspaces: 'shells/desktop-tauri/src-tauri -> target'
+
+      - name: Build Tauri 2 Windows app
+        working-directory: shells/desktop-tauri
+        run: npx --yes @tauri-apps/cli@2 build
+
+      - name: Collect Windows EXE and NSIS Installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out-win | Out-Null
+          $portable = 'shells/desktop-tauri/src-tauri/target/release/serenty.exe'
+          if (Test-Path $portable) {
+            Copy-Item $portable 'out-win/Serenty-Windows-Portable.exe' -Force
+          }
+          $nsisDir = 'shells/desktop-tauri/src-tauri/target/release/bundle/nsis'
+          if (Test-Path $nsisDir) {
+            Copy-Item "$nsisDir/*.exe" 'out-win/' -Force
+          }
+          Get-ChildItem out-win
+          if (-not (Get-ChildItem out-win -Filter '*.exe')) {
+            throw 'No Windows EXE produced!'
+          }
+
+      - name: Upload Windows-Tauri-EXE
+        uses: actions/upload-artifact@v4
+        with:
+          name: Windows-Tauri-EXE
+          path: out-win/*
+
+  build-android-apk:
+    name: Android Kotlin WebView (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Gradle 8.10.2
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+
+      - name: Assemble Debug APK
+        working-directory: shells/android-webview
+        run: gradle assembleDebug
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p out-android
+          cp shells/android-webview/app/build/outputs/apk/debug/app-debug.apk out-android/Serenty-Android.apk
+          ls -lh out-android
+
+      - name: Upload Android-Kotlin-APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Android-Kotlin-APK
+          path: out-android/Serenty-Android.apk
+
+  build-iphone-pwa:
+    name: iPhone PWA Offline Bundle
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Upload Serenty-iPhone-PWA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Serenty-iPhone-PWA
+          path: dist/pwa/

@@ -1,0 +1,372 @@
+(function (global) {
+  'use strict';
+  const UQ = (global.UQ = global.UQ || {});
+
+  function createEmptyProgress(courseId, deviceId) {
+    return {
+      schemaVersion: 1,
+      courseId: String(courseId || ''),
+      deviceId: deviceId || generateDeviceId(),
+      updatedAt: Date.now(),
+      resume: { tab: 'exam', groupId: 'all', questionId: '', updatedAt: 0 },
+      records: {},
+      mockHistory: [],
+      qOrder: {},
+      optOrder: {},
+      easterEggUnlockedAt: 0
+    };
+  }
+
+  function generateDeviceId() {
+    try {
+      const saved = global.localStorage && global.localStorage.getItem('uq_device_id');
+      if (saved) return saved;
+      const id = 'dev_' + Math.random().toString(36).slice(2, 10);
+      if (global.localStorage) global.localStorage.setItem('uq_device_id', id);
+      return id;
+    } catch (e) {
+      return 'dev_' + Math.random().toString(36).slice(2, 10);
+    }
+  }
+
+  function normRec(r) {
+    if (!r || typeof r !== 'object') {
+      return {
+        status: 'unseen',
+        choice: null,
+        selfScore: null,
+        updatedAt: 0,
+        wrongCount: 0,
+        lastWrongAt: 0,
+        streak: 0,
+        lastValidCorrectAt: 0,
+        inWrongBook: false,
+        wrongBookUpdatedAt: 0,
+        starred: false,
+        starredUpdatedAt: 0,
+        note: '',
+        noteUpdatedAt: 0
+      };
+    }
+    return {
+      status: r.status || 'unseen',
+      choice: r.choice === undefined ? null : r.choice,
+      selfScore: typeof r.selfScore === 'number' ? r.selfScore : null,
+      updatedAt: Number(r.updatedAt) || 0,
+      wrongCount: Number(r.wrongCount) || 0,
+      lastWrongAt: Number(r.lastWrongAt) || 0,
+      streak: Number(r.streak) || 0,
+      lastValidCorrectAt: Number(r.lastValidCorrectAt) || 0,
+      inWrongBook: !!r.inWrongBook,
+      wrongBookUpdatedAt: Number(r.wrongBookUpdatedAt) || 0,
+      starred: !!r.starred,
+      starredUpdatedAt: Number(r.starredUpdatedAt) || 0,
+      note: typeof r.note === 'string' ? r.note : '',
+      noteUpdatedAt: Number(r.noteUpdatedAt) || 0
+    };
+  }
+
+  function mergeRecord(localRaw, remoteRaw) {
+    const a = normRec(localRaw);
+    const b = normRec(remoteRaw);
+    const main = b.updatedAt > a.updatedAt ? b : a;
+    const wbSrc = b.wrongBookUpdatedAt > a.wrongBookUpdatedAt ? b : a;
+    const starSrc = b.starredUpdatedAt > a.starredUpdatedAt ? b : a;
+    const noteSrc = b.noteUpdatedAt > a.noteUpdatedAt ? b : a;
+
+    let wrongCount = Math.max(a.wrongCount, b.wrongCount);
+    if (a.lastWrongAt > 0 && b.lastWrongAt > 0 && Math.abs(a.lastWrongAt - b.lastWrongAt) > 60000) {
+      wrongCount = Math.max(wrongCount, a.wrongCount + b.wrongCount);
+    }
+
+    return {
+      status: main.status,
+      choice: main.choice,
+      selfScore: main.selfScore,
+      updatedAt: Math.max(a.updatedAt, b.updatedAt),
+      wrongCount,
+      lastWrongAt: Math.max(a.lastWrongAt, b.lastWrongAt),
+      streak: main.streak,
+      lastValidCorrectAt: Math.max(a.lastValidCorrectAt, b.lastValidCorrectAt),
+      inWrongBook: wbSrc.inWrongBook,
+      wrongBookUpdatedAt: wbSrc.wrongBookUpdatedAt,
+      starred: starSrc.starred,
+      starredUpdatedAt: starSrc.starredUpdatedAt,
+      note: noteSrc.note,
+      noteUpdatedAt: noteSrc.noteUpdatedAt
+    };
+  }
+
+  function mergeProgress(localProg, remoteProg) {
+    const base = createEmptyProgress((localProg && localProg.courseId) || (remoteProg && remoteProg.courseId) || '');
+    const lRecs = (localProg && localProg.records) || {};
+    const rRecs = (remoteProg && remoteProg.records) || {};
+    const allIds = new Set(Object.keys(lRecs).concat(Object.keys(rRecs)));
+    allIds.forEach(qid => {
+      if (lRecs[qid] && rRecs[qid]) base.records[qid] = mergeRecord(lRecs[qid], rRecs[qid]);
+      else base.records[qid] = normRec(lRecs[qid] || rRecs[qid]);
+    });
+
+    const lHist = (localProg && Array.isArray(localProg.mockHistory)) ? localProg.mockHistory : [];
+    const rHist = (remoteProg && Array.isArray(remoteProg.mockHistory)) ? remoteProg.mockHistory : [];
+    const hMap = new Map();
+    lHist.concat(rHist).forEach(h => { if (h && h.id) hMap.set(h.id, h); });
+    base.mockHistory = Array.from(hMap.values())
+      .sort((x, y) => (Number(y.finishedAt) || 0) - (Number(x.finishedAt) || 0))
+      .slice(0, 50);
+
+    const lr = (localProg && localProg.resume) || { updatedAt: 0 };
+    const rr = (remoteProg && remoteProg.resume) || { updatedAt: 0 };
+    base.resume = (Number(rr.updatedAt) || 0) > (Number(lr.updatedAt) || 0) ? rr : lr;
+    base.qOrder = (localProg && localProg.qOrder) || (remoteProg && remoteProg.qOrder) || {};
+    base.easterEggUnlockedAt = Math.max(
+      Number(localProg && localProg.easterEggUnlockedAt) || 0,
+      Number(remoteProg && remoteProg.easterEggUnlockedAt) || 0
+    );
+    base.optOrder = (localProg && localProg.optOrder) || (remoteProg && remoteProg.optOrder) || {};
+    base.updatedAt = Math.max(Date.now(), (localProg && localProg.updatedAt) || 0, (remoteProg && remoteProg.updatedAt) || 0);
+    return base;
+  }
+
+  function b64EncodeUtf8(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  function b64DecodeUtf8(b64) {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
+  function encodeProgressCode(progress) {
+    const compactRecs = {};
+    Object.keys((progress && progress.records) || {}).forEach(qid => {
+      const r = normRec(progress.records[qid]);
+      if (r.status === 'unseen' && !r.inWrongBook && !r.starred && !r.note && r.wrongCount === 0) return;
+      compactRecs[qid] = [
+        r.status,
+        r.choice,
+        r.updatedAt,
+        r.wrongCount,
+        r.lastWrongAt,
+        r.streak,
+        r.lastValidCorrectAt,
+        r.inWrongBook ? 1 : 0,
+        r.wrongBookUpdatedAt,
+        r.starred ? 1 : 0,
+        r.starredUpdatedAt,
+        r.note,
+        r.noteUpdatedAt
+      ];
+    });
+    const payload = {
+      v: 1,
+      c: progress.courseId || '',
+      u: progress.updatedAt || Date.now(),
+      r: compactRecs,
+      h: (progress.mockHistory || []).slice(0, 20)
+    };
+    return 'UQZ1:' + b64EncodeUtf8(JSON.stringify(payload));
+  }
+
+  function decodeProgressCode(rawText, coursePack) {
+    const raw = String(rawText || '').trim();
+    const validIds = new Set(((coursePack && coursePack.questions) || []).map(q => q.id));
+    const qMap = new Map(((coursePack && coursePack.questions) || []).map(q => [q.id, q]));
+    const courseId = (coursePack && coursePack.courseMeta && coursePack.courseMeta.courseId) || '';
+
+    if (raw.startsWith('UQZ1:')) {
+      const data = JSON.parse(b64DecodeUtf8(raw.slice(5)));
+      if (!data || typeof data !== 'object') throw new Error('UQZ1 载荷无效');
+      const prog = createEmptyProgress(courseId || data.c);
+      prog.updatedAt = Number(data.u) || Date.now();
+      let importedCount = 0;
+      if (data.r && typeof data.r === 'object') {
+        Object.keys(data.r).forEach(qid => {
+          if (validIds.size > 0 && !validIds.has(qid)) return;
+          const a = data.r[qid];
+          if (!Array.isArray(a) || a.length < 13) return;
+          prog.records[qid] = normRec({
+            status: a[0], choice: a[1], updatedAt: a[2],
+            wrongCount: a[3], lastWrongAt: a[4], streak: a[5], lastValidCorrectAt: a[6],
+            inWrongBook: !!a[7], wrongBookUpdatedAt: a[8],
+            starred: !!a[9], starredUpdatedAt: a[10],
+            note: a[11] || '', noteUpdatedAt: a[12]
+          });
+          importedCount++;
+        });
+      }
+      if (Array.isArray(data.h)) prog.mockHistory = data.h;
+      return { format: 'UQZ1', progress: prog, count: importedCount, prefs: null };
+    }
+
+    if (raw.startsWith('HVI1:')) {
+      const data = JSON.parse(b64DecodeUtf8(raw.slice(5)));
+      if (!data || typeof data !== 'object') throw new Error('HVI1 载荷无效');
+      const prog = createEmptyProgress(courseId);
+      const ts = Date.now() - 1000;
+      let importedCount = 0;
+
+      if (data.e && typeof data.e === 'object') {
+        Object.keys(data.e).forEach(qid => {
+          const q = qMap.get(qid);
+          const arr = data.e[qid];
+          if (!q || !Array.isArray(arr) || arr.length !== 2) return;
+          const choiceStr = String(arr[0] || '');
+          const isOk = !!arr[1];
+          prog.records[qid] = normRec({
+            status: isOk ? 'correct' : 'wrong',
+            choice: choiceStr ? choiceStr.split('') : [],
+            updatedAt: ts,
+            wrongCount: isOk ? 0 : 1,
+            lastWrongAt: isOk ? 0 : ts,
+            streak: isOk ? 1 : 0,
+            lastValidCorrectAt: isOk ? ts : 0,
+            inWrongBook: !isOk,
+            wrongBookUpdatedAt: ts
+          });
+          importedCount++;
+        });
+      }
+
+      if (data.j && typeof data.j === 'object') {
+        Object.keys(data.j).forEach(qid => {
+          const q = qMap.get(qid);
+          const arr = data.j[qid];
+          if (!q || !Array.isArray(arr) || arr.length !== 2) return;
+          const isTrue = String(arr[0]) === '√';
+          const isOk = !!arr[1];
+          prog.records[qid] = normRec({
+            status: isOk ? 'correct' : 'wrong',
+            choice: isTrue,
+            updatedAt: ts,
+            wrongCount: isOk ? 0 : 1,
+            lastWrongAt: isOk ? 0 : ts,
+            streak: isOk ? 1 : 0,
+            lastValidCorrectAt: isOk ? ts : 0,
+            inWrongBook: !isOk,
+            wrongBookUpdatedAt: ts
+          });
+          importedCount++;
+        });
+      }
+
+      if (Array.isArray(data.m)) {
+        data.m.forEach(qid => {
+          if (validIds.size > 0 && !validIds.has(qid)) return;
+          const cur = normRec(prog.records[qid]);
+          cur.status = 'mastered';
+          cur.updatedAt = ts;
+          cur.inWrongBook = false;
+          cur.wrongBookUpdatedAt = ts;
+          prog.records[qid] = cur;
+          importedCount++;
+        });
+      }
+
+      if (Array.isArray(data.w)) {
+        data.w.forEach(qid => {
+          if (validIds.size > 0 && !validIds.has(qid)) return;
+          const cur = normRec(prog.records[qid]);
+          cur.inWrongBook = true;
+          cur.wrongBookUpdatedAt = ts;
+          cur.wrongCount = Math.max(1, cur.wrongCount);
+          cur.lastWrongAt = Math.max(cur.lastWrongAt, ts);
+          prog.records[qid] = cur;
+          importedCount++;
+        });
+      }
+
+      if (importedCount === 0 && (Object.keys(data.e || {}).length + Object.keys(data.j || {}).length + (data.m || []).length + (data.w || []).length) > 0) {
+        throw new Error('该进度码属于其他课程，请先切换到对应课程再导入');
+      }
+      const prefs = {};
+      if (data.t === 'd' || data.t === 'l') prefs.theme = data.t === 'd' ? 'dark' : 'light';
+      if (data.i === 0 || data.i === 1) prefs.imgAlwaysShow = !!data.i;
+      return { format: 'HVI1', progress: prog, count: importedCount, prefs };
+    }
+
+    if (raw.startsWith('PS1:')) {
+      const data = JSON.parse(atob(raw.slice(4)));
+      if (!data || typeof data !== 'object') throw new Error('PS1 载荷无效');
+      const prog = createEmptyProgress(courseId);
+      const ts = Date.now() - 1000;
+      let importedCount = 0;
+      let rawTotal = Object.keys(data.c || {}).length + Object.keys(data.j || {}).length + (data.m || []).length + (data.w || []).length;
+      if (data.c && typeof data.c === 'object') {
+        Object.keys(data.c).forEach(qid => {
+          const arr = data.c[qid];
+          if (!qMap.get(qid) || !Array.isArray(arr) || arr.length !== 2) return;
+          const choiceStr = String(arr[0] || '');
+          const isOk = !!arr[1];
+          prog.records[qid] = normRec({ status: isOk ? 'correct' : 'wrong', choice: choiceStr ? choiceStr.split('') : [], updatedAt: ts, wrongCount: isOk ? 0 : 1, lastWrongAt: isOk ? 0 : ts, streak: isOk ? 1 : 0, lastValidCorrectAt: isOk ? ts : 0, inWrongBook: !isOk, wrongBookUpdatedAt: ts });
+          importedCount++;
+        });
+      }
+      if (data.j && typeof data.j === 'object') {
+        Object.keys(data.j).forEach(qid => {
+          const arr = data.j[qid];
+          if (!qMap.get(qid) || !Array.isArray(arr) || arr.length !== 2) return;
+          const isTrue = String(arr[0]) === 'T' || String(arr[0]) === '√';
+          const isOk = !!arr[1];
+          prog.records[qid] = normRec({ status: isOk ? 'correct' : 'wrong', choice: isTrue, updatedAt: ts, wrongCount: isOk ? 0 : 1, lastWrongAt: isOk ? 0 : ts, streak: isOk ? 1 : 0, lastValidCorrectAt: isOk ? ts : 0, inWrongBook: !isOk, wrongBookUpdatedAt: ts });
+          importedCount++;
+        });
+      }
+      if (Array.isArray(data.m)) {
+        data.m.forEach(qid => { if (validIds.has(qid)) { const c = normRec(prog.records[qid]); c.status = 'mastered'; c.updatedAt = ts; c.inWrongBook = false; c.wrongBookUpdatedAt = ts; prog.records[qid] = c; importedCount++; } });
+      }
+      if (Array.isArray(data.w)) {
+        data.w.forEach(qid => { if (validIds.has(qid)) { const c = normRec(prog.records[qid]); c.inWrongBook = true; c.wrongBookUpdatedAt = ts; c.wrongCount = Math.max(1, c.wrongCount); c.lastWrongAt = Math.max(c.lastWrongAt, ts); prog.records[qid] = c; importedCount++; } });
+      }
+      if (importedCount === 0 && rawTotal > 0) throw new Error('该 PS1 进度码属于《电力工程》，请先切换到对应课程再导入');
+      const prefs = (data.t === 'd' || data.t === 'l') ? { theme: data.t === 'd' ? 'dark' : 'light' } : null;
+      return { format: 'PS1', progress: prog, count: importedCount, prefs };
+    }
+
+    if (raw.startsWith('EM1:')) {
+      const data = JSON.parse(atob(raw.slice(4)));
+      if (!data || typeof data !== 'object') throw new Error('EM1 载荷无效');
+      const prog = createEmptyProgress(courseId);
+      const ts = Date.now() - 1000;
+      let importedCount = 0;
+      let rawTotal = Object.keys(data.e || {}).length + (data.m || []).length + (data.w || []).length;
+      if (data.e && typeof data.e === 'object') {
+        Object.keys(data.e).forEach(qid => {
+          const arr = data.e[qid];
+          if (!qMap.get(qid) || !Array.isArray(arr) || arr.length !== 2) return;
+          const choiceStr = String(arr[0] || '');
+          const isOk = !!arr[1];
+          prog.records[qid] = normRec({ status: isOk ? 'correct' : 'wrong', choice: choiceStr ? choiceStr.split('') : [], updatedAt: ts, wrongCount: isOk ? 0 : 1, lastWrongAt: isOk ? 0 : ts, streak: isOk ? 1 : 0, lastValidCorrectAt: isOk ? ts : 0, inWrongBook: !isOk, wrongBookUpdatedAt: ts });
+          importedCount++;
+        });
+      }
+      if (Array.isArray(data.m)) {
+        data.m.forEach(qid => { if (validIds.has(qid)) { const c = normRec(prog.records[qid]); c.status = 'mastered'; c.updatedAt = ts; c.inWrongBook = false; c.wrongBookUpdatedAt = ts; prog.records[qid] = c; importedCount++; } });
+      }
+      if (Array.isArray(data.w)) {
+        data.w.forEach(qid => { if (validIds.has(qid)) { const c = normRec(prog.records[qid]); c.inWrongBook = true; c.wrongBookUpdatedAt = ts; c.wrongCount = Math.max(1, c.wrongCount); c.lastWrongAt = Math.max(c.lastWrongAt, ts); prog.records[qid] = c; importedCount++; } });
+      }
+      if (importedCount === 0 && rawTotal > 0) throw new Error('该 EM1 进度码属于《电工材料基础》，请先切换到对应课程再导入');
+      const prefs = {};
+      if (data.t === 'd' || data.t === 'l') prefs.theme = data.t === 'd' ? 'dark' : 'light';
+      if (data.i === 0 || data.i === 1) prefs.imgAlwaysShow = !!data.i;
+      return { format: 'EM1', progress: prog, count: importedCount, prefs };
+    }
+
+    throw new Error('格式不支持：请粘贴 UQZ1: / HVI1: / PS1: / EM1: 开头的进度码');
+  }
+
+  UQ.merge = {
+    createEmptyProgress,
+    generateDeviceId,
+    normRec,
+    mergeRecord,
+    mergeProgress,
+    encodeProgressCode,
+    decodeProgressCode
+  };
+})(window);
