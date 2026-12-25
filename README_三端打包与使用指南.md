@@ -31,9 +31,9 @@
 1. 打开发布页，下载 `Serenty_1.0.0_x64-setup.exe`。
 2. 双击安装包并按向导完成安装，然后从开始菜单或桌面启动 **Serenty**。
 3. 如果 SmartScreen 提示「Windows 已保护你的电脑」，这是因为安装包未购买商业代码签名证书：点「更多信息 → 仍要运行」即可。请在运行前用 `SHA256SUMS.txt` 核对文件。
-4. 不想安装时，可下载 `Serenty-Windows-Portable.exe` 直接双击运行。Windows 11 已内置 WebView2；较旧 Windows 10 如果提示缺少 WebView2 Runtime，可先安装微软官方运行时，或改用标准安装包。
+4. 不想安装时，可下载 `Serenty-Windows-Portable.exe`。**请先把该文件移动到纯英文、无空格的目录（例如 `D:\Serenty\`），再双击运行。** Windows 11 已内置 WebView2；较旧 Windows 10 如果提示缺少 WebView2 Runtime，可先安装微软官方运行时，或改用标准安装包。
 
-> **Windows 启动路径说明**：为避开 WebView2 在含中文路径下启动时可能崩溃的问题，安装版和便携版首次启动都会把自身复制到 `%LOCALAPPDATA%\Serenty\Launcher\Serenty-Portable-1.0.0.exe` 的纯英文路径并从那里运行，原窗口自动关闭属于正常现象；之后再次启动会直接使用这份副本。因此它们可以放在任意中文目录或云端硬盘目录中，不必手动改名。若要彻底清理，卸载后如仍存在 `%LOCALAPPDATA%\Serenty\Launcher`，可手动删除。
+> **Windows 便携版路径提醒**：WebView2 在部分机器上从含中文或特殊字符的路径启动时，浏览器子进程会异常退出（表现为闪退或 `Failed to setup app`）。因此不要把 `Serenty-Windows-Portable.exe` 直接放在中文目录（如「新建文件夹」）或云端硬盘中文目录中运行，请先复制到 `D:\Serenty\` 这类纯英文目录。浏览器从 GitHub Release 下载时默认存入 `C:\Users\LI\Downloads`（纯英文路径）可直接运行。标准安装包则安装到 `%LOCALAPPDATA%\Serenty`（纯英文路径），从开始菜单启动即可。
 
 ### 桌面端专属能力
 
