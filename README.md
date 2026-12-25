@@ -17,7 +17,7 @@ Windows 桌面端、Android 原生 WebView 应用与 iPhone PWA 三端同源的�
 | Android 7.0+ | 从发布页下载 `Serenty-Android.apk`，传到手机后允许「安装未知应用」并安装 |
 | 任意电脑，离线备用 | 下载单文件 `Serenty_三合一专业课刷题.html`，双击即可在浏览器中使用 |
 
-离线 PWA 压缩包、源码工程压缩包、完整安装说明与校验值同样附在发布页。详细步骤见 **[三端安装与使用指南](README_三端打包与使用指南.md)**。
+离线 PWA 压缩包、源码工程压缩包、完整安装说明与校验值同样附在发布页。GitHub Release 会把含中文的附件名转为纯英文（`Serenty_iPhone_PWA_Offline.zip`、`Serenty_Offline_Quiz.html`、`Serenty_Source_and_Cloud_Build.zip`、`Serenty_Installation_Guide.md`），内容不变；本机与 Google Drive 发布包保留中文名。详细步骤见 **[三端安装与使用指南](README_三端打包与使用指南.md)**。
 
 ## 功能
 

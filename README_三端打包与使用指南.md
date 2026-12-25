@@ -24,6 +24,8 @@
 | `Serenty_三端源码与云端打包工程.zip` | 完整源码与 GitHub Actions 工作流 |
 | `SHA256SUMS.txt` | 发布文件 SHA-256 校验值 |
 
+> **文件名说明**：Google Drive 发布包与本机交付目录保留上表的中文文件名。GitHub Release 会自动去除附件名里的非 ASCII 字符，因此发布页上四个含中文的附件显示为：`Serenty_iPhone_PWA_Offline.zip`（对应 `Serenty_iPhone_PWA离线包.zip`）、`Serenty_Offline_Quiz.html`（对应 `Serenty_三合一专业课刷题.html`）、`Serenty_Source_and_Cloud_Build.zip`（对应 `Serenty_三端源码与云端打包工程.zip`）、`Serenty_Installation_Guide.md`（对应 `Serenty_三端安装与使用指南.md`）。文件内容完全相同，Windows 与 Android 安装包名不变。
+
 ---
 
 ## 一、Windows 电脑（推荐标准安装包）
@@ -74,7 +76,7 @@ Get-FileHash .\Serenty_1.0.0_x64-setup.exe -Algorithm SHA256
 ### 方式 B：自行托管离线包（备用）
 
 1. 登录 Cloudflare 控制台 → **Workers & Pages → 创建 → Pages → 上传资产（Direct Upload）**。
-2. 直接上传 `Serenty_iPhone_PWA离线包.zip`（或解压后上传其中的 `index.html`、`manifest.webmanifest`、`sw.js`、`_headers`、`icons/`），点部署。
+2. 直接上传 `Serenty_iPhone_PWA离线包.zip`（GitHub Release 下载时名为 `Serenty_iPhone_PWA_Offline.zip`；或解压后上传其中的 `index.html`、`manifest.webmanifest`、`sw.js`、`_headers`、`icons/`），点部署。
 3. 用 Safari 打开生成的 `https://xxx.pages.dev` 链接 → 等缓存完成 → 分享 → 添加到主屏幕。
 
 也可以把本仓库推到自己的 GitHub，并在 **Settings → Pages → Source** 选择 **GitHub Actions**；仓库内置的 `deploy-iphone-pwa.yml` 会自动发布。
