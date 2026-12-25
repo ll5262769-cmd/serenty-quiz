@@ -28,7 +28,7 @@ Windows 桌面端、Android 原生 WebView 应用与 iPhone PWA 三端同源的�
 - **学习工具**：错题本、重测轮次、答题卡、筛选、全局搜索、速查口诀与计算题图示。
 - **跨设备迁移**：`UQZ1:` 进度码支持智能合并，兼容旧版 `HVI1:` / `PS1:` / `EM1:`。
 - **本地优先**：无账号系统；进度保存在本机，Windows 可把数据目录切换到 Google Drive / OneDrive 同步盘。
-- **便携版路径自适配**：Windows 免安装版即使放在含中文的目录中，也会自动转到 `%LOCALAPPDATA%\Serenty\Launcher` 的 ASCII 路径启动，规避 WebView2 的启动路径限制。
+- **Windows 启动路径自适配**：安装版和免安装版首次启动会自动转到 `%LOCALAPPDATA%\Serenty\Launcher` 的纯英文副本运行，即使放在含中文的目录（如「新建文件夹」或云端硬盘）也能正常打开，规避 WebView2 的启动路径限制。
 
 ## 仓库结构
 

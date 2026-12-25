@@ -299,8 +299,8 @@ fn set_window_theme(app: AppHandle, theme: String) -> Result<(), String> {
 
 // WebView2's browser process can abort during startup when the host executable
 // or working directory contains non-ASCII characters (for example a Chinese
-// folder name). Keep the installed app in place, but relay the portable build
-// through a copy under an ASCII-only LocalAppData directory.
+// folder name). Always relay the first launch through an ASCII-only Launcher
+// copy, then run the already-relayed child in place.
 #[cfg(target_os = "windows")]
 fn ensure_ascii_launch_path() {
     use std::env;
@@ -310,10 +310,6 @@ fn ensure_ascii_launch_path() {
     let Ok(current_exe) = env::current_exe() else {
         return;
     };
-    if current_exe.to_string_lossy().is_ascii() {
-        return;
-    }
-
     let ascii_root = env::var_os("LOCALAPPDATA")
         .map(PathBuf::from)
         .filter(|path| path.to_string_lossy().is_ascii())
