@@ -31,7 +31,7 @@
 1. 打开发布页，下载 `Serenty_1.0.0_x64-setup.exe`。
 2. 双击安装包并按向导完成安装，然后从开始菜单或桌面启动 **Serenty**。
 3. 如果 SmartScreen 提示「Windows 已保护你的电脑」，这是因为安装包未购买商业代码签名证书：点「更多信息 → 仍要运行」即可。请在运行前用 `SHA256SUMS.txt` 核对文件。
-4. 不想安装时，可下载 `Serenty-Windows-Portable.exe` 直接双击运行。Windows 11 已内置 WebView2；较旧 Windows 10 如果提示缺少 WebView2 Runtime，可先安装微软官方运行时，或改用标准安装包。
+4. 不想安装时，可下载 `Serenty-Windows-Portable.exe` 直接双击运行。如果它被放在含中文或特殊字符的目录（例如「新建文件夹」），首次启动会自动复制到 `%LOCALAPPDATA%\Serenty\Launcher\Serenty-Portable-1.0.0.exe` 的纯英文路径并从那里运行，以避开 WebView2 对非 ASCII 启动路径的限制。Windows 11 已内置 WebView2；较旧 Windows 10 如果提示缺少 WebView2 Runtime，可先安装微软官方运行时，或改用标准安装包。
 
 ### 桌面端专属能力
 

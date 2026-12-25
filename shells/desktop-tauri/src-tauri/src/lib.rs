@@ -297,8 +297,82 @@ fn set_window_theme(app: AppHandle, theme: String) -> Result<(), String> {
     Ok(())
 }
 
+// WebView2's browser process can abort during startup when the host executable
+// or working directory contains non-ASCII characters (for example a Chinese
+// folder name). Keep the installed app in place, but relay the portable build
+// through a copy under an ASCII-only LocalAppData directory.
+#[cfg(target_os = "windows")]
+fn ensure_ascii_launch_path() {
+    use std::env;
+    use std::path::PathBuf;
+    use std::process::{Command, Stdio};
+
+    let Ok(current_exe) = env::current_exe() else {
+        return;
+    };
+    if current_exe.to_string_lossy().is_ascii() {
+        return;
+    }
+
+    let ascii_root = env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .filter(|path| path.to_string_lossy().is_ascii())
+        .or_else(|| {
+            env::var_os("PUBLIC")
+                .map(PathBuf::from)
+                .filter(|path| path.to_string_lossy().is_ascii())
+        });
+    let Some(root) = ascii_root else {
+        return;
+    };
+
+    let dir = root.join("Serenty").join("Launcher");
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+
+    let target = dir.join(format!(
+        "Serenty-Portable-{}.exe",
+        env!("CARGO_PKG_VERSION")
+    ));
+    let same_file = fs::canonicalize(&current_exe)
+        .ok()
+        .zip(fs::canonicalize(&target).ok())
+        .map(|(a, b)| a == b)
+        .unwrap_or(false);
+    if same_file {
+        return;
+    }
+
+    if fs::copy(&current_exe, &target).is_err() && !target.exists() {
+        return;
+    }
+
+    let mut command = Command::new(&target);
+    command
+        .args(env::args_os().skip(1))
+        .current_dir(&dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+
+    if command.spawn().is_ok() {
+        std::process::exit(0);
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "windows")]
+    ensure_ascii_launch_path();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
