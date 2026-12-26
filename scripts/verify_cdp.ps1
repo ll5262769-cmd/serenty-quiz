@@ -1,14 +1,15 @@
 ﻿$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$htmlPath = 'G:\我的云端硬盘\Serenty_三合一专业课刷题.html'
-$outDir = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz\shots'
+$projRoot = Split-Path -Parent $PSScriptRoot
+$htmlPath = Join-Path $projRoot 'dist\Serenty_三合一专业课刷题.html'
+$outDir = Join-Path $projRoot 'shots'
 $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 $port = 9247
 $userData = Join-Path $env:TEMP ("uq_cdp_" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $userData, $outDir | Out-Null
 
-$url = 'file:///' + ($htmlPath -replace '\\', '/')
+$url = ([System.Uri]::new($htmlPath)).AbsoluteUri
 $proc = Start-Process -FilePath $chrome -ArgumentList @(
   '--headless=new', '--disable-gpu', "--remote-debugging-port=$port",
   "--user-data-dir=$userData", '--no-first-run', '--no-default-browser-check',
@@ -88,6 +89,123 @@ try {
 })()
 '@ | ConvertFrom-Json
   Check '0. Opening splash renders & tap-to-skip closes cleanly' ($splashSeen.hadSplash -and (-not $splashSeen.stillOpen)) ($splashSeen | ConvertTo-Json -Compress)
+
+  # 0b. Portal default boot + 3D HRBUST Main Building + strict separation + screenshots
+  $portalCheck = Eval-Js @'
+(async function(){
+  await new Promise(r => setTimeout(r, 380));
+  const sp = document.body.getAttribute('data-space');
+  const pv = document.getElementById('portal-view');
+  const cv = document.getElementById('hrbust-canvas');
+  const ft = document.querySelector('#portal-view .stage-footer');
+  const layout = document.getElementById('layout');
+  const campusV = document.getElementById('campus-view');
+  const m = window.__QUIZ_APP__.getModelStats();
+  const cvRect = cv ? cv.getBoundingClientRect() : { bottom: 9999 };
+  const ftRect = ft ? ft.getBoundingClientRect() : { top: 0 };
+  const layoutHidden = !layout || getComputedStyle(layout).display === 'none';
+  const campusHidden = !campusV || getComputedStyle(campusV).display === 'none';
+  const pinBtns = document.querySelectorAll('#portal-view [data-act="toggle-pin-space"]').length;
+  return JSON.stringify({
+    sp,
+    pvVis: !!(pv && getComputedStyle(pv).display !== 'none'),
+    layoutHidden, campusHidden, pinBtns,
+    particles: m ? m.particles : 0,
+    wireEdges: m ? m.wireEdges : 0,
+    nonEmpty: m ? m.nonEmptySamples : 0,
+    frameMs: m ? m.lastFrameMs : 999,
+    cvBottom: Math.round(cvRect.bottom),
+    ftTop: Math.round(ftRect.top),
+    noOverlap: cvRect.bottom <= ftRect.top + 1
+  });
+})()
+'@ | ConvertFrom-Json
+  Check '0b. Portal default space + 3D HRBUST model + zero text/model overlap' ($portalCheck.sp -eq 'portal' -and $portalCheck.pvVis -and $portalCheck.layoutHidden -and $portalCheck.campusHidden -and $portalCheck.pinBtns -eq 2 -and $portalCheck.particles -ge 8000 -and $portalCheck.wireEdges -ge 300 -and $portalCheck.nonEmpty -gt 30 -and $portalCheck.frameMs -lt 16 -and $portalCheck.noOverlap) ($portalCheck | ConvertTo-Json -Compress)
+  Snap '00_pc_portal_day.png'
+
+  # Capture dark portal + fullscreen aerial screenshots
+  Eval-Js "(function(){ const rt = window.__QUIZ_APP__.getState(); rt.prefs.theme='dark'; window.__QUIZ_APP__.applyTheme(); window.__QUIZ_APP__.getModelStats(); })()" | Out-Null
+  Start-Sleep -Milliseconds 250
+  Snap '00b_pc_portal_dark.png'
+  Eval-Js "(function(){ window.__QUIZ_APP__.toggleStageFullscreen(true); window.UQ.hrbustModel.setCamera('aerial'); })()" | Out-Null
+  Start-Sleep -Milliseconds 480
+  Snap '00c_pc_portal_fullscreen.png'
+  Eval-Js "(function(){ window.__QUIZ_APP__.toggleStageFullscreen(false); const rt = window.__QUIZ_APP__.getState(); rt.prefs.theme='light'; window.__QUIZ_APP__.applyTheme(); })()" | Out-Null
+  Start-Sleep -Milliseconds 200
+
+  # 0c. Subtle typing trail motion on portal command capsule + floating dropdown never shifts model
+  $trailCheck = Eval-Js @'
+(async function(){
+  const stageBefore = Math.round(document.getElementById('hrbust-stage').getBoundingClientRect().top);
+  const inp = document.getElementById('portal-cmd-input');
+  inp.focus();
+  const s0 = window.__QUIZ_APP__.getTypingTrailStats();
+  const word = '查东区空教室';
+  let cur = '';
+  for (const ch of word) {
+    cur += ch;
+    inp.value = cur;
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 32));
+  }
+  const s1 = window.__QUIZ_APP__.getTypingTrailStats();
+  const stageAfter = Math.round(document.getElementById('hrbust-stage').getBoundingClientRect().top);
+  const ddExpanded = document.getElementById('portal-capsule').classList.contains('is-expanded');
+  const tagsText = (document.querySelector('#portal-dropdown .cmd-tags-bar') || {}).innerText || '';
+  const hasLayer = !!document.querySelector('#portal-capsule .typing-trail-layer');
+  return JSON.stringify({
+    enabled: s1.enabled,
+    hasLayer,
+    pulseDelta: s1.pulseCount - s0.pulseCount,
+    ghostDelta: s1.ghostSpawns - s0.ghostSpawns,
+    wakeDelta: s1.wakeSpawns - s0.wakeSpawns,
+    ddExpanded,
+    tagsText,
+    stageShift: Math.abs(stageAfter - stageBefore)
+  });
+})()
+'@ | ConvertFrom-Json
+  $rSnapTrail = Send-Cdp 'Page.captureScreenshot' @{ format = 'png' }
+  [IO.File]::WriteAllBytes((Join-Path $outDir '00d_pc_portal_typing_trail.png'), [Convert]::FromBase64String($rSnapTrail.data))
+  Check '0c. Subtle typing trail fires on portal input + floating dropdown zero shift' ($trailCheck.enabled -and $trailCheck.hasLayer -and $trailCheck.pulseDelta -ge 4 -and $trailCheck.ghostDelta -ge 4 -and $trailCheck.wakeDelta -ge 4 -and $trailCheck.ddExpanded -and $trailCheck.tagsText.Contains('东区') -and $trailCheck.tagsText.Contains('空教室') -and $trailCheck.stageShift -le 1) ($trailCheck | ConvertTo-Json -Compress)
+
+  # 0d. Startup space pin + Focus mode + enter standalone study space for checks 1..27
+  $pinCheck = Eval-Js @'
+(async function(){
+  // Pin study space via portal door card pin button (must not enter study directly)
+  const pinBtn = document.querySelector('.door-card.is-study [data-act="toggle-pin-space"]');
+  pinBtn.click();
+  await new Promise(r => setTimeout(r, 120));
+  const rt = window.__QUIZ_APP__.getState();
+  const pinnedMode = rt.prefs.startupSpace;
+  const stayedPortal = document.body.getAttribute('data-space') === 'portal';
+  // Open and close Focus Astrolabe screensaver
+  window.__QUIZ_APP__.openFocusMode();
+  const focusVis = document.getElementById('focus-overlay').classList.contains('open');
+  window.__QUIZ_APP__.closeFocusMode();
+  const focusClosed = !document.getElementById('focus-overlay').classList.contains('open');
+  // Unpin back to portal default, then enter study space for quiz checks
+  await window.__QUIZ_APP__.setStartupSpace('portal', false);
+  const restoredMode = rt.prefs.startupSpace;
+  window.__QUIZ_APP__.enterSpace('study');
+  await new Promise(r => setTimeout(r, 120));
+  const inStudy = document.body.getAttribute('data-space') === 'study';
+  const portalHidden = getComputedStyle(document.getElementById('portal-view')).display === 'none';
+  const campusHidden = getComputedStyle(document.getElementById('campus-view')).display === 'none';
+  document.getElementById('toast').classList.remove('show');
+  // Verify typing trail also works on global search input inside study space
+  window.__QUIZ_APP__.openModal('search-modal');
+  await new Promise(r => setTimeout(r, 120));
+  const si = document.getElementById('global-search-input');
+  const st0 = window.__QUIZ_APP__.getTypingTrailStats();
+  si.focus(); si.value = '介电'; si.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 60));
+  const st1 = window.__QUIZ_APP__.getTypingTrailStats();
+  window.__QUIZ_APP__.closeAllModals();
+  return JSON.stringify({ pinnedMode, stayedPortal, focusVis, focusClosed, restoredMode, inStudy, portalHidden, campusHidden, searchPulseDelta: st1.pulseCount - st0.pulseCount });
+})()
+'@ | ConvertFrom-Json
+  Check '0d. Pin startup space, Focus overlay, study isolation & search typing trail' ($pinCheck.pinnedMode -eq 'study' -and $pinCheck.stayedPortal -and $pinCheck.focusVis -and $pinCheck.focusClosed -and $pinCheck.restoredMode -eq 'portal' -and $pinCheck.inStudy -and $pinCheck.portalHidden -and $pinCheck.campusHidden -and $pinCheck.searchPulseDelta -ge 1) ($pinCheck | ConvertTo-Json -Compress)
 
   # 1. Validate all 3 embedded courses & boot state
   $bootInfo = Eval-Js @'
@@ -275,7 +393,7 @@ try {
   await window.__QUIZ_APP__.activateCourse('motor-demo', false);
   const m1Opt = document.querySelector('.opt-btn[data-key="A"]');
   if (m1Opt) m1Opt.click();
-  const motorNoTier = !document.querySelector('.tier-seg');
+  const motorNoTier = !document.querySelector('#main-col .tier-seg');
   // Switching back immediately cancels pending motor-demo egg timer (tests cross-course guard!)
   await window.__QUIZ_APP__.activateCourse('hvi-2026', false);
   await new Promise(r => setTimeout(r, 600));
@@ -352,10 +470,11 @@ try {
   Start-Sleep -Milliseconds 250
   Snap '09_mob360_filter.png'
 
-  # 14. Zero forbidden brand mentions across entire HTML output
+  # 14. Zero forbidden brand mentions & legacy Google 4-color hex across entire HTML output
   $rawHtml = [System.IO.File]::ReadAllText($htmlPath, [System.Text.UTF8Encoding]::new($false))
   $brandHits = ([regex]::Matches($rawHtml, '(?i)\b(?:claude|anthropic)\b')).Count
-  Check '14. Zero brand identifiers in output HTML' ($brandHits -eq 0) ("hits=$brandHits")
+  $legacyHexHits = ([regex]::Matches($rawHtml, '(?i)#(?:4285F4|EA4335|FBBC05|34A853)\b')).Count
+  Check '14. Zero brand identifiers & legacy 4-color hex in output HTML' ($brandHits -eq 0 -and $legacyHexHits -eq 0) ("brandHits=$brandHits, legacyHexHits=$legacyHexHits")
 
   # 15. Judge 'N' key fix + Space key on cloze & calc
   $kbdCheck = Eval-Js @'
@@ -643,12 +762,963 @@ try {
   window.UQ.particles.closeActiveOverlay();
   const retriggered = window.__QUIZ_APP__.checkChoiceEasterEgg(false);
   window.__QUIZ_APP__.openModal('settings-modal');
-  const hasReplayBtn = !!document.querySelector('[data-act="replay-easter-egg"]');
+  const hasReplayBtn = !!document.querySelector('[data-act="replay-tab-egg"], [data-act="replay-easter-egg"]');
   window.__QUIZ_APP__.closeAllModals();
   return JSON.stringify({ retriggered, hasReplayBtn });
 })()
 '@ | ConvertFrom-Json
   Check '22. All-choices-done unlocks Easter egg once + replay btn' ($eggCheck.totalChoice -eq 65 -and $eggCheck.unlockedTs -and $eggCheck.eggVisible -and $eggCheck.hasAcc -and (-not $eggCheck2.retriggered) -and $eggCheck2.hasReplayBtn) (($eggCheck | ConvertTo-Json -Compress) + ' ' + ($eggCheck2 | ConvertTo-Json -Compress))
+
+  # 23. 1920x1080 maximized wide-screen layout + 10-col answer sheet + topbar exam chip + nowrap-tail
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1920; height = 1080; deviceScaleFactor = 1; mobile = $false }
+  $w1920 = Eval-Js @'
+(async function(){
+  document.getElementById('toast').classList.remove('show');
+  document.documentElement.setAttribute('data-theme', 'light');
+  const rt = window.__QUIZ_APP__.getState();
+  rt.prefs.theme = 'light';
+  rt.prefs.sidebarOpen = true;
+  rt.prefs.viewMode = 'focus';
+  rt.sessionLimit = 0;
+  window.__QUIZ_APP__.applyTheme();
+  await window.__QUIZ_APP__.activateCourse('hvi-2026', false);
+  const idx2 = rt.lastRenderedIds.indexOf('DP-Q2');
+  rt.focusIdx.exam = idx2 >= 0 ? idx2 : 0;
+  window.__QUIZ_APP__.renderAll();
+  await new Promise(r => setTimeout(r, 200));
+  const lay = document.querySelector('#layout');
+  const layW = Math.round(lay.getBoundingClientRect().width);
+  const mainW = Math.round(document.querySelector('#main-col').getBoundingClientRect().width);
+  const gridCols = getComputedStyle(document.querySelector('.wb-sheet-grid')).gridTemplateColumns.trim().split(/\s+/).length;
+  const chip = document.querySelector('.exam-chip-pc');
+  const chipVisible = !!(chip && getComputedStyle(chip).display !== 'none');
+  const chipText = chip ? chip.innerText.replace(/\s+/g, ' ').trim() : '';
+  const hasNowrapTail = !!document.querySelector('.q-stem .nowrap-tail');
+  return JSON.stringify({ iw: window.innerWidth, sw: document.documentElement.scrollWidth, layW, mainW, gridCols, chipVisible, chipText, hasNowrapTail });
+})()
+'@ | ConvertFrom-Json
+  Snap '17_pc_1920_maximized.png'
+  Check '23. 1920x1080 maximized wide layout, 10-col sheet, exam chip, nowrap-tail' ($w1920.sw -le $w1920.iw -and $w1920.layW -gt 1320 -and $w1920.gridCols -eq 10 -and $w1920.chipVisible -and $w1920.chipText.Contains('12.29 18:00') -and $w1920.chipText.Contains('西-新J407') -and $w1920.hasNowrapTail) ($w1920 | ConvertTo-Json -Compress)
+
+  # 24. Dual Easter Egg thresholds: <60% 做题蛆, 60-90% silent, >90% 做题王 comeback on judge tab
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false }
+  $grubCheck = Eval-Js @'
+(async function(){
+  await window.__QUIZ_APP__.activateCourse('ps-2026', false);
+  const rt = window.__QUIZ_APP__.getState();
+  rt.prefs.particlesEnabled = true;
+  rt.progress.tabEggs = {};
+  document.querySelector('[data-act="switch-tab"][data-val="judge"]').click();
+  const ids = (rt.idx.byTab.judge || []).slice();
+  // 9 right + 15 wrong = 9/24, then answer last wrong -> 9/25 = 36% (<60%)
+  for (let i = 0; i < ids.length - 1; i++) {
+    const q = rt.idx.qMap.get(ids[i]);
+    rt.progress.records[ids[i]] = Object.assign(window.UQ.merge.normRec(null), {
+      status: i < 9 ? 'correct' : 'wrong',
+      choice: i < 9 ? q.answer : !q.answer,
+      updatedAt: Date.now()
+    });
+  }
+  const lastId = ids[ids.length - 1];
+  const lastQ = rt.idx.qMap.get(lastId);
+  delete rt.progress.records[lastId];
+  rt.focusIdx.judge = rt.lastRenderedIds.indexOf(lastId);
+  window.__QUIZ_APP__.renderAll();
+  const wrongSel = lastQ.answer ? '.j-btn.is-f' : '.j-btn.is-t';
+  document.querySelector(wrongSel).click();
+  await new Promise(r => setTimeout(r, 1750));
+  const ov = document.getElementById('serenty-egg-overlay');
+  const grubVariant = ov ? ov.getAttribute('data-variant') : '';
+  const grubText = ov ? ov.innerText : '';
+  return JSON.stringify({ total: ids.length, grubVariant, has36: grubText.includes('36%') });
+})()
+'@ | ConvertFrom-Json
+  Snap '18_pc_easter_egg_grub.png'
+  $grubCheck2 = Eval-Js @'
+(async function(){
+  const rt = window.__QUIZ_APP__.getState();
+  const ids = (rt.idx.byTab.judge || []).slice();
+  const lastId = ids[ids.length - 1];
+  const lastQ = rt.idx.qMap.get(lastId);
+  window.UQ.particles.closeActiveOverlay();
+  // Check 60-90% silent zone (17/25 = 68%)
+  for (let i = 0; i < ids.length; i++) {
+    const q = rt.idx.qMap.get(ids[i]);
+    rt.progress.records[ids[i]] = Object.assign(window.UQ.merge.normRec(null), {
+      status: i < 17 ? 'correct' : 'wrong',
+      choice: i < 17 ? q.answer : !q.answer,
+      updatedAt: Date.now()
+    });
+  }
+  rt.progress.tabEggs.judge.kingAt = 0;
+  const midTriggered = window.__QUIZ_APP__.checkTabEasterEgg('judge', null);
+  // Check >90% comeback (25/25 = 100%)
+  for (let i = 0; i < ids.length - 1; i++) {
+    const q = rt.idx.qMap.get(ids[i]);
+    rt.progress.records[ids[i]] = Object.assign(window.UQ.merge.normRec(null), { status: 'correct', choice: q.answer, updatedAt: Date.now() });
+  }
+  delete rt.progress.records[lastId];
+  rt.focusIdx.judge = rt.lastRenderedIds.indexOf(lastId);
+  window.__QUIZ_APP__.renderAll();
+  const okSel = lastQ.answer ? '.j-btn.is-t' : '.j-btn.is-f';
+  document.querySelector(okSel).click();
+  await new Promise(r => setTimeout(r, 1500));
+  const ov2 = document.getElementById('serenty-egg-overlay');
+  const kingVariant = ov2 ? ov2.getAttribute('data-variant') : '';
+  window.UQ.particles.closeActiveOverlay();
+  return JSON.stringify({ midTriggered, kingVariant });
+})()
+'@ | ConvertFrom-Json
+  Check '24. Dual Easter eggs (<60% grub, 60-90% silent, >90% king comeback)' ($grubCheck.total -eq 25 -and $grubCheck.grubVariant -eq 'grub' -and $grubCheck.has36 -and (-not $grubCheck2.midTriggered) -and $grubCheck2.kingVariant -eq 'king') (($grubCheck | ConvertTo-Json -Compress) + ' ' + ($grubCheck2 | ConvertTo-Json -Compress))
+
+  # 25. Exam modal edit + Mobile 360 exam strip
+  $examCheck = Eval-Js @'
+(async function(){
+  window.__QUIZ_APP__.openModal('exam-modal');
+  await new Promise(r => setTimeout(r, 120));
+  document.getElementById('exam-edit-loc').value = '西-新F303';
+  document.querySelector('[data-act="save-exam-info"]').click();
+  await new Promise(r => setTimeout(r, 120));
+  const pcTxt = (document.querySelector('.exam-chip-pc') || {}).innerText || '';
+  window.__QUIZ_APP__.closeAllModals();
+  return JSON.stringify({ pcUpdated: pcTxt.includes('西-新F303') });
+})()
+'@ | ConvertFrom-Json
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 360; height = 740; deviceScaleFactor = 2; mobile = $true }
+  $mobExam = Eval-Js @'
+(function(){
+  document.getElementById('toast').classList.remove('show');
+  const strip = document.querySelector('.exam-strip-mob');
+  const pcChip = document.querySelector('.exam-chip-pc');
+  const wbBtn = document.querySelector('.pill-btn[data-act="toggle-wb"]');
+  return JSON.stringify({
+    stripVis: !!(strip && getComputedStyle(strip).display !== 'none'),
+    stripTxt: strip ? strip.innerText.replace(/\s+/g, ' ').trim() : '',
+    pcHidden: !pcChip || getComputedStyle(pcChip).display === 'none',
+    wbBtnHidden: !wbBtn || getComputedStyle(wbBtn).display === 'none',
+    iw: window.innerWidth, sw: document.documentElement.scrollWidth
+  });
+})()
+'@ | ConvertFrom-Json
+  Snap '19_mob360_exam_strip.png'
+  Eval-Js "window.__QUIZ_APP__.getState().prefs.examSchedules = {}; window.__QUIZ_APP__.renderAll();" | Out-Null
+  Check '25. Exam edit syncs PC chip & mobile 360 strip without overflow' ($examCheck.pcUpdated -and $mobExam.stripVis -and $mobExam.stripTxt.Contains('西-新F303') -and $mobExam.pcHidden -and $mobExam.wbBtnHidden -and $mobExam.sw -le $mobExam.iw) (($examCheck | ConvertTo-Json -Compress) + ' ' + ($mobExam | ConvertTo-Json -Compress))
+
+  # 26. Safe course management + fenced JSON paste + 1.5s/name delete guard + 12s undo + AI prompt generator
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false }
+  $bsCheck = Eval-Js @'
+(async function(){
+  const rt = window.__QUIZ_APP__.getState();
+  rt.bookshelfManageMode = false;
+  rt.bookshelfTab = 'import';
+  rt.pasteJsonOpen = false;
+  window.__QUIZ_APP__.openModal('bookshelf-modal');
+  await new Promise(r => setTimeout(r, 150));
+  const defaultDelBtns = document.querySelectorAll('[data-act="delete-course"], [data-act="hide-builtin-course"]').length;
+  // Enter manage mode & verify builtin course now exposes export + delete buttons (no more hide-only lock)
+  document.querySelector('[data-act="toggle-bookshelf-manage"]').click();
+  await new Promise(r => setTimeout(r, 150));
+  const builtinDelBtn = document.querySelector('[data-act="delete-course"][data-val="em-2026"]');
+  const builtinExpBtn = document.querySelector('[data-act="export-course-pack"][data-val="em-2026"]');
+  const hiddenShown = !!builtinDelBtn && !!builtinExpBtn;
+  // Delete builtin course with 1.5s + full name guard -> verify undo restores it cleanly
+  let builtinUndoOk = false;
+  if (builtinDelBtn) {
+    builtinDelBtn.click();
+    await new Promise(r => setTimeout(r, 120));
+    const bBtn = document.getElementById('btn-confirm-delete-course');
+    const bInp = document.getElementById('delete-confirm-input');
+    const bTitle = rt.pendingDeleteCourse ? rt.pendingDeleteCourse.title : '';
+    bInp.value = bTitle;
+    bInp.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise(r => setTimeout(r, 1750));
+    if (bBtn && !bBtn.disabled) {
+      bBtn.click();
+      await new Promise(r => setTimeout(r, 240));
+      const undoEl = document.querySelector('[data-act="undo-delete-course"]');
+      if (undoEl) {
+        undoEl.click();
+        await new Promise(r => setTimeout(r, 240));
+        builtinUndoOk = rt.coursesList.some(c => c.courseId === 'em-2026') && !(rt.prefs.deletedBuiltinIds || []).includes('em-2026');
+      }
+    }
+  }
+  const hiddenGone = builtinUndoOk;
+  // Exit manage & paste fenced JSON
+  document.querySelector('[data-act="toggle-bookshelf-manage"]').click();
+  await new Promise(r => setTimeout(r, 120));
+  document.querySelector('[data-act="toggle-paste-json"]').click();
+  await new Promise(r => setTimeout(r, 100));
+  const fenced = '```json\n{"schemaVersion":1,"courseMeta":{"courseId":"ai-paste-demo","title":"AI粘贴测试课","version":"1.0","topics":[{"id":"t1","name":"测试专题"}]},"assets":{},"questions":[{"id":"P1","kind":"judge","topicId":"t1","stem":"粘贴导入测试。","answer":true,"expBrief":"正确"}],"cheatSheets":[]}\n```';
+  document.getElementById('paste-course-json').value = fenced;
+  document.querySelector('[data-act="import-pasted-json"]').click();
+  await new Promise(r => setTimeout(r, 260));
+  const pastedActive = rt.course && rt.course.courseMeta.courseId === 'ai-paste-demo';
+  // Trigger safe delete modal
+  document.querySelector('[data-act="toggle-bookshelf-manage"]').click();
+  await new Promise(r => setTimeout(r, 120));
+  const delBtn = document.querySelector('[data-act="delete-course"][data-val="ai-paste-demo"]');
+  if (delBtn) delBtn.click();
+  await new Promise(r => setTimeout(r, 150));
+  const cBtn = document.getElementById('btn-confirm-delete-course');
+  const initDisabled = !!(cBtn && cBtn.disabled);
+  const cInp = document.getElementById('delete-confirm-input');
+  cInp.value = '错误名称';
+  cInp.dispatchEvent(new Event('input', { bubbles: true }));
+  const wrongDisabled = cBtn.disabled;
+  cInp.value = 'AI粘贴测试课';
+  cInp.dispatchEvent(new Event('input', { bubbles: true }));
+  const earlyDisabled = cBtn.disabled; // still inside 1.5s cooldown
+  await new Promise(r => setTimeout(r, 1750));
+  const unlockedAfterWait = !cBtn.disabled;
+  cBtn.click();
+  await new Promise(r => setTimeout(r, 260));
+  const undoVisible = !!document.querySelector('.undo-banner');
+  document.querySelector('[data-act="undo-delete-course"]').click();
+  await new Promise(r => setTimeout(r, 220));
+  const restoredOk = rt.coursesList.some(c => c.courseId === 'ai-paste-demo');
+  // Switch to AI prompt generator tab & check both scenario templates
+  document.querySelector('[data-act="toggle-bookshelf-manage"]').click();
+  document.querySelector('[data-act="set-bookshelf-tab"][data-val="prompt"]').click();
+  await new Promise(r => setTimeout(r, 150));
+  const pTitle = document.getElementById('prompt-title');
+  pTitle.value = '电机学';
+  pTitle.dispatchEvent(new Event('input', { bubbles: true }));
+  const photoTab = document.querySelector('[data-act="prompt-set-scenario"][data-val="photo"]');
+  if (photoTab) photoTab.click();
+  await new Promise(r => setTimeout(r, 100));
+  const photoTxt = (document.getElementById('prompt-preview-pre') || {}).textContent || '';
+  const photoOk = photoTxt.includes('拍照') && photoTxt.includes('OCR');
+  const fullTab = document.querySelector('[data-act="prompt-set-scenario"][data-val="full"]');
+  if (fullTab) fullTab.click();
+  await new Promise(r => setTimeout(r, 100));
+  const previewDet = document.querySelector('.prompt-preview');
+  if (previewDet) previewDet.open = true;
+  document.getElementById('toast').classList.remove('show');
+  const bsBody = document.getElementById('bookshelf-body');
+  if (bsBody) bsBody.scrollTop = bsBody.scrollHeight;
+  const preTxt = (document.getElementById('prompt-preview-pre') || {}).textContent || '';
+  const promptOk = photoOk && preTxt.includes('电机学') && preTxt.includes('schemaVersion') && preTxt.includes('{{opt:A}}') && preTxt.includes('expTeach');
+  return JSON.stringify({ defaultDelBtns, hiddenShown, hiddenGone, pastedActive, initDisabled, wrongDisabled, earlyDisabled, unlockedAfterWait, undoVisible, restoredOk, promptOk });
+})()
+'@ | ConvertFrom-Json
+  Snap '20_pc_bookshelf_ai_prompt.png'
+  Eval-Js "window.__QUIZ_APP__.closeAllModals()" | Out-Null
+  Check '26. Safe course management, paste JSON, delete guard+undo, AI prompt' ($bsCheck.defaultDelBtns -eq 0 -and $bsCheck.hiddenShown -and $bsCheck.hiddenGone -and $bsCheck.pastedActive -and $bsCheck.initDisabled -and $bsCheck.wrongDisabled -and $bsCheck.earlyDisabled -and $bsCheck.unlockedAfterWait -and $bsCheck.undoVisible -and $bsCheck.restoredOk -and $bsCheck.promptOk) ($bsCheck | ConvertTo-Json -Compress)
+
+  # 27. L3 refined features: 3-tier font size, 28-day heatmap, Ask AI copy text, 20Q mini-session, due filter
+  $l3Check = Eval-Js @'
+(async function(){
+  await window.__QUIZ_APP__.activateCourse('hvi-2026', false);
+  const rt = window.__QUIZ_APP__.getState();
+  rt.prefs.fontSize = 'compact'; window.__QUIZ_APP__.applyFontSize();
+  const fsCompact = parseFloat(getComputedStyle(document.querySelector('.q-stem')).fontSize);
+  rt.prefs.fontSize = 'large'; window.__QUIZ_APP__.applyFontSize();
+  const fsLarge = parseFloat(getComputedStyle(document.querySelector('.q-stem')).fontSize);
+  rt.prefs.fontSize = 'normal'; window.__QUIZ_APP__.applyFontSize();
+  const hmCells = document.querySelectorAll('#wb-heatmap-card .hm-grid .hm-cell').length;
+  const hmTxt = (document.getElementById('wb-heatmap-card') || {}).innerText || '';
+  const sampleQ = rt.idx.qMap.get('DP-Q1');
+  const askTxt = window.__QUIZ_APP__.buildAskAiText(sampleQ);
+  const askOk = askTxt.includes('【题干】') && askTxt.includes('【参考答案】') && !askTxt.includes('{{opt:');
+  // 20-question mini-session check
+  rt.sessionLimit = 20; rt.sessionBatchOffset = 0; window.__QUIZ_APP__.renderAll();
+  const miniLen = rt.lastRenderedIds.length;
+  rt.sessionLimit = 0;
+  // Due review filter check
+  const dueCnt = window.UQ.engine.countDueWrong(rt.idx, rt.progress);
+  rt.tab = 'wrong'; rt.wrongFilter = 'due'; window.__QUIZ_APP__.renderAll();
+  const dueFilterNoErr = (window.__errs || []).length === 0;
+  return JSON.stringify({ fsCompact, fsLarge, hmCells, hmTxt: hmTxt.replace(/\s+/g, ' ').trim(), askOk, miniLen, dueCnt, dueFilterNoErr });
+})()
+'@ | ConvertFrom-Json
+  Check '27. L3 3-tier font, 28d heatmap, Ask AI, 20Q mini-session, due filter' ($l3Check.fsLarge -gt $l3Check.fsCompact -and $l3Check.hmCells -eq 28 -and $l3Check.askOk -and $l3Check.miniLen -eq 20 -and $l3Check.dueFilterNoErr) ($l3Check | ConvertTo-Json -Compress)
+
+  # 28. Phase 2 Browser/PWA graceful degradation in standalone campus view & 360px zero overflow
+  $c28Pc = Eval-Js @'
+(function(){
+  const btn = document.querySelector('.tb-campus-btn');
+  const vis = !!(btn && getComputedStyle(btn).display !== 'none');
+  window.__QUIZ_APP__.openCampusModal('exams');
+  const sp = document.body.getAttribute('data-space');
+  const txt = (document.getElementById('campus-view') || {}).innerText || '';
+  const layoutHidden = getComputedStyle(document.getElementById('layout')).display === 'none';
+  window.__QUIZ_APP__.enterSpace('study');
+  return JSON.stringify({ vis, sp, layoutHidden, hasNotice: txt.includes('CORS') || txt.includes('跨域'), noErr: (window.__errs || []).length === 0 });
+})()
+'@ | ConvertFrom-Json
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 360; height = 740; deviceScaleFactor = 2; mobile = $true }
+  $c28Mob = Eval-Js @'
+(function(){
+  const stripBtn = document.querySelector('.campus-strip-btn');
+  const vis = !!(stripBtn && getComputedStyle(stripBtn).display !== 'none');
+  const pcBtn = document.querySelector('.tb-campus-btn');
+  const pcHidden = !pcBtn || getComputedStyle(pcBtn).display === 'none';
+  return JSON.stringify({ vis, pcHidden, iw: window.innerWidth, sw: document.documentElement.scrollWidth });
+})()
+'@ | ConvertFrom-Json
+  Check '28. Standalone campus CORS fallback on Web + zero overflow on 360px' ($c28Pc.vis -and $c28Pc.sp -eq 'campus' -and $c28Pc.layoutHidden -and $c28Pc.hasNotice -and $c28Pc.noErr -and $c28Mob.vis -and $c28Mob.pcHidden -and $c28Mob.sw -le $c28Mob.iw) (($c28Pc | ConvertTo-Json -Compress) + ' ' + ($c28Mob | ConvertTo-Json -Compress))
+
+  # 29. Install realistic HRBUST mock transport & verify manual CAPTCHA login + persistent session
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false }
+  $c29 = Eval-Js @'
+(async function(){
+  function b64(str) {
+    const bytes = new TextEncoder().encode(str);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return btoa(bin);
+  }
+  const svgCap = '<svg xmlns="http://www.w3.org/2000/svg" width="90" height="32"><rect width="90" height="32" fill="#f7f4eb"/><text x="14" y="22" font-size="18" fill="#222">7646</text></svg>';
+  const mockState = { loggedIn: false, examLoc: '西-新J412', roomDelayMs: 0, evaDone: {}, lastEvaFields: [], vault: null, reqLog: [] };
+  window.__CAMPUS_MOCK_STATE__ = mockState;
+  window.__CAMPUS_MOCK_TRANSPORT__ = {
+    async campusClearCookies() { mockState.loggedIn = false; },
+    async campusVaultGet() { return mockState.vault; },
+    async campusVaultSet(obj) { mockState.vault = obj; },
+    async campusVaultClear() { mockState.vault = null; },
+    async campusHttp(req) {
+      mockState.reqLog.push({ method: req.method, url: req.url, form: req.form || null });
+      const u = String(req.url || '');
+      if (u.includes('getCaptcha.do')) {
+        return { ok: true, status: 200, finalUrl: u, contentType: 'image/svg+xml', bodyBase64: b64(svgCap), elapsedMs: 30 };
+      }
+      if (u.includes('checkCaptcha.do')) {
+        const ok = u.includes('captchaCode=7646');
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/plain;charset=UTF-8', bodyBase64: b64(ok ? 'true' : 'false'), elapsedMs: 20 };
+      }
+      if (u.includes('j_acegi_security_check')) {
+        const f = req.form || [];
+        const cp = (f.find(x => x[0] === 'j_captcha') || [])[1];
+        if (cp === '7646') mockState.loggedIn = true;
+        return { ok: true, status: 200, finalUrl: 'http://jwzx.hrbust.edu.cn/academic/index_new.jsp', contentType: 'text/html;charset=UTF-8', bodyBase64: b64('<html>ok</html>'), elapsedMs: 80 };
+      }
+      if (u.includes('listLeft.do')) {
+        const menu = mockState.loggedIn ? `<ul id="menu">
+          <li><a href="manager/examstu/studentQueryAllExam.do">学生考试安排</a></li>
+          <li><a href="student/currcourse/currcourse.jsdo">本学期课表</a></li>
+          <li><a href="teacher/teachresource/roomschedulequery.jsdo">教室查询</a></li>
+          <li><a href="eva/index/resultlist.jsdo">教学评价</a></li>
+        </ul>` : '<ul id="menu"></ul>';
+        const html = `<html><body><div id="date"><p>2026年12月25日 周五 <span>2026秋 第17周</span></p></div>${menu}</body></html>`;
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: 40 };
+      }
+      if (u.includes('studentQueryAllExam.do')) {
+        const html = `<html><body><table>
+          <tr><th>课程号</th><th>课程名称</th><th>考试时间</th><th>考试地点</th><th>考试性质</th></tr>
+          <tr><td>U030123ZN03W5</td><td>电机学</td><td>2026-12-23 18:00--19:40</td><td>西-新F303</td><td>正常考试</td></tr>
+          <tr><td>U030123ZN04W5</td><td>电力工程</td><td>2026-12-28 18:00--19:40</td><td>${mockState.examLoc}</td><td>正常考试</td></tr>
+          <tr><td>U030123ZN23W5</td><td>高电压绝缘技术（D方向）</td><td>2026-12-29 18:00--19:40</td><td>西-新J407（直播）</td><td>正常考试</td></tr>
+          <tr><td>U030123ZN05W5</td><td>电工材料基础</td><td>2027-01-05 10:10--11:50</td><td>西-新H507</td><td>正常考试</td></tr>
+        </table></body></html>`;
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: 60 };
+      }
+      if (u.includes('currcourse.jsdo')) {
+        const html = `<html><body>
+          <eduaffair:curr studentId="S1001" year="2026" term="1" />
+          <select name="year"><option value="2026" selected>2026</option><option value="2025">2025</option></select>
+          <select name="term"><option value="1" selected>秋</option><option value="2">春</option></select>
+          <table>
+            <tr><th>课程名称</th><th>任课教师</th><th>学分</th><th>选课属性</th><th>上课时间、地点</th></tr>
+            <tr><td>高电压绝缘技术</td><td>教师A</td><td>5</td><td>限选</td><td>4-16周 星期一 第五大节 西-新J403</td></tr>
+            <tr><td>电力工程</td><td>教师B</td><td>3</td><td>必修</td><td>9-16周 星期三 第四大节 西-新J507</td></tr>
+            <tr><td>电工材料基础</td><td>教师C</td><td>2.5</td><td>必修</td><td>4-16双周 星期四 第二大节 西-新J409<br>第17周 星期二 第五大节 西-新J409</td></tr>
+            <tr><td>课程设计（单片机）</td><td>教师D</td><td>3</td><td>必修</td><td>第1周 2-3</td></tr>
+          </table>
+        </body></html>`;
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: 55 };
+      }
+      if (u.includes('showTimetable.do')) {
+        const emptyRow = '<tr class="infolist_hr_common"><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>';
+        const r1 = '<tr class="infolist_hr_common"><td></td><td></td><td></td><td>&lt;&lt;电工材料基础;6&lt;br&gt;西-新J409&lt;br&gt;教师C&lt;br&gt;4-16双周&gt;&gt;</td><td></td><td></td><td></td></tr>';
+        const r3 = '<tr class="infolist_hr_common"><td></td><td></td><td>&lt;&lt;电力工程;5&lt;br&gt;西-新J507&lt;br&gt;教师B&lt;br&gt;9-16周&gt;&gt;</td><td></td><td></td><td></td><td></td></tr>';
+        const r4 = '<tr class="infolist_hr_common"><td>&lt;&lt;高电压绝缘技术;1&lt;br&gt;西-新J403&lt;br&gt;教师A&lt;br&gt;4-17周&gt;&gt;</td><td>&lt;&lt;电工材料基础;6&lt;br&gt;西-新J409&lt;br&gt;教师C&lt;br&gt;第17周&gt;&gt;</td><td></td><td></td><td></td><td></td><td></td></tr>';
+        const html = `<html><body><table id="timetable">${emptyRow}${r1}${emptyRow}${r3}${r4}${emptyRow}</table></body></html>`;
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: 60 };
+      }
+      if (u.includes('roomschedulequery.jsdo')) {
+        if (mockState.roomDelayMs > 0 && req.method === 'POST') {
+          await new Promise(r => setTimeout(r, mockState.roomDelayMs));
+        }
+        const table = req.method === 'POST' ? `<table>
+          <tr><th>教室</th><th>1-2节</th><th>3-4节</th><th>5-6节</th><th>7-8节</th><th>9-10节</th><th>11-12节</th></tr>
+          <tr><td>西-新J407</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
+          <tr><td>西-新J409</td><td bgcolor="#ffcccc">电机学</td><td></td><td bgcolor="#ffcccc">电力工程</td><td></td><td></td><td></td></tr>
+        </table>` : '';
+        const html = `<html><body><form action="http://jwzx.hrbust.edu.cn/academic/teacher/teachresource/roomschedulequery.jsdo" method="post">
+          <input type="hidden" name="token" value="roomtok" />
+          <table>
+            <tr><td>选择教学区</td><td><select name="aid"><option value="1" selected>西区</option><option value="2">南区</option></select></td></tr>
+            <tr><td>选择教学楼</td><td><select name="buildingid"><option value="J" selected>新教学楼J</option><option value="H">新教学楼H</option></select></td></tr>
+            <tr><td>选择周次</td><td><select name="week"><option value="17" selected>第17周</option><option value="18">第18周</option></select></td></tr>
+            <tr><td>选择星期</td><td><select name="weekday"><option value="5" selected>周五</option><option value="1">周一</option></select></td></tr>
+          </table>
+        </form>${table}</body></html>`;
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: req.method === 'POST' ? mockState.roomDelayMs : 45 };
+      }
+      if (u.includes('resultlist.jsdo')) {
+        const courses = [
+          ['教师1', '课程设计'], ['教师2', '电力电子技术'], ['教师3', '电机学A'], ['教师4', '电机学B'],
+          ['教师5', '电力工程'], ['教师6', '电工材料基础'], ['教师7', '高电压技术'], ['教师8', '高电压绝缘A'],
+          ['教师9', '高电压绝缘B'], ['教师10', '高电压绝缘C']
+        ];
+        const rows = courses.map((c, i) => {
+          const done = !!mockState.evaDone[i + 1];
+          return `<tr><td>${c[0]}</td><td>${c[1]}</td><td>${done ? '已评估' : '未评估'}</td><td><a href="http://jwzx.hrbust.edu.cn/academic/eva/index/evaindexinfo.jsdo?id=${i + 1}">评估</a></td></tr>`;
+        }).join('');
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(`<html><body><table><tr><th>教师</th><th>课程</th><th>评估状态</th><th>操作</th></tr>${rows}</table></body></html>`), elapsedMs: 50 };
+      }
+      if (u.includes('evaindexinfo.jsdo')) {
+        if (req.method === 'POST') {
+          const m = (req.form || []).find(x => x[0] === 'evaId');
+          const id = m ? m[1] : '0';
+          mockState.evaDone[id] = true;
+          mockState.lastEvaFields.push(req.form);
+          return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64('<html><body>评估成功</body></html>'), elapsedMs: 60 };
+        }
+        const mId = (u.match(/id=(\d+)/) || [])[1] || '1';
+        let radios = '';
+        for (let i = 1; i <= 13; i++) {
+          radios += `<tr><td>指标${i}</td><td><input type="radio" name="q${i}" value="A"><input type="radio" name="q${i}" value="B"><input type="radio" name="q${i}" value="C"><input type="radio" name="q${i}" value="D"></td></tr>`;
+        }
+        const html = `<html><body><form name="form1" action="http://jwzx.hrbust.edu.cn/academic/eva/index/evaindexinfo.jsdo" method="post">
+          <input type="hidden" name="evaId" value="${mId}" /><input type="hidden" name="csrfTok" value="tk_${mId}" />
+          <table>${radios}</table>
+          <textarea name="txt1"></textarea><textarea name="txt2"></textarea><textarea name="txt3"></textarea><textarea name="txt4"></textarea>
+        </form></body></html>`;
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: 45 };
+      }
+      return { ok: false, status: 404, finalUrl: u, contentType: 'text/html', bodyBase64: '', elapsedMs: 10 };
+    }
+  };
+
+  window.__QUIZ_APP__.openCampusModal('exams');
+  document.querySelector('[data-act="campus-open-login"]').click();
+  await new Promise(r => setTimeout(r, 150));
+  const capImg = document.querySelector('#campus-login-modal .captcha-img-btn img');
+  const capLoaded = !!(capImg && (capImg.getAttribute('src') || '').startsWith('data:image/'));
+  document.getElementById('campus-u').value = '2026000001';
+  document.getElementById('campus-p').value = 'testpass';
+  document.getElementById('campus-c').value = '7646';
+  const pwNoTrail = document.getElementById('campus-p').hasAttribute('data-no-trail');
+  const stPw0 = window.__QUIZ_APP__.getTypingTrailStats();
+  document.getElementById('campus-p').focus();
+  document.getElementById('campus-p').dispatchEvent(new Event('input', { bubbles: true }));
+  const stPw1 = window.__QUIZ_APP__.getTypingTrailStats();
+  const pwTrailBlocked = pwNoTrail && (stPw1.ghostSpawns === stPw0.ghostSpawns);
+  document.querySelector('[data-act="campus-do-login"]').click();
+  await new Promise(r => setTimeout(r, 320));
+  const st = window.__QUIZ_APP__.getCampusState();
+  const barTxt = (document.querySelector('#campus-view .campus-status-bar') || {}).innerText || '';
+  const vaultSaved = !!(mockState.vault && mockState.vault.username === '2026000001');
+  window.__QUIZ_APP__.closeAllModals();
+  return JSON.stringify({ capLoaded, loggedIn: st.loggedIn, week: st.currentWeek, hasRoomsUrl: !!st.menuUrls.rooms, barTxt, vaultSaved, pwTrailBlocked });
+})()
+'@ | ConvertFrom-Json
+  Check '29. Mock HRBUST login + manual CAPTCHA + vault + pw trail blocked' ($c29.capLoaded -and $c29.loggedIn -and $c29.week -eq 17 -and $c29.hasRoomsUrl -and $c29.barTxt.Contains('第17周') -and $c29.vaultSaved -and $c29.pwTrailBlocked) ($c29 | ConvertTo-Json -Compress)
+
+  # 30. Background exam sync updates topbar chip WITHOUT resetting quiz card/draft
+  $c30 = Eval-Js @'
+(async function(){
+  window.__QUIZ_APP__.enterSpace('study');
+  await window.__QUIZ_APP__.activateCourse('ps-2026', false);
+  const rt = window.__QUIZ_APP__.getState();
+  // Select a specific multi-select or question draft before syncing
+  document.querySelector('[data-act="switch-tab"][data-val="exam"]').click();
+  const multiQ = rt.lastRenderedIds.find(id => rt.idx.qMap.get(id)?.kind === 'multi') || rt.lastRenderedIds[3];
+  rt.focusIdx.exam = rt.lastRenderedIds.indexOf(multiQ);
+  window.__QUIZ_APP__.renderAll();
+  const beforeIdx = rt.focusIdx.exam;
+  rt.multiDraft[multiQ] = ['A', 'C'];
+  const beforeDraft = JSON.stringify(rt.multiDraft[multiQ]);
+  const beforeChip = (document.querySelector('.exam-chip-pc') || {}).innerText || '';
+  await window.__QUIZ_APP__.syncCampusExams({ silent: true });
+  const afterChip = (document.querySelector('.exam-chip-pc') || {}).innerText || '';
+  const afterIdx = rt.focusIdx.exam;
+  const afterDraft = JSON.stringify(rt.multiDraft[multiQ]);
+  return JSON.stringify({ beforeChip, afterChip, idxSame: beforeIdx === afterIdx, draftSame: beforeDraft === afterDraft, updatedLoc: afterChip.includes('西-新J412') });
+})()
+'@ | ConvertFrom-Json
+  Check '30. Exam sync updates PC chip while preserving quiz focus & draft 100%' ($c30.idxSame -and $c30.draftSame -and $c30.updatedLoc) ($c30 | ConvertTo-Json -Compress)
+
+  # 31. Timetable parsing: week 17 vs week 10 even-week + list includes 课程设计
+  $c31 = Eval-Js @'
+(async function(){
+  window.__QUIZ_APP__.openCampusModal('timetable');
+  await window.__QUIZ_APP__.syncCampusTimetable();
+  await new Promise(r => setTimeout(r, 150));
+  const w17Cards = document.querySelectorAll('.tt-grid .tt-cell-card').length;
+  const rt = window.__QUIZ_APP__.getState();
+  rt.campus.ttWeek = 10;
+  window.__QUIZ_APP__.openCampusModal('timetable');
+  await new Promise(r => setTimeout(r, 80));
+  const w10Cards = document.querySelectorAll('.tt-grid .tt-cell-card').length;
+  rt.campus.ttWeek = 17;
+  window.__QUIZ_APP__.openCampusModal('timetable');
+  document.getElementById('toast').classList.remove('show');
+  const hasCourseDesignInList = (rt.campus.timetable.courseList || []).some(c => c.name.includes('课程设计'));
+  return JSON.stringify({ w17Cards, w10Cards, hasCourseDesignInList });
+})()
+'@ | ConvertFrom-Json
+  Snap '21_pc_campus_timetable.png'
+  Check '31. Timetable week 17 (2) vs week 10 even (3) + full list' ($c31.w17Cards -eq 2 -and $c31.w10Cards -eq 3 -and $c31.hasCourseDesignInList) ($c31 | ConvertTo-Json -Compress)
+
+  # 32. Live room query (1300ms delay -> progress modal pops up -> minimize to bg pill -> quiz stays usable -> live result)
+  $c32 = Eval-Js @'
+(async function(){
+  window.__CAMPUS_MOCK_STATE__.roomDelayMs = 1350;
+  await window.__QUIZ_APP__.initRoomQueryForm();
+  window.__QUIZ_APP__.openCampusModal('rooms');
+  // Trigger slow query without awaiting completion immediately
+  const p = window.__QUIZ_APP__.runLiveRoomQuery();
+  await new Promise(r => setTimeout(r, 980));
+  const progModalOpen = document.getElementById('campus-progress-modal').classList.contains('open');
+  // Minimize to background pill
+  document.querySelector('#campus-progress-modal [data-act="campus-bg-minimize"]').click();
+  const pillVisible = getComputedStyle(document.getElementById('campus-bg-pill')).display !== 'none';
+  await p;
+  await new Promise(r => setTimeout(r, 120));
+  const roomCards = document.querySelectorAll('#campus-view .room-card').length;
+  const freeFirst = (document.querySelector('#campus-view .room-card') || {}).innerText || '';
+  const hasRaw = !!document.querySelector('#campus-view .room-raw-table');
+  const progClosed = !document.getElementById('campus-progress-modal').classList.contains('open');
+  const pillGone = getComputedStyle(document.getElementById('campus-bg-pill')).display === 'none';
+  window.__CAMPUS_MOCK_STATE__.roomDelayMs = 0;
+  return JSON.stringify({ progModalOpen, pillVisible, roomCards, freeFirst: freeFirst.includes('J407'), hasRaw, progClosed, pillGone });
+})()
+'@ | ConvertFrom-Json
+  Check '32. Delayed room query pops progress modal, minimizes cleanly, returns live data' ($c32.progModalOpen -and $c32.pillVisible -and $c32.roomCards -eq 2 -and $c32.freeFirst -and $c32.hasRaw -and $c32.progClosed -and $c32.pillGone) ($c32 | ConvertTo-Json -Compress)
+
+  # Capture dark mode progress popup screenshot on rooms tab
+  $c32Dark = Eval-Js @'
+(async function(){
+  const rt = window.__QUIZ_APP__.getState();
+  rt.prefs.theme = 'dark'; window.__QUIZ_APP__.applyTheme();
+  window.__CAMPUS_MOCK_STATE__.roomDelayMs = 1500;
+  const p = window.__QUIZ_APP__.runLiveRoomQuery();
+  await new Promise(r => setTimeout(r, 1000));
+  return 'ok';
+})()
+'@
+  Snap '23_pc_campus_progress_dark.png'
+  Eval-Js "window.__QUIZ_APP__.getState().prefs.theme = 'light'; window.__QUIZ_APP__.applyTheme();" | Out-Null
+  Start-Sleep -Milliseconds 700
+
+  # 33. Updated eva policy: every course defaults to final tier "优" (11 优 + 2 良 non-uniform inside), optional 25/50/25, confirm gate, hidden tokens
+  $c33 = Eval-Js @'
+(async function(){
+  window.__QUIZ_APP__.openCampusModal('eva');
+  await window.__QUIZ_APP__.syncCampusEvaList();
+  await new Promise(r => setTimeout(r, 120));
+  const rt = window.__QUIZ_APP__.getState();
+  const ratios = window.UQ.campus.computePlanRatios(rt.campus.evaPlan);
+  const mixExc = window.UQ.campus.getInnerMix('excellent', 13);
+  document.getElementById('toast').classList.remove('show');
+  return JSON.stringify({ total: ratios.total, exc: ratios.excellent, allExc: ratios.allExcellent, compliant: ratios.compliant, mixExcCount: mixExc.exc, mixGoodCount: mixExc.good, mixNonIdentical: mixExc.nonIdentical });
+})()
+'@ | ConvertFrom-Json
+  Snap '22_pc_campus_rooms_eva.png'
+  $c33b = Eval-Js @'
+(async function(){
+  const rt = window.__QUIZ_APP__.getState();
+  // Test optional 25/50/25 reference button then restore all-excellent
+  document.querySelector('[data-act="eva-auto-quota"]').click();
+  const rQuota = window.UQ.campus.computePlanRatios(rt.campus.evaPlan);
+  document.querySelector('[data-act="eva-set-all-exc"]').click();
+  const rBackAllExc = window.UQ.campus.computePlanRatios(rt.campus.evaPlan);
+  // Submit single course -> must open irreversible confirmation modal first
+  const sentBeforeConfirm = window.__CAMPUS_MOCK_STATE__.lastEvaFields.length;
+  document.querySelector('[data-act="eva-submit-one"][data-idx="0"]').click();
+  await new Promise(r => setTimeout(r, 100));
+  const confirmOpen = document.getElementById('campus-eva-confirm-modal').classList.contains('open');
+  // Execute confirmed single submission
+  document.querySelector('[data-act="campus-eva-confirm-exec"]').click();
+  await new Promise(r => setTimeout(r, 350));
+  const sentAfter = window.__CAMPUS_MOCK_STATE__.lastEvaFields.length;
+  const payload = window.__CAMPUS_MOCK_STATE__.lastEvaFields[0] || [];
+  const hasHiddenTok = payload.some(x => x[0] === 'csrfTok' && x[1] === 'tk_1');
+  const qVals = payload.filter(x => /^q\d+$/.test(x[0])).map(x => x[1]);
+  const aCnt = qVals.filter(v => v === 'A').length;
+  const bCnt = qVals.filter(v => v === 'B').length;
+  const nonIdentical = new Set(qVals).size >= 2;
+  const doneCount = rt.campus.evaPlan.filter(x => x.status === 'done').length;
+  return JSON.stringify({ quotaMixed: (!rQuota.allExcellent && rQuota.midPoor >= 2), backAllExc: rBackAllExc.allExcellent, sentBeforeConfirm, confirmOpen, sentAfter, hasHiddenTok, radioCnt: qVals.length, aCnt, bCnt, nonIdentical, doneCount });
+})()
+'@ | ConvertFrom-Json
+  Check '33. Updated eva default all-tier-优 (11优+2良), optional quota, confirm gate, hidden tokens' ($c33.total -eq 10 -and $c33.exc -eq 10 -and $c33.allExc -and $c33.compliant -and $c33.mixExcCount -eq 11 -and $c33.mixGoodCount -eq 2 -and $c33.mixNonIdentical -and $c33b.quotaMixed -and $c33b.backAllExc -and $c33b.sentBeforeConfirm -eq 0 -and $c33b.confirmOpen -and $c33b.sentAfter -eq 1 -and $c33b.hasHiddenTok -and $c33b.radioCnt -eq 13 -and $c33b.aCnt -eq 11 -and $c33b.bCnt -eq 2 -and $c33b.nonIdentical -and $c33b.doneCount -eq 1) (($c33 | ConvertTo-Json -Compress) + ' ' + ($c33b | ConvertTo-Json -Compress))
+
+  # 34. Mobile 360px standalone campus view & portal view (zero overflow + canvas/footer separated)
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 360; height = 740; deviceScaleFactor = 2; mobile = $true }
+  $cMob = Eval-Js @'
+(function(){
+  window.__QUIZ_APP__.openCampusModal('timetable');
+  window.__QUIZ_APP__.getState().campus.ttView = 'day';
+  window.__QUIZ_APP__.openCampusModal('timetable');
+  document.getElementById('toast').classList.remove('show');
+  const dockVis = getComputedStyle(document.querySelector('#campus-view .campus-mob-dock')).display !== 'none';
+  return JSON.stringify({ iw: window.innerWidth, sw: document.documentElement.scrollWidth, dockVis });
+})()
+'@ | ConvertFrom-Json
+  Snap '24_mob360_campus.png'
+
+  $cMobPortal = Eval-Js @'
+(async function(){
+  window.__QUIZ_APP__.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 380));
+  const cv = document.getElementById('hrbust-canvas');
+  const ft = document.querySelector('#portal-view .stage-footer');
+  const cvR = cv.getBoundingClientRect();
+  const ftR = ft.getBoundingClientRect();
+  return JSON.stringify({
+    iw: window.innerWidth,
+    sw: document.documentElement.scrollWidth,
+    cvBottom: Math.round(cvR.bottom),
+    ftTop: Math.round(ftR.top),
+    noOverlap: cvR.bottom <= ftR.top + 1
+  });
+})()
+'@ | ConvertFrom-Json
+  Snap '25_mob360_portal.png'
+  Check '34. Mobile 360px campus dock + portal model zero overlap & zero overflow' ($cMob.dockVis -and $cMob.sw -le $cMob.iw -and $cMobPortal.sw -le $cMobPortal.iw -and $cMobPortal.noOverlap) (($cMob | ConvertTo-Json -Compress) + ' ' + ($cMobPortal | ConvertTo-Json -Compress))
+
+  # 35. v2.1: Portal search Enter/submit direct jump + cross-course search + study global search Enter jump
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false }
+  $c35 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  await app.activateCourse('ps-2026', false);
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 220));
+  // 35a. Type "进入高电压题库" -> submit form -> lands in hvi-2026 study space
+  const inp = document.getElementById('portal-cmd-input');
+  inp.value = '进入高电压题库';
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 80));
+  const goBtnVisible = !document.getElementById('portal-cmd-go').hidden;
+  const topIntent = app.parsePortalIntent('进入高电压题库').items[0] || {};
+  document.getElementById('portal-cmd-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise(r => setTimeout(r, 260));
+  const jumpedHvi = document.body.getAttribute('data-space') === 'study' && app.getState().course.courseMeta.courseId === 'hvi-2026';
+
+  // 35b. Cross-course search: active on ps-2026, search hvi-only term "巴申" in portal -> hits hvi-2026
+  await app.activateCourse('ps-2026', false);
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 180));
+  const crossHits = app.parsePortalIntent('巴申').items;
+  const hasCrossHit = crossHits.some(it => it.action && it.action.courseId === 'hvi-2026' && it.action.jumpQid);
+
+  // 35c. Study global search form submit jumps straight to first hit
+  app.enterSpace('study');
+  app.openModal('search-modal');
+  await new Promise(r => setTimeout(r, 120));
+  const si = document.getElementById('global-search-input');
+  si.value = '继电';
+  si.dispatchEvent(new Event('input', { bubbles: true }));
+  document.getElementById('global-search-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await new Promise(r => setTimeout(r, 200));
+  const modalClosedAfterEnter = !document.getElementById('search-modal').classList.contains('open');
+
+  return JSON.stringify({ goBtnVisible, topIntentTitle: topIntent.title || '', jumpedHvi, hasCrossHit, modalClosedAfterEnter });
+})()
+'@ | ConvertFrom-Json
+  Check '35. v2.1 search submit/Enter direct jump, course relevance & cross-course search' ($c35.goBtnVisible -and $c35.topIntentTitle.Contains('高电压绝缘技术') -and $c35.jumpedHvi -and $c35.hasCrossHit -and $c35.modalClosedAfterEnter) ($c35 | ConvertTo-Json -Compress)
+
+  # 36. v2.1: Theme switching cleanliness (no stuck is-theme-switching, boot key synced, 3D resumes)
+  $c36 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 250));
+  const btn = document.getElementById('portal-theme-btn');
+  btn.click();
+  await new Promise(r => setTimeout(r, 520));
+  const darkOk = document.documentElement.getAttribute('data-theme') === 'dark' && localStorage.getItem('serenty_theme_boot') === 'dark';
+  const noStuckDark = !document.documentElement.classList.contains('is-theme-switching');
+  const mDark = app.getModelStats();
+  btn.click();
+  await new Promise(r => setTimeout(r, 520));
+  const lightOk = document.documentElement.getAttribute('data-theme') === 'light' && localStorage.getItem('serenty_theme_boot') === 'light';
+  const noStuckLight = !document.documentElement.classList.contains('is-theme-switching');
+  const mLight = app.getModelStats();
+  return JSON.stringify({ darkOk, noStuckDark, darkRunning: mDark && mDark.running && !mDark.paused, lightOk, noStuckLight, lightRunning: mLight && mLight.running && !mLight.paused, errs: window.__errs.length });
+})()
+'@ | ConvertFrom-Json
+  Check '36. v2.1 theme transition clean (no stuck class, boot key synced, 3D RAF resumed)' ($c36.darkOk -and $c36.noStuckDark -and $c36.darkRunning -and $c36.lightOk -and $c36.noStuckLight -and $c36.lightRunning -and $c36.errs -eq 0) ($c36 | ConvertTo-Json -Compress)
+
+  # 37. v2.1: Generic University Mode ("教务控制台", 3D astrolabe, .ics parse, custom exam, daily target, About Serenty)
+  $c37 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  await app.setCampusMode('generic', false);
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 380));
+  const leftTitle = (document.querySelector('.door-card:not(.is-study) .door-title') || {}).textContent || '';
+  const stageName = (document.querySelector('.hud-name') || {}).textContent || '';
+  const ms = app.getModelStats();
+  const dailySample = app.computeDailyStudyTarget('hvi-2026', app.getState().course, app.getState().progress);
+  return JSON.stringify({ leftTitle, stageName, mode: ms.mode, particles: ms.particles, nonEmpty: ms.nonEmptySamples, frameMs: ms.lastFrameMs, dailyHasLabel: !!(dailySample && dailySample.label) });
+})()
+'@ | ConvertFrom-Json
+  Snap '26_pc_generic_portal_astrolabe.png'
+
+  $c37b = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('campus', { tab: 'timetable' });
+  await new Promise(r => setTimeout(r, 200));
+  const spaceTitle = (document.querySelector('.campus-space-name') || {}).textContent || '';
+  const sampleIcs = [
+    'BEGIN:VCALENDAR',
+    'VERSION:2.0',
+    'BEGIN:VEVENT',
+    'SUMMARY:自动控制原理',
+    'LOCATION:教三-204',
+    'DESCRIPTION:教师: 陈老师',
+    'DTSTART:20260907T080000',
+    'DTEND:20260907T093500',
+    'RRULE:FREQ=WEEKLY;COUNT=16',
+    'END:VEVENT',
+    'BEGIN:VEVENT',
+    'SUMMARY:微机原理',
+    'LOCATION:西楼-108',
+    'DTSTART:20260909T133000',
+    'DTEND:20260909T150500',
+    'RRULE:FREQ=WEEKLY;INTERVAL=2;COUNT=8',
+    'END:VEVENT',
+    'END:VCALENDAR'
+  ].join('\r\n');
+  const parsed = window.UQ.campus.parseIcsTimetable(sampleIcs);
+  app.getState().prefs.customTimetable = parsed.entries;
+  app.getState().campus.ttWeek = 1;
+  app.getState().campus.ttView = 'grid';
+  app.enterSpace('campus', { tab: 'timetable' });
+  await new Promise(r => setTimeout(r, 150));
+  const ttCards = document.querySelectorAll('.tt-cell-card').length;
+  // About Serenty 4-meaning modal
+  app.openModal('about-serenty-modal');
+  await new Promise(r => setTimeout(r, 180));
+  const aboutCards = document.querySelectorAll('.about-meaning-card').length;
+  const aboutText = (document.getElementById('about-serenty-body') || {}).innerText || '';
+  return JSON.stringify({ spaceTitle, icsCount: parsed.entries.length, ttCards, hasOddTag: parsed.entries.some(e => e.weeks.includes('单')), aboutCards, hasAllMeanings: aboutText.includes('Seren') && aboutText.includes('Tyche') && aboutText.includes('Serenity') && aboutText.includes('Certainty') });
+})()
+'@ | ConvertFrom-Json
+  Snap '27_pc_about_serenty.png'
+  Eval-Js @'
+(async function(){
+  window.__QUIZ_APP__.closeAllModals();
+  window.__QUIZ_APP__.enterSpace('campus', { tab: 'timetable' });
+  await new Promise(r => setTimeout(r, 120));
+})()
+'@ | Out-Null
+  Snap '28_pc_generic_console_tt.png'
+  # Restore default hrbust mode
+  Eval-Js "window.__QUIZ_APP__.setCampusMode('hrbust', false)" | Out-Null
+  Check '37. v2.1 generic mode (教务控制台, astrolabe 3D, .ics parser, daily target, About Serenty)' ($c37.leftTitle -eq '教务控制台' -and $c37.stageName.Contains('天球星仪') -and $c37.mode -eq 'astrolabe' -and $c37.particles -ge 4000 -and $c37.nonEmpty -gt 20 -and $c37b.spaceTitle -eq '教务控制台' -and $c37b.icsCount -eq 2 -and $c37b.ttCards -eq 2 -and $c37b.hasOddTag -and $c37b.aboutCards -eq 4 -and $c37b.hasAllMeanings) (($c37 | ConvertTo-Json -Compress) + ' ' + ($c37b | ConvertTo-Json -Compress))
+
+  # 38. v2.1: Mobile 390px compact collapsible Filter sheet + jelly icon + empty bookshelf after deleting all 3 builtins
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 390; height = 844; deviceScaleFactor = 2; mobile = $true }
+  $c38 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  await app.activateCourse('hvi-2026', false);
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 200));
+  const jl = document.querySelector('.portal-brand [data-jelly-logo]');
+  let jellyOk = false;
+  if (jl) { app.playJellyBounce(jl, false); jellyOk = !!jl.__jellyAnim; }
+  await new Promise(r => setTimeout(r, 100));
+  app.enterSpace('study');
+  app.getState().filterScopeOpen = false;
+  app.openModal('filter-modal');
+  await new Promise(r => setTimeout(r, 340));
+  const foldClosed = !document.getElementById('filter-scope-card').classList.contains('is-open');
+  const howHeading = Array.from(document.querySelectorAll('#filter-body .panel-h')).find(h => h.textContent.includes('怎么刷'));
+  const howTop = howHeading ? Math.round(howHeading.getBoundingClientRect().top) : 9999;
+  const howInFirstScreen = howTop > 0 && howTop < 780;
+  return JSON.stringify({ jellyOk, foldClosed, howTop, howInFirstScreen, sw: document.documentElement.scrollWidth, iw: window.innerWidth });
+})()
+'@ | ConvertFrom-Json
+  Snap '29_mob390_compact_filter.png'
+
+  $c38b = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  document.querySelector('[data-act="toggle-filter-scope"]').click();
+  await new Promise(r => setTimeout(r, 280));
+  const foldOpened = document.getElementById('filter-scope-card').classList.contains('is-open');
+  const scrollRowOverflowSafe = document.documentElement.scrollWidth <= window.innerWidth;
+  app.closeAllModals();
+  // Also verify portal dark theme screenshot & zero-course empty state handling
+  await new Promise(r => setTimeout(r, 180));
+  return JSON.stringify({ foldOpened, scrollRowOverflowSafe });
+})()
+'@ | ConvertFrom-Json
+
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false }
+  Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.getState().prefs.theme = 'dark';
+  app.applyTheme();
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 340));
+})()
+'@ | Out-Null
+  Snap '30_pc_portal_dark_v21.png'
+
+  # Reset theme back to light before closing
+  $c38c = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.getState().prefs.theme = 'light';
+  app.applyTheme();
+  // Simulate deleting all 3 builtins safely via state + storage check
+  const rt = app.getState();
+  const prevDel = rt.prefs.deletedBuiltinIds.slice();
+  const prevCourse = rt.course;
+  const prevIdx = rt.idx;
+  rt.prefs.deletedBuiltinIds = ['hvi-2026', 'ps-2026', 'em-2026'];
+  rt.course = null; rt.idx = null;
+  app.enterSpace('study');
+  await new Promise(r => setTimeout(r, 120));
+  const emptyTitle = (document.querySelector('.empty-state b') || {}).textContent || '';
+  const noErr = window.__errs.length === 0;
+  // Restore
+  rt.prefs.deletedBuiltinIds = prevDel;
+  rt.course = prevCourse; rt.idx = prevIdx;
+  app.enterSpace('study');
+  return JSON.stringify({ emptyTitle, noErr });
+})()
+'@ | ConvertFrom-Json
+  Check '38. v2.1 mobile compact filter sheet, jelly logo, zero overflow & empty-bookshelf guard' ($c38.jellyOk -and $c38.foldClosed -and $c38.howInFirstScreen -and $c38.sw -le $c38.iw -and $c38b.foldOpened -and $c38b.scrollRowOverflowSafe -and $c38c.emptyTitle.Contains('为空') -and $c38c.noErr) (($c38 | ConvertTo-Json -Compress) + ' ' + ($c38b | ConvertTo-Json -Compress) + ' ' + ($c38c | ConvertTo-Json -Compress))
+
+  # 39. v2.2 Scheme 3 Telemetry Grid Full Suite (Splash 4K crystal, Brand phase-tear, In-place sliders, Grid backdrop)
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false }
+  $c39SplashPc = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.closeAllModals();
+  app.getState().prefs.theme = 'light';
+  app.applyTheme();
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 200));
+  window.UQ.particles.playSplash({ force: true, holdAtMs: 1260, targetLabel: '正在唤醒 Serenty 光轨门户' });
+  await new Promise(r => setTimeout(r, 120));
+  return JSON.stringify(app.getSplashLayout());
+})()
+'@ | ConvertFrom-Json
+  Snap '32_v22_splash_day_pc.png'
+
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 390; height = 844; deviceScaleFactor = 2; mobile = $true }
+  $c39SplashMob = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.getState().prefs.theme = 'dark';
+  app.applyTheme();
+  window.UQ.particles.playSplash({ force: true, holdAtMs: 1260, targetLabel: '正在唤醒 Serenty 光轨门户' });
+  await new Promise(r => setTimeout(r, 120));
+  return JSON.stringify(app.getSplashLayout());
+})()
+'@ | ConvertFrom-Json
+  Snap '33_v22_splash_dark_mob.png'
+
+  # Switch back to desktop, close splash, verify Day Portal CAD/Grid + Brand Phase Tear
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false }
+  $c39DaySetup = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  window.UQ.particles.closeActiveOverlay();
+  app.getState().prefs.theme = 'light';
+  app.applyTheme();
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 380));
+  const r = document.getElementById('portal-brand-tear').getBoundingClientRect();
+  return JSON.stringify({ x: r.left + r.width * 0.45, y: r.top + r.height * 0.50, amb: app.getAmbientState() });
+})()
+'@ | ConvertFrom-Json
+  Snap '36_v22_portal_grid_day.png'
+
+  # Real mouseMoved hover over portal [icon] Serenty lockup -> assert phase-tear displacement > 4px
+  $null = Send-Cdp 'Input.dispatchMouseEvent' @{ type = 'mouseMoved'; x = $c39DaySetup.x; y = $c39DaySetup.y }
+  Start-Sleep -Milliseconds 280
+  $c39Tear = Eval-Js "JSON.stringify(window.__QUIZ_APP__.getBrandTearState())" | ConvertFrom-Json
+  Snap '34_v22_portal_brand_tear.png'
+  $null = Send-Cdp 'Input.dispatchMouseEvent' @{ type = 'mouseMoved'; x = 10; y = 10 }
+
+  # Dark study mode with micro-grid backdrop + verify Settings in-place slider transitions (sameNode + deltaX > 20 + dur > 0)
+  $c39Study = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.getState().prefs.theme = 'dark';
+  app.applyTheme();
+  app.enterSpace('study');
+  await new Promise(r => setTimeout(r, 340));
+  const cv = document.getElementById('serenty-ambient-canvas');
+  const ctx = cv ? cv.getContext('2d') : null;
+  let nonEmpty = false;
+  if (cv && ctx) {
+    const d = ctx.getImageData(0, 0, Math.min(cv.width, 260), Math.min(cv.height, 260)).data;
+    for (let i = 3; i < d.length; i += 64) { if (d[i] > 0) { nonEmpty = true; break; } }
+  }
+  return JSON.stringify({ nonEmpty, amb: app.getAmbientState() });
+})()
+'@ | ConvertFrom-Json
+  Snap '37_v22_study_grid_dark.png'
+
+  $c39Sliders = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.openModal('settings-modal');
+  await new Promise(r => setTimeout(r, 260));
+  const seg = document.getElementById('seg-pref-size');
+  const thumbRef = seg.querySelector('.seg-thumb');
+  seg.querySelector('button[data-val="compact"]').click();
+  await new Promise(r => setTimeout(r, 40));
+  const m1 = (thumbRef.style.transform || '').match(/translate3d\(([-0-9.]+)px/);
+  const x1 = m1 ? parseFloat(m1[1]) : 0;
+  seg.querySelector('button[data-val="large"]').click();
+  await new Promise(r => setTimeout(r, 40));
+  const m2 = (thumbRef.style.transform || '').match(/translate3d\(([-0-9.]+)px/);
+  const x2 = m2 ? parseFloat(m2[1]) : 0;
+  const sameSegNode = (seg.querySelector('.seg-thumb') === thumbRef);
+  const dur = parseFloat(getComputedStyle(thumbRef).transitionDuration || '0');
+  // Toggle ambient off & verify canvas hidden + sameNode preserved
+  const togAmb = document.querySelector('#settings-modal [data-act="toggle-ambient-bg"]');
+  const togRef = togAmb;
+  togAmb.click();
+  await new Promise(r => setTimeout(r, 40));
+  const sameTogNode = document.querySelector('#settings-modal [data-act="toggle-ambient-bg"]') === togRef;
+  const offState = app.getAmbientState();
+  // Restore defaults
+  togAmb.click();
+  seg.querySelector('button[data-val="normal"]').click();
+  await new Promise(r => setTimeout(r, 380));
+  return JSON.stringify({ sameSegNode, x1, x2, deltaX: +(x2 - x1).toFixed(1), dur, sameTogNode, ambOff: !offState.enabled, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Snap '35_v22_settings_sliders_dark.png'
+
+  Eval-Js @'
+(function(){
+  const app = window.__QUIZ_APP__;
+  app.closeAllModals();
+  app.getState().prefs.theme = 'light';
+  app.applyTheme();
+})()
+'@ | Out-Null
+
+  Check '39. v2.2 Scheme 3 full suite (4K telemetry splash zero-overlap, brand phase-tear, in-place vernier sliders, grid backdrop)' (
+    $c39SplashPc.ringGap -ge 20 -and
+    $c39SplashMob.ringGap -ge 20 -and
+    $c39Tear.maxDisp -gt 4 -and
+    $c39Study.nonEmpty -and
+    $c39Sliders.sameSegNode -and
+    [Math]::Abs($c39Sliders.deltaX) -gt 20 -and
+    $c39Sliders.dur -gt 0 -and
+    $c39Sliders.sameTogNode -and
+    $c39Sliders.ambOff -and
+    $c39Sliders.errCnt -eq 0
+  ) ("pcGap=$($c39SplashPc.ringGap), mobGap=$($c39SplashMob.ringGap), tearDisp=$($c39Tear.maxDisp), gridNonEmpty=$($c39Study.nonEmpty), sliders=$($c39Sliders | ConvertTo-Json -Compress)")
 
   Write-Host ("`n=== SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

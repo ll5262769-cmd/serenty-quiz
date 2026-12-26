@@ -819,60 +819,276 @@
     activeOverlay = null;
   }
 
-  // ===== 7. Opening Splash Animation (2.6s "做题王" Particle Assembly, Tap to Skip) =====
+  // ===== 7. Opening Splash Animation (Scheme 3: Telemetry Oscilloscope Lock + 4K Vector Crystal) =====
+  let lastSplashLayout = null;
+
+  function buildFallbackArcPath(cx, cy, r, startDeg, sweepDeg, wStart, wEnd, bulgeAmp, steps) {
+    const deg = Math.PI / 180;
+    const outer = [], inner = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      const a = (startDeg + sweepDeg * t) * deg;
+      const hw = (wStart + (wEnd - wStart) * t + bulgeAmp * Math.sin(Math.PI * t)) * 0.5;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      outer.push([cx + (r + hw) * ca, cy + (r + hw) * sa]);
+      inner.push([cx + (r - hw) * ca, cy + (r - hw) * sa]);
+    }
+    const f = n => n.toFixed(1);
+    const d = ['M', f(outer[0][0]), f(outer[0][1])];
+    for (let i = 1; i <= steps; i++) d.push('L', f(outer[i][0]), f(outer[i][1]));
+    d.push('A', f(wEnd * 0.5), f(wEnd * 0.5), '0', '0', '1', f(inner[steps][0]), f(inner[steps][1]));
+    for (let i = steps - 1; i >= 0; i--) d.push('L', f(inner[i][0]), f(inner[i][1]));
+    d.push('A', f(wStart * 0.5), f(wStart * 0.5), '0', '0', '1', f(outer[0][0]), f(outer[0][1]), 'Z');
+    return d.join(' ');
+  }
+
+  function getBrandPaths() {
+    if (UQ.brandPaths && UQ.brandPaths.outer) return UQ.brandPaths;
+    return {
+      outer: buildFallbackArcPath(256, 256, 162, -12, 296, 24, 34, 9, 40),
+      innerMain: buildFallbackArcPath(256, 256, 108, 146, 184, 22, 30, 6, 28),
+      innerSub: buildFallbackArcPath(256, 256, 108, 18, 100, 20, 24, 4, 18),
+      satX: (256 + 162 * Math.cos(-42 * Math.PI / 180)).toFixed(1),
+      satY: (256 + 162 * Math.sin(-42 * Math.PI / 180)).toFixed(1)
+    };
+  }
+
+  function drawBrandEmblemVector(c2, dark, size) {
+    const bp = getBrandPaths();
+    const sc = size / 512;
+    c2.save();
+    c2.scale(sc, sc);
+    const rx = 18, rw = 476, rr = 110;
+    c2.beginPath();
+    c2.moveTo(rx + rr, rx);
+    c2.lineTo(rx + rw - rr, rx);
+    c2.quadraticCurveTo(rx + rw, rx, rx + rw, rx + rr);
+    c2.lineTo(rx + rw, rx + rw - rr);
+    c2.quadraticCurveTo(rx + rw, rx + rw, rx + rw - rr, rx + rw);
+    c2.lineTo(rx + rr, rx + rw);
+    c2.quadraticCurveTo(rx, rx + rw, rx, rx + rw - rr);
+    c2.lineTo(rx, rx + rr);
+    c2.quadraticCurveTo(rx, rx, rx + rr, rx);
+    c2.closePath();
+
+    const bgG = c2.createLinearGradient(0, 0, 512, 512);
+    if (dark) {
+      bgG.addColorStop(0, '#2F2D2A');
+      bgG.addColorStop(1, '#161513');
+    } else {
+      bgG.addColorStop(0, '#FFFFFF');
+      bgG.addColorStop(1, '#EFECE3');
+    }
+    c2.fillStyle = bgG;
+    c2.fill();
+
+    c2.strokeStyle = dark ? 'rgba(255,246,232,0.18)' : 'rgba(31,30,28,0.12)';
+    c2.lineWidth = 8;
+    c2.stroke();
+
+    c2.save();
+    c2.strokeStyle = dark ? 'rgba(234,192,123,0.16)' : 'rgba(31,30,28,0.08)';
+    c2.lineWidth = 3.5;
+    c2.setLineDash([5, 16]);
+    c2.beginPath();
+    c2.arc(256, 256, 202, 0, Math.PI * 2);
+    c2.stroke();
+    c2.restore();
+
+    const outG = c2.createLinearGradient(80, 80, 430, 430);
+    if (dark) { outG.addColorStop(0, '#F7F4ED'); outG.addColorStop(1, '#B9B4A8'); }
+    else { outG.addColorStop(0, '#262421'); outG.addColorStop(1, '#5B564D'); }
+    c2.fillStyle = outG;
+    c2.fill(new Path2D(bp.outer));
+
+    const inG = c2.createLinearGradient(120, 120, 380, 380);
+    if (dark) { inG.addColorStop(0, '#EAC07B'); inG.addColorStop(1, '#D97757'); }
+    else { inG.addColorStop(0, '#D46E4A'); inG.addColorStop(1, '#B14E2F'); }
+    c2.fillStyle = inG;
+    c2.fill(new Path2D(bp.innerMain));
+
+    c2.fillStyle = dark ? 'rgba(155,150,139,0.72)' : 'rgba(143,134,122,0.62)';
+    c2.fill(new Path2D(bp.innerSub));
+
+    const coreG = c2.createRadialGradient(232, 226, 8, 256, 256, 68);
+    if (dark) {
+      coreG.addColorStop(0, '#F3A882');
+      coreG.addColorStop(0.55, '#D97757');
+      coreG.addColorStop(1, '#853D27');
+    } else {
+      coreG.addColorStop(0, '#5A554E');
+      coreG.addColorStop(0.56, '#24221F');
+      coreG.addColorStop(1, '#100F0D');
+    }
+    c2.beginPath();
+    c2.arc(256, 256, 64, 0, Math.PI * 2);
+    c2.fillStyle = coreG;
+    c2.fill();
+    c2.strokeStyle = dark ? 'rgba(255,228,195,0.28)' : 'rgba(201,100,66,0.38)';
+    c2.lineWidth = 3.5;
+    c2.stroke();
+
+    const sx = Number(bp.satX), sy = Number(bp.satY);
+    const satG = c2.createRadialGradient(sx - 9, sy - 9, 2, sx, sy, 32);
+    if (dark) {
+      satG.addColorStop(0, '#FFF5D1');
+      satG.addColorStop(0.52, '#EAC07B');
+      satG.addColorStop(1, '#AC7630');
+    } else {
+      satG.addColorStop(0, '#F29F7D');
+      satG.addColorStop(0.55, '#C96442');
+      satG.addColorStop(1, '#883920');
+    }
+    c2.beginPath();
+    c2.arc(sx, sy, 31, 0, Math.PI * 2);
+    c2.fillStyle = satG;
+    c2.fill();
+    c2.restore();
+  }
+
+  function buildSplashVectorEmblem(dark, iconSize, dpr) {
+    const pad = Math.round(iconSize * 0.28);
+    const total = Math.round(iconSize + pad * 2);
+    const cc = document.createElement('canvas');
+    cc.width = Math.round(total * dpr);
+    cc.height = Math.round(total * dpr);
+    const c2 = cc.getContext('2d');
+    c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c2.save();
+    c2.shadowColor = dark ? 'rgba(0,0,0,0.52)' : 'rgba(31,30,28,0.16)';
+    c2.shadowBlur = Math.round(iconSize * 0.24);
+    c2.shadowOffsetY = Math.round(iconSize * 0.08);
+    c2.translate(pad, pad);
+    drawBrandEmblemVector(c2, dark, iconSize);
+    c2.restore();
+    return { canvas: cc, total, pad };
+  }
+
+  function buildSplashVectorWord(pal, wordSize, dpr) {
+    const w = Math.round(wordSize * 5.2);
+    const h = Math.round(wordSize * 1.8);
+    const cc = document.createElement('canvas');
+    cc.width = Math.round(w * dpr);
+    cc.height = Math.round(h * dpr);
+    const c2 = cc.getContext('2d');
+    c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c2.font = `700 ${wordSize}px "Iowan Old Style", "New York", Georgia, "Songti SC", serif`;
+    c2.textAlign = 'center';
+    c2.textBaseline = 'middle';
+    c2.fillStyle = rgbStr(pal.ink, 1);
+    c2.fillText('Serenty', w * 0.5, h * 0.5);
+    return { canvas: cc, w, h };
+  }
+
+  function sampleSplashDustTargets(iconSize, wordSize, wordOffsetY, targetCount) {
+    const bp = getBrandPaths();
+    const offW = Math.round(Math.max(iconSize * 1.8, wordSize * 4.8));
+    const offH = Math.round(wordOffsetY + wordSize * 1.2 + iconSize * 0.8);
+    const off = document.createElement('canvas');
+    off.width = offW;
+    off.height = offH;
+    const oc = off.getContext('2d');
+    const ox = offW * 0.5;
+    const oy = iconSize * 0.72;
+
+    oc.save();
+    oc.translate(ox - iconSize * 0.5, oy - iconSize * 0.5);
+    oc.scale(iconSize / 512, iconSize / 512);
+    oc.fillStyle = 'rgb(255,0,0)';
+    oc.fill(new Path2D(bp.outer));
+    oc.fillStyle = 'rgb(0,255,0)';
+    oc.fill(new Path2D(bp.innerMain));
+    oc.beginPath();
+    oc.arc(256, 256, 64, 0, Math.PI * 2);
+    oc.fillStyle = 'rgb(255,160,0)';
+    oc.fill();
+    oc.beginPath();
+    oc.arc(Number(bp.satX), Number(bp.satY), 31, 0, Math.PI * 2);
+    oc.fillStyle = 'rgb(255,255,0)';
+    oc.fill();
+    oc.strokeStyle = 'rgb(120,0,255)';
+    oc.lineWidth = 10;
+    const rx = 24, rw = 464, rr = 106;
+    oc.beginPath();
+    oc.moveTo(rx + rr, rx);
+    oc.lineTo(rx + rw - rr, rx);
+    oc.quadraticCurveTo(rx + rw, rx, rx + rw, rx + rr);
+    oc.lineTo(rx + rw, rx + rw - rr);
+    oc.quadraticCurveTo(rx + rw, rx + rw, rx + rw - rr, rx + rw);
+    oc.lineTo(rx + rr, rx + rw);
+    oc.quadraticCurveTo(rx, rx + rw, rx, rx + rw - rr);
+    oc.lineTo(rx, rx + rr);
+    oc.quadraticCurveTo(rx, rx, rx + rr, rx);
+    oc.closePath();
+    oc.stroke();
+    oc.restore();
+
+    oc.font = `700 ${wordSize}px "Iowan Old Style", "New York", Georgia, serif`;
+    oc.textAlign = 'center';
+    oc.textBaseline = 'middle';
+    oc.fillStyle = 'rgb(0,120,255)';
+    oc.fillText('Serenty', ox, oy + wordOffsetY);
+
+    const data = oc.getImageData(0, 0, offW, offH).data;
+    const pts = [];
+    for (let y = 0; y < offH; y += 2) {
+      for (let x = 0; x < offW; x += 2) {
+        const i = (y * offW + x) * 4;
+        if (data[i + 3] < 110) continue;
+        const r = data[i], g = data[i + 1], b = data[i + 2];
+        let role = 'text';
+        if (r > 200 && g > 200 && b < 60) role = 'sat';
+        else if (r > 200 && g > 120 && b < 60) role = 'core';
+        else if (r > 200 && g < 60 && b < 60) role = 'outer';
+        else if (g > 200 && r < 60 && b < 60) role = 'inner';
+        else if (r > 80 && b > 200 && g < 60) role = 'sub';
+        pts.push({ dx: x - ox, dy: y - oy, role });
+      }
+    }
+    if (pts.length > targetCount) {
+      const copy = pts.slice();
+      for (let i = copy.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = copy[i]; copy[i] = copy[j]; copy[j] = tmp;
+      }
+      return copy.slice(0, targetCount);
+    }
+    return pts;
+  }
+
   function playSplash(opts) {
     closeActiveOverlay();
     const onDone = opts && opts.onDone;
-    const durationMs = (opts && opts.durationMs) || 2650;
+    const durationMs = (opts && opts.durationMs) || 1850;
     const force = !!(opts && opts.force);
+    const holdAtMs = (opts && typeof opts.holdAtMs === 'number') ? opts.holdAtMs : null;
+    const targetLabel = (opts && opts.targetLabel) || '正在唤醒 Serenty 光轨工作台';
+    const dotColor = (opts && opts.dotColor) || 'var(--accent)';
 
-    if (!force && (!fxEnabled || prefersReduced())) {
+    if (!force && holdAtMs === null && (!fxEnabled || prefersReduced())) {
       if (onDone) onDone();
-      return { skip: () => {} };
+      return { skip: () => {}, destroy: () => {} };
     }
-
-    const pal = getPalette();
-    const vw = global.innerWidth || 1024;
-    const vh = global.innerHeight || 768;
-    const isMob = vw < 640;
 
     const wrap = document.createElement('div');
     wrap.id = 'serenty-splash-overlay';
-    wrap.style.cssText = [
-      'position:fixed',
-      'inset:0',
-      'z-index:200',
-      `background:${pal.bg}`,
-      'display:flex',
-      'flex-direction:column',
-      'align-items:center',
-      'justify-content:center',
-      'cursor:pointer',
-      'touch-action:none',
-      'opacity:1',
-      'transition:opacity 0.28s ease'
-    ].join(';');
+    wrap.className = 'splash-overlay';
+    wrap.setAttribute('role', 'presentation');
 
     const cv = document.createElement('canvas');
-    cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;';
+    cv.className = 'splash-canvas';
+    cv.setAttribute('aria-hidden', 'true');
     wrap.appendChild(cv);
 
-    const hint = document.createElement('div');
-    hint.style.cssText = [
-      'position:absolute',
-      'bottom:max(34px, calc(24px + env(safe-area-inset-bottom, 0px)))',
-      'left:0',
-      'right:0',
-      'text-align:center',
-      'pointer-events:none',
-      'transition:opacity 0.35s ease',
-      'opacity:0'
-    ].join(';');
-    hint.innerHTML = `<div style="font-family:'Iowan Old Style','Georgia','Songti SC',serif;font-size:${isMob ? 26 : 30}px;font-weight:700;letter-spacing:0.06em;color:${pal.titleText};line-height:1.2;">Serenty</div>`
-      + `<div style="margin-top:6px;font-size:12.5px;color:${pal.subText};letter-spacing:0.04em;">轻触任意位置直接进入</div>`;
-    wrap.appendChild(hint);
+    const footer = document.createElement('div');
+    footer.className = 'splash-footer';
+    footer.innerHTML = `<div class="splash-pill">
+        <span class="splash-pill-dot" style="background:${dotColor};"></span>
+        <span>${String(targetLabel).replace(/</g, '&lt;')}</span>
+      </div>
+      <div class="splash-hint">轻触跳过 · Serenty</div>`;
+    wrap.appendChild(footer);
 
-    // Lock background scroll while full-screen overlay is visible (eliminates side scrollbar)
     const prevDocOverflow = document.documentElement.style.overflow;
     const prevBodyOverflow = document.body.style.overflow;
     document.documentElement.style.overflow = 'hidden';
@@ -883,239 +1099,1021 @@
     }
 
     document.body.appendChild(wrap);
-
     const ctx = cv.getContext('2d');
-    const dpr = Math.min(global.devicePixelRatio || 1, MAX_DPR);
-    cv.width = Math.max(1, Math.round(vw * dpr));
-    cv.height = Math.max(1, Math.round(vh * dpr));
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const pScale = isMob ? Math.min(vw * 0.84, vh * 0.50) : Math.min(vw * 0.36, vh * 0.60, 410);
-    const centerX = vw * 0.5;
-    const centerY = vh * 0.44;
-    const count = isMob ? 1400 : 1850;
-    const sampled = samplePortraitParticles(count);
+    let W = 1024, H = 768, dpr = 1;
+    let isPortrait = false, R = 100, boxHalf = 118, iconSize = 132, wordSize = 40;
+    let cx = 512, cy = 300, boxBottom = 418, wordY = 470, wordTop = 450, subY = 496;
+    let emblemAsset = null, wordAsset = null, sheenCv = null, sheenCtx = null;
+    let particles = [], orbitMotes = [];
 
-    // Ambient orbital star dust
-    const orbitDust = [];
-    for (let i = 0; i < 72; i++) {
-      orbitDust.push({
-        ring: i % 2,
-        ang: rand(0, Math.PI * 2),
-        spd: (i % 2 === 0 ? 1 : -1) * rand(0.10, 0.24),
-        size: rand(0.8, 1.65),
-        alpha: rand(0.18, 0.42)
+    function setupScene() {
+      const dark = isDark();
+      const pal = getPalette();
+      W = Math.max(240, global.innerWidth || 1024);
+      H = Math.max(360, global.innerHeight || 768);
+      dpr = Math.min(global.devicePixelRatio || 1, MAX_DPR);
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      isPortrait = H > W * 1.05;
+      R = isPortrait ? Math.min(W * 0.21, 84, Math.max(54, H * 0.125)) : Math.min(Math.min(W, H) * 0.145, 110);
+      boxHalf = Math.round(R * 1.18);
+      iconSize = R * 1.32;
+      wordSize = isPortrait ? Math.round(R * 0.42) : Math.round(R * 0.39);
+      cx = W * 0.5;
+      // Keep bottom of emblem+wordmark+sublabel comfortably above footer pill even on 360x640
+      const desiredWordGap = Math.max(28, Math.round(wordSize * 0.90));
+      const desiredSubGap = Math.max(22, Math.round(wordSize * 0.68));
+      const footerReserve = isPortrait ? 132 : 118;
+      const maxCy = H - footerReserve - boxHalf - desiredWordGap - wordSize * 0.5 - desiredSubGap;
+      cy = Math.max(boxHalf + 54, Math.min(H * (isPortrait ? 0.37 : 0.39), maxCy));
+      boxBottom = cy + boxHalf;
+      const wordOffsetY = boxHalf + desiredWordGap + wordSize * 0.5;
+      wordY = cy + wordOffsetY;
+      wordTop = wordY - wordSize * 0.5;
+      subY = wordY + desiredSubGap;
+
+      lastSplashLayout = {
+        W, H, isPortrait, cx, cy, R, boxHalf, boxBottom,
+        iconSize, wordSize, wordY, wordTop, subY,
+        ringGap: Number((wordTop - boxBottom).toFixed(1))
+      };
+
+      emblemAsset = buildSplashVectorEmblem(dark, iconSize, dpr);
+      wordAsset = buildSplashVectorWord(pal, wordSize, dpr);
+      sheenCv = document.createElement('canvas');
+      sheenCv.width = emblemAsset.canvas.width;
+      sheenCv.height = emblemAsset.canvas.height;
+      sheenCtx = sheenCv.getContext('2d');
+      sheenCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const dustCount = isPortrait ? 860 : 1280;
+      const sampled = sampleSplashDustTargets(iconSize, wordSize, wordOffsetY, dustCount);
+      const colorMap = {
+        outer: dark ? [242, 239, 232] : [45, 42, 38],
+        inner: dark ? [234, 192, 123] : [201, 100, 66],
+        sub: dark ? [155, 150, 139] : [143, 134, 122],
+        core: pal.accent,
+        sat: pal.gold,
+        text: pal.inkSoft
+      };
+      particles = sampled.map((s, i) => {
+        const ang = Math.atan2(s.dy, s.dx) + rand(-0.4, 0.4);
+        const dist = isPortrait ? rand(R * 1.4, Math.max(W, H) * 0.50) : rand(R * 1.6, Math.max(W, H) * 0.46);
+        return {
+          tx: cx + s.dx,
+          ty: cy + s.dy,
+          sx: cx + Math.cos(ang) * dist,
+          sy: cy + Math.sin(ang) * dist,
+          role: s.role,
+          col: colorMap[s.role] || pal.accent,
+          sz: isPortrait ? rand(0.56, 1.00) : rand(0.62, 1.10),
+          delay: (Math.abs(s.dx) / Math.max(1, boxHalf * 1.5)) * 0.22 + rand(0, 0.08),
+          seed: i * 1.13
+        };
       });
+
+      orbitMotes = Array.from({ length: 30 }, (_, i) => ({
+        ang: (i / 30) * Math.PI * 2 + rand(-0.08, 0.08),
+        rad: boxHalf * (1.10 + (i % 4) * 0.12),
+        spd: (i % 2 === 0 ? 1 : -1) * rand(0.08, 0.20),
+        sz: rand(0.8, 1.55),
+        gold: i % 3 === 0,
+        ph: rand(0, 6.28)
+      }));
     }
 
-    const particles = sampled.points.map((pt) => {
-      const tx = centerX + (pt.x / sampled.size - 0.5) * pScale;
-      const ty = centerY + (pt.y / sampled.size - 0.5) * pScale;
-      const ang = rand(0, Math.PI * 2);
-      const dist = rand(pScale * 0.55, Math.max(vw, vh) * 0.55);
-      const sx = centerX + Math.cos(ang) * dist;
-      const sy = centerY + Math.sin(ang) * dist;
-      let col = pal.ink;
-      let sz = rand(0.85, 1.55);
-      if (pt.kind === 'key') {
-        const r = Math.random();
-        col = r < 0.76 ? pal.ink : (r < 0.90 ? pal.accent : pal.blue);
-        sz = isMob ? rand(1.0, 1.65) : rand(1.05, 1.75);
-      } else if (pt.kind === 'mid') {
-        col = Math.random() < 0.82 ? pal.ink : pal.inkSoft;
-        sz = rand(0.85, 1.40);
-      } else {
-        col = Math.random() < 0.70 ? pal.inkSoft : pal.accent;
-        sz = rand(0.65, 1.15);
-      }
+    function particlePos(pt, tSec) {
+      const convDur = 0.66;
+      const local = Math.max(0, tSec - pt.delay);
+      const p = Math.min(1, local / convDur);
+      const e = 1 - Math.pow(1 - p, 3.6);
+      const helix = Math.sin((1 - e) * Math.PI * 2.6 + (pt.seed % 2 > 1 ? Math.PI : 0)) * (1 - e) * 28;
       return {
-        tx, ty,
-        x: sx, y: sy,
-        sx, sy,
-        ex: tx + Math.cos(ang) * rand(120, 320),
-        ey: ty + Math.sin(ang) * rand(90, 260) - 45,
-        size: sz,
-        color: col,
-        alpha: pt.kind === 'key' ? rand(0.82, 0.98) : (pt.kind === 'mid' ? rand(0.58, 0.84) : rand(0.28, 0.52)),
-        delay: pt.kind === 'key' ? rand(0.05, 0.34) : rand(0.14, 0.52),
-        seed: rand(0, 6.28)
+        x: pt.sx + (pt.tx - pt.sx) * e + helix,
+        y: pt.sy + (pt.ty - pt.sy) * e,
+        p, local
       };
-    });
+    }
 
+    function drawFrame(elapsedMs) {
+      const dark = isDark();
+      const pal = getPalette();
+      const tSec = elapsedMs / 1000;
+      ctx.clearRect(0, 0, W, H);
+
+      // Subtle copper zenith glow centered on lock-on box
+      const glowA = Math.min(1, tSec / 0.45) * (dark ? 0.22 : 0.11);
+      const g = ctx.createRadialGradient(cx, cy, 8, cx, cy, boxHalf * 2.15);
+      g.addColorStop(0, rgbStr(pal.accent, glowA));
+      g.addColorStop(0.55, rgbStr(pal.gold, glowA * 0.34));
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, W, H);
+
+      // Orthogonal micro-grid (Scheme 3 signature)
+      const scanP = Math.min(1, tSec / 0.55);
+      const gridStep = isPortrait ? 36 : 44;
+      ctx.beginPath();
+      for (let x = cx % gridStep; x < W; x += gridStep) {
+        ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, H);
+      }
+      for (let y = cy % gridStep; y < H; y += gridStep) {
+        ctx.moveTo(0, y + 0.5); ctx.lineTo(W, y + 0.5);
+      }
+      ctx.strokeStyle = rgbStr(pal.ink, (dark ? 0.085 : 0.062) * scanP);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Gentle horizontal laser scanline sweep
+      const sy = ((tSec * 0.62) % 1) * H;
+      const sg = ctx.createLinearGradient(0, sy - 44, 0, sy + 2);
+      sg.addColorStop(0, rgbStr(pal.accent, 0));
+      sg.addColorStop(1, rgbStr(pal.accent, (dark ? 0.24 : 0.14) * scanP));
+      ctx.fillStyle = sg;
+      ctx.fillRect(0, sy - 44, W, 46);
+      ctx.beginPath();
+      ctx.moveTo(0, sy + 0.5); ctx.lineTo(W, sy + 0.5);
+      ctx.strokeStyle = rgbStr(pal.gold, (dark ? 0.58 : 0.42) * scanP);
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+
+      // Lock-on corner brackets (strictly square box around emblem)
+      const bl = isPortrait ? 16 : 20;
+      const x0 = cx - boxHalf, x1 = cx + boxHalf;
+      const y0 = cy - boxHalf, y1 = cy + boxHalf;
+      const boxScale = 1.12 - 0.12 * Math.min(1, tSec / 0.55);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(boxScale, boxScale);
+      ctx.translate(-cx, -cy);
+      ctx.strokeStyle = rgbStr(pal.accent, (dark ? 0.78 : 0.64) * scanP);
+      ctx.lineWidth = 1.65;
+      ctx.beginPath();
+      ctx.moveTo(x0, y0 + bl); ctx.lineTo(x0, y0); ctx.lineTo(x0 + bl, y0);
+      ctx.moveTo(x1 - bl, y0); ctx.lineTo(x1, y0); ctx.lineTo(x1, y0 + bl);
+      ctx.moveTo(x0, y1 - bl); ctx.lineTo(x0, y1); ctx.lineTo(x0 + bl, y1);
+      ctx.moveTo(x1 - bl, y1); ctx.lineTo(x1, y1); ctx.lineTo(x1, y1 - bl);
+      ctx.stroke();
+
+      // Hairline side ticks on lock-on box
+      ctx.strokeStyle = rgbStr(pal.gold, (dark ? 0.45 : 0.34) * scanP);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x0 - 8, cy); ctx.lineTo(x0 - 2, cy);
+      ctx.moveTo(x1 + 2, cy); ctx.lineTo(x1 + 8, cy);
+      ctx.stroke();
+      ctx.restore();
+
+      // Crisp telemetry readout cleanly above lock-on box
+      ctx.font = `600 ${isPortrait ? 10 : 11}px "SF Mono", Consolas, monospace`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.fillStyle = rgbStr(pal.gold, (dark ? 0.86 : 0.78) * scanP);
+      const hz = (48 + Math.min(12, tSec * 16)).toFixed(1);
+      ctx.fillText(`PHASE ${hz} Hz · ${W}×${H}`, cx, y0 - 12);
+
+      // Ambient outer motes (never over the emblem core)
+      for (let i = 0; i < orbitMotes.length; i++) {
+        const m = orbitMotes[i];
+        const a = m.ang + tSec * m.spd;
+        const tw = 0.32 + 0.68 * Math.sin(tSec * 2.2 + m.ph);
+        ctx.beginPath();
+        ctx.arc(cx + Math.cos(a) * m.rad, cy + Math.sin(a) * m.rad, m.sz, 0, Math.PI * 2);
+        ctx.fillStyle = rgbStr(m.gold ? pal.gold : pal.accent, (dark ? 0.50 : 0.38) * tw * scanP);
+        ctx.fill();
+      }
+
+      // Stage 1: Ultra-fine double-helix dust collapse (fades cleanly once vector crystallizes)
+      const dustFadeOut = tSec < 0.66 ? 1 : Math.max(0, 1 - (tSec - 0.66) / 0.28);
+      if (dustFadeOut > 0.015) {
+        ctx.lineCap = 'round';
+        for (let i = 0; i < particles.length; i++) {
+          const pt = particles[i];
+          const cur = particlePos(pt, tSec);
+          const prev = particlePos(pt, Math.max(0, tSec - 0.045));
+          const fadeIn = Math.min(1, cur.local / 0.14 + 0.10);
+          const a = fadeIn * dustFadeOut * (pt.role === 'sub' ? 0.52 : 0.80);
+          if (a <= 0.02) continue;
+
+          if (cur.p < 0.96) {
+            ctx.beginPath();
+            ctx.moveTo(prev.x, prev.y);
+            ctx.lineTo(cur.x, cur.y);
+            ctx.strokeStyle = rgbStr(pt.col, a * 0.54);
+            ctx.lineWidth = Math.max(0.55, pt.sz * 0.82);
+            ctx.stroke();
+          }
+          ctx.beginPath();
+          ctx.arc(cur.x, cur.y, pt.sz, 0, Math.PI * 2);
+          ctx.fillStyle = rgbStr(pt.col, a);
+          ctx.fill();
+        }
+      }
+
+      // Stage 2: Lock-on crisp ripple ring
+      if (tSec >= 0.82 && tSec <= 1.48) {
+        const rp = (tSec - 0.82) / 0.66;
+        const re = 1 - Math.pow(1 - rp, 2.8);
+        ctx.beginPath();
+        ctx.arc(cx, cy, iconSize * 0.52 + re * boxHalf * 0.72, 0, Math.PI * 2);
+        ctx.strokeStyle = rgbStr(pal.accent, (1 - rp) * (dark ? 0.56 : 0.42));
+        ctx.lineWidth = 1.6 * (1 - rp * 0.6);
+        ctx.stroke();
+      }
+
+      // Stage 3: 4K Vector Emblem crystallization + diagonal optical sheen
+      const crystalP = Math.max(0, Math.min(1, (tSec - 0.58) / 0.36));
+      if (crystalP > 0.01 && emblemAsset) {
+        const ce = 1 - Math.pow(1 - crystalP, 3);
+        const sc = 0.92 + 0.08 * ce;
+        const drawSz = emblemAsset.total * sc;
+
+        ctx.save();
+        ctx.globalAlpha = ce;
+        ctx.drawImage(emblemAsset.canvas, cx - drawSz * 0.5, cy - drawSz * 0.5, drawSz, drawSz);
+
+        const sheenP = (tSec - 0.92) / 0.55;
+        if (sheenP > 0 && sheenP < 1 && sheenCtx) {
+          sheenCtx.globalCompositeOperation = 'source-over';
+          sheenCtx.clearRect(0, 0, emblemAsset.total, emblemAsset.total);
+          sheenCtx.drawImage(emblemAsset.canvas, 0, 0, emblemAsset.total, emblemAsset.total);
+          sheenCtx.globalCompositeOperation = 'source-atop';
+          const sxPos = (sheenP * 1.9 - 0.45) * emblemAsset.total;
+          const sheenGrad = sheenCtx.createLinearGradient(sxPos - 36, 0, sxPos + 36, emblemAsset.total * 0.65);
+          sheenGrad.addColorStop(0, 'rgba(255,255,255,0)');
+          sheenGrad.addColorStop(0.5, dark ? 'rgba(255,244,218,0.34)' : 'rgba(255,255,255,0.52)');
+          sheenGrad.addColorStop(1, 'rgba(255,255,255,0)');
+          sheenCtx.fillStyle = sheenGrad;
+          sheenCtx.fillRect(0, 0, emblemAsset.total, emblemAsset.total);
+          sheenCtx.globalCompositeOperation = 'source-over';
+          ctx.drawImage(sheenCv, cx - drawSz * 0.5, cy - drawSz * 0.5, drawSz, drawSz);
+        }
+        ctx.restore();
+      }
+
+      // Stage 4: Print-sharp serif "Serenty" strictly BELOW lock-on box
+      const wordP = Math.max(0, Math.min(1, (tSec - 0.66) / 0.36));
+      if (wordP > 0.01 && wordAsset) {
+        const we = 1 - Math.pow(1 - wordP, 3);
+        const yOff = (1 - we) * 10;
+        ctx.save();
+        ctx.globalAlpha = we;
+        ctx.drawImage(wordAsset.canvas, cx - wordAsset.w * 0.5, wordY - wordAsset.h * 0.5 + yOff, wordAsset.w, wordAsset.h);
+
+        const subP = Math.max(0, Math.min(1, (tSec - 0.84) / 0.34));
+        if (subP > 0.01) {
+          ctx.globalAlpha = subP * 0.64;
+          ctx.font = `500 ${isPortrait ? 9.5 : 10.5}px "SF Mono", Consolas, monospace`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = rgbStr(pal.inkSoft, 1);
+          ctx.fillText('TELEMETRY LOCK · 60.0Hz', cx, subY + (1 - subP) * 6);
+        }
+        ctx.restore();
+      }
+    }
+
+    setupScene();
+    const t0 = performance.now();
     let raf = 0;
-    let started = performance.now();
-    let skipping = false;
-    let skipAt = 0;
+    let fadeTimer = 0;
     let destroyed = false;
+    let leaving = false;
+
+    function onResize() {
+      if (destroyed) return;
+      setupScene();
+      if (holdAtMs !== null) drawFrame(holdAtMs);
+    }
 
     function finish() {
-      if (destroyed) return;
-      destroyed = true;
+      if (leaving || destroyed) return;
+      leaving = true;
       if (raf) cancelAnimationFrame(raf);
       wrap.removeEventListener('pointerdown', triggerSkip);
       global.removeEventListener('keydown', triggerSkip);
+      global.removeEventListener('resize', onResize);
       restoreScroll();
-      wrap.style.opacity = '0';
-      setTimeout(() => {
+      wrap.classList.add('leaving');
+      fadeTimer = setTimeout(() => {
+        destroyed = true;
         if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
         if (activeOverlay && activeOverlay.id === 'splash') activeOverlay = null;
         if (onDone) onDone();
-      }, 280);
+      }, 300);
     }
 
     function triggerSkip(e) {
       if (e && e.type === 'keydown' && e.key === 'Tab') return;
-      if (skipping || destroyed) return;
-      skipping = true;
-      skipAt = performance.now();
-      hint.style.opacity = '0';
+      finish();
     }
 
-    wrap.addEventListener('pointerdown', triggerSkip);
-    global.addEventListener('keydown', triggerSkip);
-
-    function frame(now) {
-      if (destroyed) return;
-      const elapsed = now - started;
-      const tSec = elapsed / 1000;
-      ctx.clearRect(0, 0, vw, vh);
-
-      const exitDur = skipping ? 260 : 380;
-      const exitStart = skipping ? (skipAt - started) : (durationMs - exitDur);
-      const exitProg = elapsed >= exitStart ? Math.min(1, (elapsed - exitStart) / exitDur) : 0;
-
-      // Show title & skip hint smoothly as portrait locks in
-      if (!skipping && elapsed > 360 && elapsed < exitStart) {
-        hint.style.opacity = '1';
-      } else if (exitProg > 0.1) {
-        hint.style.opacity = '0';
-      }
-
-      // 1. Serene Star-Atlas orbital rings behind portrait
-      const ringAlpha = (1 - exitProg) * Math.min(1, tSec / 0.45);
-      const r1 = pScale * 0.56;
-      const r2 = pScale * 0.68;
-      ctx.save();
-      ctx.globalAlpha = ringAlpha;
-      ctx.translate(centerX, centerY);
-
-      ctx.beginPath();
-      ctx.arc(0, 0, r1, 0, Math.PI * 2);
-      ctx.strokeStyle = pal.orbit;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-
-      ctx.save();
-      ctx.rotate(tSec * 0.22);
-      ctx.beginPath();
-      ctx.arc(0, 0, r2, 0.25, 1.95);
-      ctx.strokeStyle = rgbStr(pal.blue, 0.22);
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.beginPath();
-      ctx.arc(0, 0, r2, 3.35, 4.9);
-      ctx.strokeStyle = rgbStr(pal.accent, 0.24);
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      ctx.restore();
-
-      orbitDust.forEach((d) => {
-        const rad = d.ring === 0 ? r1 : r2;
-        const a = d.ang + tSec * d.spd;
-        ctx.beginPath();
-        ctx.arc(Math.cos(a) * rad, Math.sin(a) * rad, d.size, 0, Math.PI * 2);
-        ctx.fillStyle = pal.orbitDot;
-        ctx.globalAlpha = d.alpha * ringAlpha;
-        ctx.fill();
-      });
-      ctx.restore();
-
-      // 2. Draw portrait particles
-      for (let i = 0; i < particles.length; i++) {
-        const pt = particles[i];
-        const local = Math.max(0, tSec - pt.delay);
-        const assemble = Math.min(1, local / 1.15);
-        // Smooth springy cubic ease-out
-        const e = 1 - Math.pow(1 - assemble, 3.4);
-
-        let x = pt.sx + (pt.tx - pt.sx) * e;
-        let y = pt.sy + (pt.ty - pt.sy) * e;
-
-        // Subtle calm breathing when assembled
-        if (assemble > 0.85 && exitProg === 0) {
-          const breathe = Math.sin(tSec * 2.6 + pt.seed) * 0.9;
-          x += breathe;
-          y += Math.cos(tSec * 2.1 + pt.seed) * 0.7;
-        }
-
-        // Exit dispersion
-        let a = pt.alpha * Math.min(1, local / 0.35 + 0.15);
-        if (exitProg > 0) {
-          const ep = exitProg * exitProg;
-          x = x + (pt.ex - pt.tx) * ep;
-          y = y + (pt.ey - pt.ty) * ep;
-          a *= (1 - exitProg);
-        }
-
-        if (a <= 0.02) continue;
-        ctx.beginPath();
-        ctx.arc(x, y, pt.size, 0, Math.PI * 2);
-        ctx.fillStyle = rgbStr(pt.color, a);
-        ctx.fill();
-      }
-
-      // 3. Delicate diagonal specular glint sweeping across lenses (never obscures eyes)
-      if (!skipping && tSec > 1.38 && tSec < 2.02) {
-        const gp = (tSec - 1.38) / 0.64;
-        const gx = centerX + (-0.17 + gp * 0.34) * pScale;
-        const gy = centerY + (192 / 440 - 0.5) * pScale;
-        const ga = Math.sin(gp * Math.PI) * 0.36;
-        ctx.save();
-        ctx.translate(gx, gy);
-        ctx.rotate(-0.55);
-        const grad = ctx.createLinearGradient(-pScale * 0.04, 0, pScale * 0.04, 0);
-        grad.addColorStop(0, 'rgba(255,255,255,0)');
-        grad.addColorStop(0.5, rgbStr(pal.blue, ga));
-        grad.addColorStop(1, 'rgba(255,255,255,0)');
-        ctx.fillStyle = grad;
-        ctx.fillRect(-pScale * 0.04, -pScale * 0.055, pScale * 0.08, pScale * 0.11);
-        ctx.restore();
-      }
-
-      if (exitProg >= 1) {
+    function tick(now) {
+      if (destroyed || leaving) return;
+      const elapsed = now - t0;
+      drawFrame(elapsed);
+      if (elapsed >= durationMs) {
         finish();
         return;
       }
-      raf = requestAnimationFrame(frame);
+      raf = requestAnimationFrame(tick);
     }
 
-    raf = requestAnimationFrame(frame);
+    wrap.addEventListener('pointerdown', triggerSkip, { once: true });
+    global.addEventListener('keydown', triggerSkip);
+    global.addEventListener('resize', onResize, { passive: true });
+
+    if (holdAtMs !== null) {
+      drawFrame(holdAtMs);
+    } else {
+      drawFrame(0);
+      raf = requestAnimationFrame(tick);
+    }
 
     const api = {
       id: 'splash',
       skip: triggerSkip,
       destroy: () => {
+        if (raf) cancelAnimationFrame(raf);
+        if (fadeTimer) clearTimeout(fadeTimer);
         if (!destroyed) {
           destroyed = true;
-          if (raf) cancelAnimationFrame(raf);
           wrap.removeEventListener('pointerdown', triggerSkip);
           global.removeEventListener('keydown', triggerSkip);
+          global.removeEventListener('resize', onResize);
           restoreScroll();
-          if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
         }
+        if (wrap.parentNode) wrap.parentNode.removeChild(wrap);
       }
     };
     activeOverlay = api;
     return api;
   }
 
-  // ===== 8. Completion Easter Egg: "你才是真正的做题王" Interactive Particle Typography =====
+  // ===== 7b. Brand Lockup Electromagnetic Phase-Tear Widget (Scheme 3 signature) =====
+  function mountBrandTear(wrapEl, opts) {
+    if (!wrapEl) return null;
+    if (wrapEl.__brandTear && typeof wrapEl.__brandTear.destroy === 'function') {
+      wrapEl.__brandTear.destroy();
+    }
+    const cv = wrapEl.querySelector('canvas') || document.createElement('canvas');
+    if (!cv.parentNode) {
+      cv.className = 'brand-tear-canvas';
+      wrapEl.appendChild(cv);
+    }
+    const ctx = cv.getContext('2d');
+    const isHero = !!(opts && opts.isHero);
+    const onTap = opts && opts.onTap;
+
+    let cw = 178, ch = 44, dpr = 1;
+    let pts = [];
+    let crispCanvas = null, maskCanvas = null, maskCtx = null;
+    let crispMeta = { iconSize: 30, iconX: 2, iconY: 7, fontSize: 21, wordX: 40, wordY: 22 };
+    let pointer = { x: -9999, y: -9999, active: false };
+    let pulseT = -1, pulseX = 0, pulseY = 0;
+    let maxDisp = 0;
+    let raf = 0, lastTs = 0, idleSince = 0;
+    let dead = false;
+
+    function rebuild() {
+      if (dead) return;
+      const rect = wrapEl.getBoundingClientRect();
+      cw = Math.max(110, Math.round(rect.width || (isHero ? 250 : 178)));
+      ch = Math.max(32, Math.round(rect.height || (isHero ? 64 : 44)));
+      dpr = Math.min(global.devicePixelRatio || 1, MAX_DPR);
+      cv.width = Math.round(cw * dpr);
+      cv.height = Math.round(ch * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const dark = isDark();
+      const pal = getPalette();
+      const bp = getBrandPaths();
+      const iconSize = isHero ? Math.min(ch * 0.78, 50) : Math.min(ch * 0.72, 30);
+      const iconX = isHero ? 6 : 2;
+      const iconY = (ch - iconSize) * 0.5;
+      const fontSize = isHero ? Math.round(Math.min(iconSize * 0.88, 42)) : Math.round(Math.min(iconSize * 0.75, 22));
+      const wordX = iconX + iconSize + (isHero ? 14 : 9);
+      const wordY = ch * 0.52;
+      crispMeta = { iconSize, iconX, iconY, fontSize, wordX, wordY };
+
+      crispCanvas = document.createElement('canvas');
+      crispCanvas.width = Math.round(cw * dpr);
+      crispCanvas.height = Math.round(ch * dpr);
+      const c2 = crispCanvas.getContext('2d');
+      c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c2.save();
+      c2.translate(iconX, iconY);
+      drawBrandEmblemVector(c2, dark, iconSize);
+      c2.restore();
+      c2.font = `700 ${fontSize}px "Iowan Old Style", "New York", Georgia, "Songti SC", serif`;
+      c2.textBaseline = 'middle';
+      c2.textAlign = 'left';
+      c2.fillStyle = rgbStr(pal.ink, 1);
+      c2.fillText('Serenty', wordX, wordY);
+
+      maskCanvas = document.createElement('canvas');
+      maskCanvas.width = crispCanvas.width;
+      maskCanvas.height = crispCanvas.height;
+      maskCtx = maskCanvas.getContext('2d');
+      maskCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+      const scale = 2;
+      const off = document.createElement('canvas');
+      off.width = Math.round(cw * scale);
+      off.height = Math.round(ch * scale);
+      const oc = off.getContext('2d');
+      oc.scale(scale, scale);
+      oc.save();
+      oc.translate(iconX, iconY);
+      oc.scale(iconSize / 512, iconSize / 512);
+      oc.strokeStyle = 'rgb(120,0,255)';
+      oc.lineWidth = 14;
+      const rx = 28, rw = 456, rr = 104;
+      oc.beginPath();
+      oc.moveTo(rx + rr, rx);
+      oc.lineTo(rx + rw - rr, rx);
+      oc.quadraticCurveTo(rx + rw, rx, rx + rw, rx + rr);
+      oc.lineTo(rx + rw, rx + rw - rr);
+      oc.quadraticCurveTo(rx + rw, rx + rw, rx + rw - rr, rx + rw);
+      oc.lineTo(rx + rr, rx + rw);
+      oc.quadraticCurveTo(rx, rx + rw, rx, rx + rw - rr);
+      oc.lineTo(rx, rx + rr);
+      oc.quadraticCurveTo(rx, rx, rx + rr, rx);
+      oc.closePath();
+      oc.stroke();
+      oc.fillStyle = 'rgb(255,0,0)';
+      oc.fill(new Path2D(bp.outer));
+      oc.fillStyle = 'rgb(0,255,0)';
+      oc.fill(new Path2D(bp.innerMain));
+      oc.fillStyle = 'rgb(120,0,255)';
+      oc.fill(new Path2D(bp.innerSub));
+      oc.beginPath();
+      oc.arc(256, 256, 64, 0, Math.PI * 2);
+      oc.fillStyle = 'rgb(255,160,0)';
+      oc.fill();
+      oc.beginPath();
+      oc.arc(Number(bp.satX), Number(bp.satY), 31, 0, Math.PI * 2);
+      oc.fillStyle = 'rgb(255,255,0)';
+      oc.fill();
+      oc.restore();
+
+      oc.font = `700 ${fontSize}px "Iowan Old Style", "New York", Georgia, "Songti SC", serif`;
+      oc.textBaseline = 'middle';
+      oc.textAlign = 'left';
+      oc.fillStyle = 'rgb(0,120,255)';
+      oc.fillText('Serenty', wordX, wordY);
+
+      const data = oc.getImageData(0, 0, off.width, off.height).data;
+      const sampled = [];
+      for (let py = 0; py < off.height; py += 2) {
+        for (let px = 0; px < off.width; px += 2) {
+          const i = (py * off.width + px) * 4;
+          if (data[i + 3] < 105) continue;
+          const r = data[i], g = data[i + 1], b = data[i + 2];
+          let role = 'text';
+          if (r > 200 && g > 200 && b < 60) role = 'sat';
+          else if (r > 200 && g > 120 && b < 60) role = 'core';
+          else if (r > 200 && g < 60 && b < 60) role = 'outer';
+          else if (g > 200 && r < 60 && b < 60) role = 'inner';
+          else if (r > 80 && b > 200 && g < 60) role = 'sub';
+          sampled.push({ tx: px / scale, ty: py / scale, role });
+        }
+      }
+      const maxPts = isHero ? 2100 : 1200;
+      let chosen = sampled;
+      if (sampled.length > maxPts) {
+        const stride = sampled.length / maxPts;
+        chosen = [];
+        for (let i = 0; i < maxPts; i++) chosen.push(sampled[Math.floor(i * stride)]);
+      }
+      const colorMap = {
+        outer: dark ? [242, 239, 232] : [45, 42, 38],
+        inner: dark ? [234, 192, 123] : [201, 100, 66],
+        sub: dark ? [155, 150, 139] : [143, 134, 122],
+        core: dark ? [217, 119, 87] : [36, 34, 31],
+        sat: dark ? [242, 201, 125] : [201, 100, 66],
+        text: pal.ink
+      };
+      pts = chosen.map((s, idx) => ({
+        tx: s.tx, ty: s.ty, x: s.tx, y: s.ty, vx: 0, vy: 0,
+        role: s.role, col: colorMap[s.role] || pal.ink,
+        sz: isHero ? (s.role === 'core' || s.role === 'sat' ? 1.06 : 0.86) : 0.72,
+        seed: idx * 0.73
+      }));
+      maxDisp = 0;
+      drawCalm();
+    }
+
+    function drawCalm() {
+      ctx.clearRect(0, 0, cw, ch);
+      if (crispCanvas) ctx.drawImage(crispCanvas, 0, 0, cw, ch);
+    }
+
+    function wake() {
+      if (dead || prefersReduced()) return;
+      idleSince = 0;
+      if (!raf) {
+        lastTs = performance.now();
+        raf = requestAnimationFrame(tick);
+      }
+    }
+
+    function tick(now) {
+      raf = 0;
+      if (dead) return;
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+      const t = now / 1000;
+      const pal = getPalette();
+      const repulseR = isHero ? 56 : 40;
+      const repulseR2 = repulseR * repulseR;
+      const hasPulse = pulseT >= 0;
+      if (hasPulse) {
+        pulseT += dt;
+        if (pulseT > 0.65) pulseT = -1;
+      }
+
+      let curMax = 0;
+      const displaced = [];
+
+      for (let i = 0; i < pts.length; i++) {
+        const pt = pts[i];
+        pt.vx += (pt.tx - pt.x) * 0.21;
+        pt.vy += (pt.ty - pt.y) * 0.21;
+
+        if (pointer.active) {
+          const dx = pt.x - pointer.x;
+          const dy = pt.y - pointer.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < repulseR2 && d2 > 0.01) {
+            const d = Math.sqrt(d2);
+            const k = (repulseR - d) / repulseR;
+            // Scheme 3 electromagnetic horizontal phase tear
+            const band = Math.sin(pt.ty * 0.45 + t * 24) >= 0 ? 1 : -1;
+            pt.vx += band * k * (isHero ? 11.5 : 7.8) + (dx / d) * k * 2.2;
+            pt.vy += (dy / d) * k * 2.8;
+          }
+        }
+
+        if (hasPulse) {
+          const pdx = pt.x - pulseX;
+          const pdy = pt.y - pulseY;
+          const pd = Math.hypot(pdx, pdy) || 1;
+          const ringR = pulseT * (isHero ? 240 : 175);
+          const diff = Math.abs(pd - ringR);
+          if (diff < 22) {
+            const pf = (1 - diff / 22) * (isHero ? 6.8 : 4.6) * (1 - pulseT / 0.65);
+            pt.vx += (pdx / pd) * pf;
+            pt.vy += (pdy / pd) * pf;
+          }
+        }
+
+        pt.vx *= 0.78;
+        pt.vy *= 0.78;
+        pt.x += pt.vx;
+        pt.y += pt.vy;
+
+        const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
+        if (disp > curMax) curMax = disp;
+        if (disp > 2.0 && displaced.length < 72) displaced.push(pt);
+      }
+
+      ctx.clearRect(0, 0, cw, ch);
+      const isActiveFx = pointer.active || hasPulse || curMax > 0.42;
+
+      // Layer A: Razor-sharp vector base locally erased ONLY under cursor/pulse
+      if (crispCanvas && maskCanvas && maskCtx) {
+        if (!isActiveFx) {
+          ctx.drawImage(crispCanvas, 0, 0, cw, ch);
+        } else {
+          maskCtx.globalCompositeOperation = 'source-over';
+          maskCtx.clearRect(0, 0, cw, ch);
+          maskCtx.drawImage(crispCanvas, 0, 0, cw, ch);
+          maskCtx.globalCompositeOperation = 'destination-out';
+          if (pointer.active) {
+            const holeR = repulseR * 0.96;
+            const mg = maskCtx.createRadialGradient(pointer.x, pointer.y, holeR * 0.14, pointer.x, pointer.y, holeR);
+            mg.addColorStop(0, 'rgba(0,0,0,1)');
+            mg.addColorStop(0.60, 'rgba(0,0,0,0.92)');
+            mg.addColorStop(1, 'rgba(0,0,0,0)');
+            maskCtx.fillStyle = mg;
+            maskCtx.beginPath();
+            maskCtx.arc(pointer.x, pointer.y, holeR, 0, Math.PI * 2);
+            maskCtx.fill();
+          }
+          if (hasPulse) {
+            const pr = pulseT * (isHero ? 240 : 175);
+            maskCtx.strokeStyle = `rgba(0,0,0,${Math.max(0, 0.85 * (1 - pulseT / 0.65)).toFixed(3)})`;
+            maskCtx.lineWidth = 26;
+            maskCtx.beginPath();
+            maskCtx.arc(pulseX, pulseY, pr, 0, Math.PI * 2);
+            maskCtx.stroke();
+          }
+          maskCtx.globalCompositeOperation = 'source-over';
+          ctx.drawImage(maskCanvas, 0, 0, cw, ch);
+        }
+      }
+
+      // Layer B: Ultra-fine particles with chromatic tear inside active zone only
+      if (isActiveFx) {
+        const meltR = repulseR * 1.12;
+        const meltR2 = meltR * meltR;
+        const pr = hasPulse ? pulseT * (isHero ? 240 : 175) : -999;
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
+          let nearPtr = false;
+          if (pointer.active) {
+            const ddx = pt.tx - pointer.x;
+            const ddy = pt.ty - pointer.y;
+            nearPtr = (ddx * ddx + ddy * ddy) < meltR2;
+          }
+          const nearPulse = hasPulse && Math.abs(Math.hypot(pt.tx - pulseX, pt.ty - pulseY) - pr) < 26;
+          if (!nearPtr && !nearPulse && disp < 0.4) continue;
+
+          if (disp > 2.0) {
+            ctx.fillStyle = rgbStr(pal.accent, 0.44);
+            ctx.fillRect(pt.x - 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
+            ctx.fillStyle = rgbStr(pal.gold, 0.44);
+            ctx.fillRect(pt.x + 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
+          }
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.sz * (disp > 2.8 ? 1.14 : 1), 0, Math.PI * 2);
+          ctx.fillStyle = rgbStr(pt.col, (pt.role === 'sub' ? 0.72 : 0.96));
+          ctx.fill();
+        }
+
+        // Micro-connections between displaced particles + crisp vertical scan line
+        if (displaced.length > 2) {
+          ctx.beginPath();
+          for (let i = 0; i < displaced.length; i++) {
+            const p1 = displaced[i];
+            for (let j = i + 1; j < displaced.length; j++) {
+              const p2 = displaced[j];
+              if (Math.hypot(p1.x - p2.x, p1.y - p2.y) < 18) {
+                ctx.moveTo(p1.x, p1.y);
+                ctx.lineTo(p2.x, p2.y);
+              }
+            }
+          }
+          ctx.strokeStyle = rgbStr(pal.accent, isDark() ? 0.42 : 0.30);
+          ctx.lineWidth = 0.7;
+          ctx.stroke();
+        }
+
+        if (pointer.active) {
+          ctx.beginPath();
+          ctx.moveTo(pointer.x, 2);
+          ctx.lineTo(pointer.x, ch - 2);
+          ctx.strokeStyle = rgbStr(pal.gold, isDark() ? 0.38 : 0.28);
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
+
+        if (hasPulse) {
+          ctx.beginPath();
+          ctx.arc(pulseX, pulseY, pulseT * (isHero ? 200 : 145), 0, Math.PI * 2);
+          ctx.strokeStyle = rgbStr(pal.accent, (1 - pulseT / 0.65) * 0.48);
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
+      }
+
+      maxDisp = Math.max(curMax, maxDisp * 0.92);
+
+      // Sleep rAF cleanly once settled for 350ms to keep idle CPU at 0%
+      if (!pointer.active && !hasPulse && curMax < 0.22) {
+        if (!idleSince) idleSince = now;
+        if (now - idleSince > 350) {
+          for (let i = 0; i < pts.length; i++) {
+            pts[i].x = pts[i].tx; pts[i].y = pts[i].ty;
+            pts[i].vx = 0; pts[i].vy = 0;
+          }
+          drawCalm();
+          return;
+        }
+      } else {
+        idleSince = 0;
+      }
+
+      raf = requestAnimationFrame(tick);
+    }
+
+    function onMove(e) {
+      const rect = wrapEl.getBoundingClientRect();
+      pointer.x = e.clientX - rect.left;
+      pointer.y = e.clientY - rect.top;
+      pointer.active = true;
+      wake();
+    }
+    function onLeave() {
+      pointer.active = false;
+      pointer.x = -9999;
+      pointer.y = -9999;
+      wake();
+    }
+    function onDown(e) {
+      const rect = wrapEl.getBoundingClientRect();
+      pointer.x = e.clientX - rect.left;
+      pointer.y = e.clientY - rect.top;
+      pulseT = 0;
+      pulseX = pointer.x;
+      pulseY = pointer.y;
+      if (typeof onTap === 'function') onTap();
+      wake();
+    }
+
+    wrapEl.addEventListener('pointermove', onMove);
+    wrapEl.addEventListener('pointerdown', onDown);
+    wrapEl.addEventListener('pointerleave', onLeave);
+    wrapEl.addEventListener('pointercancel', onLeave);
+
+    rebuild();
+
+    const api = {
+      rebuild,
+      triggerPulse: () => {
+        pulseT = 0;
+        pulseX = crispMeta.iconX + crispMeta.iconSize * 0.5;
+        pulseY = ch * 0.5;
+        wake();
+      },
+      getState: () => ({ cw, ch, count: pts.length, maxDisp: Number(maxDisp.toFixed(2)), running: !!raf }),
+      destroy: () => {
+        dead = true;
+        if (raf) cancelAnimationFrame(raf);
+        wrapEl.removeEventListener('pointermove', onMove);
+        wrapEl.removeEventListener('pointerdown', onDown);
+        wrapEl.removeEventListener('pointerleave', onLeave);
+        wrapEl.removeEventListener('pointercancel', onLeave);
+        if (wrapEl.__brandTear === api) delete wrapEl.__brandTear;
+      }
+    };
+    wrapEl.__brandTear = api;
+    return api;
+  }
+
+  // ===== 7c. Scheme 3 Precision Micro-Grid Telemetry Backdrop (Cached Static Grid + Light Filaments) =====
+  const ambientBackdrop = (function () {
+    let cv = null, ctx = null, hudEl = null, tlEl = null, brEl = null;
+    let staticCv = null, staticCtx = null;
+    let w = 0, h = 0, dpr = 1, pitch = 44;
+    let enabled = true, paused = false, raf = 0, lastTs = 0, ready = false;
+    const ptr = { x: -9999, y: -9999, active: false };
+    const pulses = Array.from({ length: 10 }, (_, i) => ({
+      horiz: i % 2 === 0,
+      idx: i,
+      pos: rand(0, 1),
+      dir: i % 3 === 0 ? -1 : 1,
+      spd: rand(0.065, 0.13),
+      len: rand(52, 118),
+      gold: i % 3 === 0
+    }));
+
+    function rebuildStaticGrid() {
+      if (!cv || w <= 0 || h <= 0) return;
+      if (!staticCv) {
+        staticCv = document.createElement('canvas');
+        staticCtx = staticCv.getContext('2d');
+      }
+      staticCv.width = Math.round(w * dpr);
+      staticCv.height = Math.round(h * dpr);
+      staticCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      staticCtx.clearRect(0, 0, w, h);
+
+      const dark = isDark();
+      const pal = getPalette();
+      pitch = w < 560 ? 36 : 44;
+
+      // Soft zenith radial wash
+      const g = staticCtx.createRadialGradient(w * 0.5, -40, 20, w * 0.5, h * 0.18, Math.max(w, h) * 0.66);
+      g.addColorStop(0, rgbStr(pal.accent, dark ? 0.14 : 0.075));
+      g.addColorStop(1, 'rgba(0,0,0,0)');
+      staticCtx.fillStyle = g;
+      staticCtx.fillRect(0, 0, w, h);
+
+      // Crisp orthogonal micro-grid
+      staticCtx.beginPath();
+      for (let x = pitch; x < w; x += pitch) {
+        staticCtx.moveTo(x + 0.5, 0);
+        staticCtx.lineTo(x + 0.5, h);
+      }
+      for (let y = pitch; y < h; y += pitch) {
+        staticCtx.moveTo(0, y + 0.5);
+        staticCtx.lineTo(w, y + 0.5);
+      }
+      staticCtx.strokeStyle = rgbStr(pal.ink, dark ? 0.088 : 0.060);
+      staticCtx.lineWidth = 1;
+      staticCtx.stroke();
+
+      // Sparse subtle intersection dots
+      const cols = Math.floor(w / pitch);
+      const rows = Math.floor(h / pitch);
+      staticCtx.fillStyle = rgbStr(pal.ink, dark ? 0.13 : 0.09);
+      for (let r = 1; r <= rows; r++) {
+        for (let c = 1; c <= cols; c++) {
+          if ((r + c) % 3 === 0) {
+            staticCtx.fillRect(c * pitch - 0.8, r * pitch - 0.8, 1.6, 1.6);
+          }
+        }
+      }
+
+      // Corner optical viewfinder brackets
+      const bPad = w < 560 ? 12 : 18;
+      const bTop = w < 560 ? 66 : 64;
+      const bBot = w < 560 ? 66 : 16;
+      const bLen = 13;
+      staticCtx.strokeStyle = rgbStr(pal.accent, dark ? 0.36 : 0.26);
+      staticCtx.lineWidth = 1.25;
+      staticCtx.beginPath();
+      staticCtx.moveTo(bPad, bTop + bLen); staticCtx.lineTo(bPad, bTop); staticCtx.lineTo(bPad + bLen, bTop);
+      staticCtx.moveTo(w - bPad - bLen, bTop); staticCtx.lineTo(w - bPad, bTop); staticCtx.lineTo(w - bPad, bTop + bLen);
+      staticCtx.moveTo(bPad, h - bBot - bLen); staticCtx.lineTo(bPad, h - bBot); staticCtx.lineTo(bPad + bLen, h - bBot);
+      staticCtx.moveTo(w - bPad - bLen, h - bBot); staticCtx.lineTo(w - bPad, h - bBot); staticCtx.lineTo(w - bPad, h - bBot - bLen);
+      staticCtx.stroke();
+
+      if (tlEl) tlEl.textContent = w < 560 ? `${pitch}px · 60Hz` : `PITCH ${pitch}px · TELEMETRY LOCK`;
+      if (brEl) brEl.textContent = `${w} × ${h} · GRID`;
+    }
+
+    function resize() {
+      if (!cv) return;
+      w = Math.max(200, global.innerWidth || 1024);
+      h = Math.max(200, global.innerHeight || 768);
+      dpr = Math.min(global.devicePixelRatio || 1, MAX_DPR);
+      cv.width = Math.round(w * dpr);
+      cv.height = Math.round(h * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      rebuildStaticGrid();
+      draw(0.016);
+    }
+
+    function draw(dt) {
+      if (!cv || !ctx || !enabled) return;
+      ctx.clearRect(0, 0, w, h);
+      if (staticCv) ctx.drawImage(staticCv, 0, 0, w, h);
+
+      const dark = isDark();
+      const pal = getPalette();
+      const cols = Math.floor(w / pitch);
+      const rows = Math.floor(h / pitch);
+
+      // Edge-biased copper/gold micro-circuit light filaments
+      for (let i = 0; i < pulses.length; i++) {
+        const p = pulses[i];
+        p.pos += p.dir * p.spd * dt;
+        if (p.pos > 1.25) p.pos = -0.25;
+        if (p.pos < -0.25) p.pos = 1.25;
+        const col = p.gold ? pal.gold : pal.accent;
+        if (p.horiz) {
+          const rowIdx = i < 4 ? Math.max(1, i + 1) : Math.max(1, rows - (i % 3));
+          const y = Math.min(rows, rowIdx) * pitch + 0.5;
+          const xHead = p.pos * w;
+          const xTail = xHead - p.dir * p.len;
+          const grd = ctx.createLinearGradient(xTail, y, xHead, y);
+          grd.addColorStop(0, rgbStr(col, 0));
+          grd.addColorStop(1, rgbStr(col, dark ? 0.58 : 0.38));
+          ctx.beginPath();
+          ctx.moveTo(xTail, y);
+          ctx.lineTo(xHead, y);
+          ctx.strokeStyle = grd;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(xHead, y, 2.0, 0, Math.PI * 2);
+          ctx.fillStyle = rgbStr(col, dark ? 0.78 : 0.54);
+          ctx.fill();
+        } else {
+          const colIdx = i < 5 ? Math.max(1, (i % 2) + 1) : Math.max(1, cols - (i % 2));
+          const x = Math.min(cols, colIdx) * pitch + 0.5;
+          const yHead = p.pos * h;
+          const yTail = yHead - p.dir * p.len;
+          const grd = ctx.createLinearGradient(x, yTail, x, yHead);
+          grd.addColorStop(0, rgbStr(col, 0));
+          grd.addColorStop(1, rgbStr(col, dark ? 0.56 : 0.36));
+          ctx.beginPath();
+          ctx.moveTo(x, yTail);
+          ctx.lineTo(x, yHead);
+          ctx.strokeStyle = grd;
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(x, yHead, 2.0, 0, Math.PI * 2);
+          ctx.fillStyle = rgbStr(col, dark ? 0.78 : 0.54);
+          ctx.fill();
+        }
+      }
+
+      // Pointer proximity glowing grid intersections
+      if (ptr.active) {
+        const proxR = w < 560 ? 110 : 185;
+        const c0 = Math.max(1, Math.floor((ptr.x - proxR) / pitch));
+        const c1 = Math.min(cols, Math.ceil((ptr.x + proxR) / pitch));
+        const r0 = Math.max(1, Math.floor((ptr.y - proxR) / pitch));
+        const r1 = Math.min(rows, Math.ceil((ptr.y + proxR) / pitch));
+        for (let r = r0; r <= r1; r++) {
+          const gy = r * pitch;
+          for (let c = c0; c <= c1; c++) {
+            const gx = c * pitch;
+            const d = Math.hypot(gx - ptr.x, gy - ptr.y);
+            if (d < proxR) {
+              const k = 1 - d / proxR;
+              ctx.beginPath();
+              ctx.arc(gx, gy, 1.3 + k * 2.1, 0, Math.PI * 2);
+              ctx.fillStyle = rgbStr(pal.accent, (dark ? 0.58 : 0.42) * k);
+              ctx.fill();
+            }
+          }
+        }
+      }
+    }
+
+    function loop(now) {
+      raf = 0;
+      if (!enabled || paused || document.hidden || prefersReduced()) return;
+      const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+      lastTs = now;
+      draw(dt);
+      raf = requestAnimationFrame(loop);
+    }
+
+    function start() {
+      if (!ready || !enabled || paused || document.hidden || prefersReduced() || raf) return;
+      lastTs = performance.now();
+      raf = requestAnimationFrame(loop);
+    }
+
+    function stop() {
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    }
+
+    function init() {
+      if (ready) { start(); return; }
+      ready = true;
+      cv = document.getElementById('serenty-ambient-canvas');
+      if (!cv) {
+        cv = document.createElement('canvas');
+        cv.id = 'serenty-ambient-canvas';
+        cv.setAttribute('aria-hidden', 'true');
+        document.body.insertBefore(cv, document.body.firstChild);
+      }
+      ctx = cv.getContext('2d');
+      hudEl = document.getElementById('serenty-ambient-hud');
+      if (!hudEl) {
+        hudEl = document.createElement('div');
+        hudEl.id = 'serenty-ambient-hud';
+        hudEl.setAttribute('aria-hidden', 'true');
+        hudEl.innerHTML = '<span class="ambient-hud-coord tl"></span><span class="ambient-hud-coord br"></span>';
+        document.body.insertBefore(hudEl, cv.nextSibling);
+      }
+      tlEl = hudEl.querySelector('.tl');
+      brEl = hudEl.querySelector('.br');
+
+      global.addEventListener('resize', resize, { passive: true });
+      global.addEventListener('pointermove', (e) => {
+        ptr.x = e.clientX; ptr.y = e.clientY; ptr.active = true;
+      }, { passive: true });
+      global.addEventListener('pointerleave', () => { ptr.active = false; }, { passive: true });
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stop();
+        else start();
+      });
+
+      resize();
+      start();
+    }
+
+    return {
+      init,
+      setEnabled(val) {
+        enabled = !!val;
+        if (cv) cv.style.display = enabled ? '' : 'none';
+        if (hudEl) hudEl.style.display = enabled ? '' : 'none';
+        if (!enabled) stop();
+        else { rebuildStaticGrid(); draw(0.016); start(); }
+      },
+      pause() { paused = true; stop(); },
+      resume() { paused = false; if (enabled) { draw(0.016); start(); } },
+      onThemeChange() { if (!ready) return; rebuildStaticGrid(); if (enabled) draw(0.016); },
+      renderOnce() { if (ready && enabled) draw(0.016); },
+      getState: () => ({ ready, enabled, paused, running: !!raf, w, h, pitch })
+    };
+  })();
+
+  // ===== 8. Completion Dual Easter Eggs: "你才是真正的做题王" (>90%) & "原来是做题蛆啊" (<60%) =====
   function playEasterEgg(opts) {
     closeActiveOverlay();
+    const variant = (opts && opts.variant === 'grub') ? 'grub' : 'king';
+    const isGrub = variant === 'grub';
     const courseTitle = (opts && opts.courseTitle) || '专业课';
-    const totalChoice = (opts && opts.totalChoice) || 0;
+    const tabLabel = (opts && opts.tabLabel) || '选择题';
+    const totalCount = (opts && (opts.totalCount || opts.totalChoice)) || 0;
     const accPct = (opts && opts.accPct);
     const onClose = opts && opts.onClose;
+    const onAction = opts && opts.onAction;
 
     const pal = getPalette();
     let vw = global.innerWidth || 1024;
@@ -1124,6 +2122,7 @@
 
     const wrap = document.createElement('div');
     wrap.id = 'serenty-egg-overlay';
+    wrap.setAttribute('data-variant', variant);
     wrap.style.cssText = [
       'position:fixed',
       'inset:0',
@@ -1171,8 +2170,16 @@
       'line-height:1.45',
       'box-shadow:0 6px 24px rgba(0,0,0,0.10)'
     ].join(';');
-    statBadge.innerHTML = `<span style="white-space:nowrap;">《${String(courseTitle).replace(/</g, '&lt;')}》</span>`
-      + ` <span style="white-space:nowrap;">${totalChoice ? totalChoice + '/' + totalChoice + ' 选择题' : '选择题'}全部通关</span>${accStr}`;
+    const escTitle = String(courseTitle).replace(/</g, '&lt;');
+    const escTab = String(tabLabel).replace(/</g, '&lt;');
+    if (isGrub) {
+      statBadge.innerHTML = `<span style="white-space:nowrap;">《${escTitle}》</span>`
+        + ` <span style="white-space:nowrap;">${totalCount ? totalCount + '/' + totalCount + ' ' : ''}${escTab}已答完</span>${accStr}`
+        + ` · <span style="white-space:nowrap;">别慌，去错题本杀个回马枪</span>`;
+    } else {
+      statBadge.innerHTML = `<span style="white-space:nowrap;">《${escTitle}》</span>`
+        + ` <span style="white-space:nowrap;">${totalCount ? totalCount + '/' + totalCount + ' ' : ''}${escTab}全部通关</span>${accStr}`;
+    }
 
     const tip = document.createElement('div');
     tip.style.cssText = `font-size:12px;color:${pal.subText};text-align:center;`;
@@ -1194,7 +2201,7 @@
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
-    closeBtn.textContent = '收下勋章，继续刷题';
+    closeBtn.textContent = isGrub ? '知耻后勇，继续刷题' : '收下勋章，继续刷题';
     closeBtn.style.cssText = [
       'height:40px', 'padding:0 22px', 'border-radius:999px', 'font-size:13.5px', 'font-weight:650',
       `background:${isDark() ? '#D97757' : '#C96442'}`,
@@ -1235,11 +2242,17 @@
       cv.height = Math.max(1, Math.round(vh * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const lines = isNarrow ? ['你才是真正的', '做题王'] : ['你才是真正的做题王'];
+      const lines = isGrub
+        ? (isNarrow ? ['原来是', '做题蛆啊'] : ['原来是做题蛆啊'])
+        : (isNarrow ? ['你才是真正的', '做题王'] : ['你才是真正的做题王']);
       const maxW = vw * (isNarrow ? 0.90 : 0.88);
-      const fontSize = isNarrow
-        ? Math.max(38, Math.min(62, Math.floor((maxW - 18) / 6.2)))
-        : Math.max(48, Math.min(94, Math.floor((maxW - 36) / 9.4)));
+      const fontSize = isGrub
+        ? (isNarrow
+          ? Math.max(40, Math.min(64, Math.floor((maxW - 18) / 4.6)))
+          : Math.max(48, Math.min(94, Math.floor((maxW - 36) / 7.8))))
+        : (isNarrow
+          ? Math.max(38, Math.min(62, Math.floor((maxW - 18) / 6.2)))
+          : Math.max(48, Math.min(94, Math.floor((maxW - 36) / 9.4))));
       const boxH = isNarrow ? fontSize * 3.1 : fontSize * 1.9;
       const textCount = isNarrow ? 2100 : 2550;
       sampled = sampleTextParticles(lines, maxW, boxH, fontSize, textCount);
@@ -1343,7 +2356,11 @@
       if (e.key === 'Escape') closeEgg();
     }
     replayBtn.addEventListener('click', (e) => { e.stopPropagation(); resetSwirl(); });
-    closeBtn.addEventListener('click', (e) => { e.stopPropagation(); closeEgg(); });
+    closeBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      closeEgg();
+      if (typeof onAction === 'function') onAction();
+    });
     global.addEventListener('keydown', onKey);
 
     function frame(now) {
@@ -1460,6 +2477,9 @@
     },
     isEnabled: () => fxEnabled,
     playSplash,
+    getLastSplashLayout: () => lastSplashLayout,
+    mountBrandTear,
+    ambientBackdrop,
     playEasterEgg,
     dissolveCard,
     burstOption,

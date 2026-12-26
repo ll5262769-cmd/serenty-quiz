@@ -1,11 +1,113 @@
-use serde::Serialize;
+mod campus;
+
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use tauri::{image::Image, AppHandle, Manager, Theme};
+use std::sync::OnceLock;
+use tauri::{image::Image, window::Color, AppHandle, LogicalSize, Manager, Size, Theme, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 const ICON_LIGHT_PNG: &[u8] = include_bytes!("../icons/icon-light-128.png");
 const ICON_DARK_PNG: &[u8] = include_bytes!("../icons/icon-dark-128.png");
+
+static ICON_LIGHT_RGBA: OnceLock<(Vec<u8>, u32, u32)> = OnceLock::new();
+static ICON_DARK_RGBA: OnceLock<(Vec<u8>, u32, u32)> = OnceLock::new();
+
+fn cached_icon(is_dark: bool) -> Option<Image<'static>> {
+    let slot = if is_dark { &ICON_DARK_RGBA } else { &ICON_LIGHT_RGBA };
+    let (rgba, w, h) = slot.get_or_init(|| {
+        let bytes = if is_dark { ICON_DARK_PNG } else { ICON_LIGHT_PNG };
+        if let Ok(img) = Image::from_bytes(bytes) {
+            (img.rgba().to_vec(), img.width(), img.height())
+        } else {
+            (Vec::new(), 0, 0)
+        }
+    });
+    if *w == 0 || *h == 0 || rgba.is_empty() {
+        return None;
+    }
+    Some(Image::new_owned(rgba.clone(), *w, *h))
+}
+
+fn theme_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let cfg = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("无法获取配置目录: {}", e))?;
+    fs::create_dir_all(&cfg).map_err(|e| format!("无法创建配置目录: {}", e))?;
+    Ok(cfg.join("theme.txt"))
+}
+
+fn load_saved_theme(app: &AppHandle) -> Option<bool> {
+    let path = theme_file(app).ok()?;
+    let raw = fs::read_to_string(path).ok()?;
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "dark" => Some(true),
+        "light" => Some(false),
+        _ => None,
+    }
+}
+
+fn save_saved_theme(app: &AppHandle, is_dark: bool) {
+    if let Ok(path) = theme_file(app) {
+        let _ = atomic_write(&path, if is_dark { "dark" } else { "light" });
+    }
+}
+
+fn apply_native_theme(win: &tauri::WebviewWindow, is_dark: bool) {
+    let t = if is_dark { Theme::Dark } else { Theme::Light };
+    let bg = if is_dark {
+        Color(31, 30, 29, 255)
+    } else {
+        Color(245, 244, 239, 255)
+    };
+    let _ = win.set_background_color(Some(bg));
+    let _ = win.set_theme(Some(t));
+    if let Some(img) = cached_icon(is_dark) {
+        let _ = win.set_icon(img);
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct WindowState {
+    maximized: bool,
+    width: f64,
+    height: f64,
+}
+
+fn window_state_file(app: &AppHandle) -> Result<PathBuf, String> {
+    let cfg = app
+        .path()
+        .app_config_dir()
+        .map_err(|e| format!("无法获取配置目录: {}", e))?;
+    fs::create_dir_all(&cfg).map_err(|e| format!("无法创建配置目录: {}", e))?;
+    Ok(cfg.join("window_state.json"))
+}
+
+fn load_window_state(app: &AppHandle) -> Option<WindowState> {
+    let path = window_state_file(app).ok()?;
+    let raw = fs::read_to_string(path).ok()?;
+    let st: WindowState = serde_json::from_str(&raw).ok()?;
+    if st.width.is_finite()
+        && st.height.is_finite()
+        && st.width >= 390.0
+        && st.width <= 7680.0
+        && st.height >= 640.0
+        && st.height <= 4320.0
+    {
+        Some(st)
+    } else {
+        None
+    }
+}
+
+fn save_window_state(app: &AppHandle, st: &WindowState) {
+    if let Ok(path) = window_state_file(app) {
+        if let Ok(json) = serde_json::to_string(st) {
+            let _ = atomic_write(&path, &json);
+        }
+    }
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -286,21 +388,66 @@ fn reset_data_dir(app: AppHandle) -> Result<StorageInfo, String> {
 #[tauri::command]
 fn set_window_theme(app: AppHandle, theme: String) -> Result<(), String> {
     let is_dark = theme.eq_ignore_ascii_case("dark");
-    let t = if is_dark { Theme::Dark } else { Theme::Light };
-    let icon_bytes = if is_dark { ICON_DARK_PNG } else { ICON_LIGHT_PNG };
+    save_saved_theme(&app, is_dark);
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.set_theme(Some(t));
-        if let Ok(img) = Image::from_bytes(icon_bytes) {
-            let _ = win.set_icon(img);
-        }
+        apply_native_theme(&win, is_dark);
     }
     Ok(())
+}
+
+#[tauri::command]
+fn toggle_fullscreen(app: AppHandle) -> Result<bool, String> {
+    let Some(win) = app.get_webview_window("main") else {
+        return Ok(false);
+    };
+    let cur = win.is_fullscreen().unwrap_or(false);
+    let next = !cur;
+    win.set_fullscreen(next)
+        .map_err(|e| format!("切换全屏失败: {}", e))?;
+    Ok(next)
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(campus::CampusRuntime::new())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            let handle = app.handle().clone();
+            if let Some(win) = app.get_webview_window("main") {
+                if let Some(is_dark) = load_saved_theme(&handle) {
+                    apply_native_theme(&win, is_dark);
+                }
+                if let Some(st) = load_window_state(&handle) {
+                    let _ = win.set_size(Size::Logical(LogicalSize::new(st.width, st.height)));
+                    if st.maximized {
+                        let _ = win.maximize();
+                    }
+                }
+                let win_for_evt = win.clone();
+                let handle_for_evt = handle.clone();
+                win.on_window_event(move |event| {
+                    if let WindowEvent::CloseRequested { .. } = event {
+                        let maximized = win_for_evt.is_maximized().unwrap_or(false);
+                        let prev = load_window_state(&handle_for_evt);
+                        let (mut w, mut h) = prev.map(|p| (p.width, p.height)).unwrap_or((1240.0, 840.0));
+                        if !maximized {
+                            if let Ok(sz) = win_for_evt.inner_size() {
+                                let sf = win_for_evt.scale_factor().unwrap_or(1.0).max(0.5);
+                                let lw = (sz.width as f64) / sf;
+                                let lh = (sz.height as f64) / sf;
+                                if lw >= 390.0 && lh >= 640.0 {
+                                    w = lw;
+                                    h = lh;
+                                }
+                            }
+                        }
+                        save_window_state(&handle_for_evt, &WindowState { maximized, width: w, height: h });
+                    }
+                });
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             get_storage_info,
             kv_get,
@@ -311,7 +458,13 @@ pub fn run() {
             save_text_file,
             choose_data_dir,
             reset_data_dir,
-            set_window_theme
+            set_window_theme,
+            toggle_fullscreen,
+            campus::campus_http,
+            campus::campus_clear_cookies,
+            campus::campus_vault_get,
+            campus::campus_vault_set,
+            campus::campus_vault_clear
         ])
         .run(tauri::generate_context!())
         .expect("error while running Serenty desktop application");

@@ -132,6 +132,7 @@
           next.inWrongBook = false;
           next.wrongBookUpdatedAt = now;
           next.streak = streakTarget;
+          next.nextReviewAt = 0;
           feedback.movedOut = true;
         } else {
           const refTime = Math.max(next.lastWrongAt || 0, next.lastValidCorrectAt || 0);
@@ -142,7 +143,12 @@
             if (next.streak >= streakTarget) {
               next.inWrongBook = false;
               next.wrongBookUpdatedAt = now;
+              next.nextReviewAt = 0;
               feedback.movedOut = true;
+            } else {
+              const dte = (opts && typeof opts.daysToExam === 'number') ? opts.daysToExam : null;
+              const waitMs = (dte !== null && dte >= 0 && dte <= 3) ? (4 * 3600 * 1000) : (24 * 3600 * 1000);
+              next.nextReviewAt = now + waitMs;
             }
           } else {
             // Cooldown anti-fake protection: do NOT increment streak
@@ -152,6 +158,7 @@
       } else {
         next.streak = Math.max(next.streak || 0, 1);
         next.lastValidCorrectAt = now;
+        next.nextReviewAt = 0;
       }
       feedback.streakNow = next.streak;
     } else {
@@ -161,6 +168,7 @@
       next.streak = 0;
       next.inWrongBook = true;
       next.wrongBookUpdatedAt = now;
+      next.nextReviewAt = now + cooldownMs;
       feedback.streakNow = 0;
     }
     return { record: next, feedback };
@@ -289,12 +297,20 @@
             }
           });
         } else if (b.type === 'table' && Array.isArray(b.rows)) {
-          b.rows.forEach(row => {
-            const plain = row.map(c => strip(c)).join(' → ');
+          if (b.rows.length > 0 && !Array.isArray(b.rows[0])) {
+            const plain = b.rows.map(c => strip(c)).join(' · ');
             if (plain.toLowerCase().indexOf(kw) >= 0) {
               cheatHits.push({ sheetTitle: cs.title, text: plain.slice(0, 110) });
             }
-          });
+          } else {
+            b.rows.forEach(row => {
+              if (!Array.isArray(row)) return;
+              const plain = row.map(c => strip(c)).join(' → ');
+              if (plain.toLowerCase().indexOf(kw) >= 0) {
+                cheatHits.push({ sheetTitle: cs.title, text: plain.slice(0, 110) });
+              }
+            });
+          }
         }
       });
     });
@@ -312,6 +328,7 @@
 
   function getWrongBookIds(idx, progress, filterKind, pinStubborn) {
     const recs = (progress && progress.records) || {};
+    const now = Date.now();
     const out = [];
     idx.qMap.forEach(q => {
       const r = recs[q.id];
@@ -319,14 +336,34 @@
       if (filterKind === 'choice' && !(q.kind === 'single' || q.kind === 'multi')) return;
       if (filterKind === 'judge' && q.kind !== 'judge') return;
       if (filterKind === 'bank' && !['flashcard', 'calc', 'cloze'].includes(q.kind)) return;
-      out.push({ id: q.id, wrongCount: Number(r.wrongCount) || 1, lastWrongAt: Number(r.lastWrongAt) || 0 });
+      if (filterKind === 'due' && (Number(r.nextReviewAt) || 0) > now) return;
+      out.push({
+        id: q.id,
+        wrongCount: Number(r.wrongCount) || 1,
+        lastWrongAt: Number(r.lastWrongAt) || 0,
+        nextReviewAt: Number(r.nextReviewAt) || 0
+      });
     });
-    if (pinStubborn) {
+    if (filterKind === 'due') {
+      out.sort((a, b) => a.nextReviewAt - b.nextReviewAt || b.wrongCount - a.wrongCount);
+    } else if (pinStubborn) {
       out.sort((a, b) => b.wrongCount - a.wrongCount || b.lastWrongAt - a.lastWrongAt);
     } else {
       out.sort((a, b) => b.lastWrongAt - a.lastWrongAt);
     }
     return out.map(x => x.id);
+  }
+
+  function countDueWrong(idx, progress) {
+    if (!idx) return 0;
+    const recs = (progress && progress.records) || {};
+    const now = Date.now();
+    let cnt = 0;
+    idx.qMap.forEach(q => {
+      const r = recs[q.id];
+      if (r && r.inWrongBook && (Number(r.nextReviewAt) || 0) <= now) cnt++;
+    });
+    return cnt;
   }
 
   function computeOverallStats(idx, progress) {
@@ -370,6 +407,7 @@
     globalSearch,
     highlightText,
     getWrongBookIds,
+    countDueWrong,
     computeOverallStats
   };
 })(window);

@@ -10,3 +10,5 @@ shells/android-webview/local.properties
 .DS_Store
 Thumbs.db
 dist/release/
+dist/*.zip
+dist/Serenty_粒子动画预览版.html

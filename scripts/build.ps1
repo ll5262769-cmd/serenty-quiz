@@ -1,4 +1,10 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param(
+  [switch]$SyncDrive,
+  [ValidateSet('hrbust', 'generic')]
+  [string]$Edition = 'hrbust'
+)
+
+$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
@@ -6,8 +12,6 @@ Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
 $projRoot = Split-Path -Parent $PSScriptRoot
-$releaseDir = Join-Path $projRoot 'dist\release'
-New-Item -ItemType Directory -Force $releaseDir | Out-Null
 $css = [System.IO.File]::ReadAllText((Join-Path $projRoot 'src\styles\app.css'), $utf8NoBom)
 
 $courseIds = @('hvi-2026', 'ps-2026', 'em-2026')
@@ -23,8 +27,11 @@ $jsFiles = @(
   'src\core\merge.js',
   'src\core\bridge-adapters.js',
   'src\core\storage.js',
+  'src\core\campus.js',
   'src\core\engine.js',
   'src\core\particles.js',
+  'src\core\hrbust-model.js',
+  'src\core\typing-trail.js',
   'src\ui\app.js'
 )
 $jsBundle = ($jsFiles | ForEach-Object {
@@ -34,7 +41,10 @@ $jsBundle = ($jsFiles | ForEach-Object {
 $faviconSvg = [System.IO.File]::ReadAllText((Join-Path $projRoot 'assets\icons\favicon-adaptive.svg'), $utf8NoBom).Trim()
 $faviconUri = 'data:image/svg+xml;charset=utf-8,' + [Uri]::EscapeDataString($faviconSvg)
 
-function Build-AppHtml([bool]$withPwa) {
+function Build-AppHtml([bool]$withPwa, [string]$editionMode = 'hrbust') {
+  $isGeneric = ($editionMode -eq 'generic')
+  $embedJs = if ($isGeneric) { '[]' } else { $coursesArrayJs }
+  $defaultCampusMode = if ($isGeneric) { 'generic' } else { 'hrbust' }
   $pwaHead = ''
   $pwaSw = ''
   if ($withPwa) {
@@ -78,12 +88,22 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 <meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <link id="app-favicon" rel="icon" type="image/svg+xml" href="$faviconUri" />
 $pwaHead
-<title>Serenty · 专业课离线刷题</title>
+<title>Serenty · 校园与专业课工作台</title>
+<script>
+(function(){try{var t=localStorage.getItem('serenty_theme_boot');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches)){document.documentElement.setAttribute('data-theme','dark');var m=document.getElementById('meta-theme');if(m)m.setAttribute('content','#1F1E1D');}}catch(e){}})();
+</script>
 <style>
 $css
 </style>
 </head>
-<body>
+<body data-space="portal">
+<!-- Space 1: Serenty Astrolabe Portal (with 3D HRBUST Main Building) -->
+<section id="portal-view" class="portal-view" aria-label="Serenty 星仪门户"></section>
+
+<!-- Space 2: Standalone Campus Academic Space -->
+<section id="campus-view" class="campus-view" aria-label="校园教务空间"></section>
+
+<!-- Space 3: Standalone Quiz Study Space (existing DOM preserved) -->
 <header class="topbar" id="topbar"></header>
 <button class="zen-exit-btn" data-act="toggle-zen" title="退出纯净模式 (Esc / Z)">退出纯净</button>
 
@@ -150,9 +170,10 @@ $css
       <button class="modal-close" data-close="search-modal" aria-label="关闭">✕</button>
     </div>
     <div class="modal-body">
-      <div class="search-input-wrap" style="margin-bottom:12px;">
-        <input id="global-search-input" type="search" placeholder="输入关键词搜索当前课程题库与口诀…" autocomplete="off" />
-      </div>
+      <form id="global-search-form" class="search-input-wrap" novalidate style="margin-bottom:12px;">
+        <input id="global-search-input" type="search" enterkeyhint="search" placeholder="输入关键词搜索当前课程题库与口诀…" autocomplete="off" />
+        <button type="submit" class="search-go-btn" id="global-search-go" aria-label="直达首条结果">直达 ↵</button>
+      </form>
       <div id="search-results"></div>
     </div>
   </div>
@@ -166,6 +187,74 @@ $css
       <button class="modal-close" data-close="settings-modal" aria-label="关闭">✕</button>
     </div>
     <div class="modal-body" id="settings-body"></div>
+  </div>
+</div>
+
+<!-- Exam Schedule Modal -->
+<div class="modal-mask" id="exam-modal" role="dialog" aria-modal="true" aria-label="考试日程与倒计时">
+  <div class="modal-box">
+    <div class="modal-hd">
+      <div class="modal-title">考试日程与倒计时</div>
+      <button class="modal-close" data-close="exam-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="exam-body"></div>
+  </div>
+</div>
+
+<!-- Campus Login Modal (Manual CAPTCHA Entry) -->
+<div class="modal-mask" id="campus-login-modal" role="dialog" aria-modal="true" aria-label="登录教务在线">
+  <div class="modal-box" style="max-width:410px;">
+    <div class="modal-hd">
+      <div class="modal-title">登录哈理工教务在线</div>
+      <button class="modal-close" data-close="campus-login-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="campus-login-body"></div>
+  </div>
+</div>
+
+<!-- Campus Evaluation Irreversible Confirmation Modal -->
+<div class="modal-mask" id="campus-eva-confirm-modal" role="dialog" aria-modal="true" aria-label="确认提交教学评价">
+  <div class="modal-box" style="max-width:440px;">
+    <div class="modal-hd">
+      <div class="modal-title">确认提交教学评价</div>
+      <button class="modal-close" data-close="campus-eva-confirm-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="campus-eva-confirm-body"></div>
+  </div>
+</div>
+
+<!-- Campus Delayed Progress Modal (>=800ms tasks) -->
+<div class="modal-mask" id="campus-progress-modal" role="dialog" aria-modal="true" aria-label="正在同步教务数据">
+  <div class="modal-box" style="max-width:390px;">
+    <div class="modal-hd">
+      <div class="modal-title">正在同步教务数据</div>
+      <button class="modal-close" data-act="campus-bg-minimize" aria-label="转入后台">－</button>
+    </div>
+    <div class="modal-body" id="campus-progress-body"></div>
+  </div>
+</div>
+
+<button class="campus-bg-pill" id="campus-bg-pill" data-act="campus-bg-restore" style="display:none;" aria-label="查看教务同步进度"></button>
+
+<!-- Safe Delete Course Modal -->
+<div class="modal-mask" id="delete-course-modal" role="dialog" aria-modal="true" aria-label="确认删除课程">
+  <div class="modal-box" style="max-width:440px;">
+    <div class="modal-hd">
+      <div class="modal-title">确认删除课程</div>
+      <button class="modal-close" data-close="delete-course-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="delete-course-body"></div>
+  </div>
+</div>
+
+<!-- About Serenty Modal -->
+<div class="modal-mask" id="about-serenty-modal" role="dialog" aria-modal="true" aria-label="关于 Serenty">
+  <div class="modal-box" style="max-width:430px;">
+    <div class="modal-hd">
+      <div class="modal-title">关于 Serenty</div>
+      <button class="modal-close" data-close="about-serenty-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="about-serenty-body"></div>
   </div>
 </div>
 
@@ -188,6 +277,7 @@ $css
         <div class="sc-row"><span>全局搜索</span><kbd class="kbd">/</kbd></div>
         <div class="sc-row"><span>速查口诀抽屉</span><kbd class="kbd">C</kbd></div>
         <div class="sc-row"><span>纯净沉浸模式</span><kbd class="kbd">Z</kbd></div>
+        <div class="sc-row"><span>切换全屏显示</span><kbd class="kbd">F11</kbd></div>
         <div class="sc-row"><span>关闭任意弹窗</span><kbd class="kbd">Esc</kbd></div>
         <div class="sc-row"><span>打开本快捷键表</span><kbd class="kbd">?</kbd></div>
       </div>
@@ -209,9 +299,31 @@ $css
   <div class="lb-stage"><div class="lb-inner" id="lb-inner"></div></div>
 </div>
 
+<!-- Focus Astrolabe Screensaver Overlay (On-demand, 0% idle cost) -->
+<div class="focus-overlay" id="focus-overlay" role="dialog" aria-modal="true" aria-label="专注星仪">
+  <canvas id="focus-dust-canvas"></canvas>
+  <div class="focus-stage">
+    <div class="orbit-scene" id="orbit-scene">
+      <svg class="orbit-ring-svg" viewBox="0 0 290 290" aria-hidden="true">
+        <ellipse cx="145" cy="145" rx="122" ry="50" fill="none" stroke="var(--line)" stroke-width="1" opacity="0.5" transform="rotate(-18 145 145)"/>
+        <ellipse cx="145" cy="145" rx="108" ry="70" fill="none" stroke="var(--accent-line)" stroke-width="1" opacity="0.45" transform="rotate(24 145 145)"/>
+      </svg>
+      <div id="focus-astrolabe-slot"></div>
+    </div>
+    <div class="focus-timer" id="focus-timer">25:00</div>
+    <div style="font-size:12.5px;color:var(--ink2);margin-top:-10px;">专注星仪 · 电工公式轨道屏保</div>
+    <div class="focus-controls">
+      <button class="btn-primary" style="height:36px;padding:0 18px;" id="focus-toggle-btn">开始专注</button>
+      <button class="btn-soft" style="height:36px;padding:0 16px;" id="focus-reset-btn">重置</button>
+      <button class="btn-soft" style="height:36px;padding:0 16px;" id="focus-close-btn">返回</button>
+    </div>
+  </div>
+</div>
+
 <!-- Hidden File Inputs -->
 <input type="file" id="file-import-course" accept=".json,application/json" style="display:none;" />
 <input type="file" id="file-import-prog" accept=".json,application/json" style="display:none;" />
+<input type="file" id="file-import-ics" accept=".ics,text/calendar" style="display:none;" />
 
 <div class="drag-overlay" id="drag-overlay">松开导入 *.course.json 专业课程包</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -221,7 +333,9 @@ $css
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__EMBEDDED_COURSES__ = $coursesArrayJs;
+window.__APP_VERSION__ = '2.2.0';
+window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
+window.__EMBEDDED_COURSES__ = $embedJs;
 </script>
 <script>
 $jsBundle
@@ -258,16 +372,35 @@ function New-PosixZip([string]$sourceDir, [string]$zipPath, [scriptblock]$exclud
   }
 }
 
-# 1. Single-file offline HTML (both new Serenty name & legacy filename kept in sync)
-$singleHtml = Build-AppHtml $false
+# 1. Single-file offline HTML (local dist\ only by default; NEVER overwrite Google Drive unless -SyncDrive is passed)
+$driveDir = 'G:\我的云端硬盘'
+$hasDrive = Test-Path -LiteralPath $driveDir
 $distDir = Join-Path $projRoot 'dist'
 New-Item -ItemType Directory -Force $distDir | Out-Null
+
+# Always generate lightweight generic pure edition (0 preset courses, generic mode)
+$genericHtml = Build-AppHtml $false 'generic'
+$outDistGeneric = Join-Path $distDir 'Serenty_通用高校纯净版.html'
+[System.IO.File]::WriteAllText($outDistGeneric, $genericHtml, $utf8NoBom)
+
+if ($Edition -eq 'generic') {
+  $fiGen = Get-Item -LiteralPath $outDistGeneric
+  Write-Output ("BUILD OK (generic edition only)! Pure HTML: {0:N0} bytes ({1:N2} MB)" -f $fiGen.Length, ($fiGen.Length / 1MB))
+  Write-Output "Drive synced: False (skipped by default; pass -SyncDrive to mirror)"
+  exit 0
+}
+
+$singleHtml = Build-AppHtml $false 'hrbust'
 
 $outDistSerenty = Join-Path $distDir 'Serenty_三合一专业课刷题.html'
 $outDistLegacy = Join-Path $distDir '三合一专业课_考前交互刷题版.html'
 
 [System.IO.File]::WriteAllText($outDistSerenty, $singleHtml, $utf8NoBom)
 [System.IO.File]::WriteAllText($outDistLegacy, $singleHtml, $utf8NoBom)
+if ($SyncDrive -and $hasDrive) {
+  [System.IO.File]::WriteAllText((Join-Path $driveDir 'Serenty_三合一专业课刷题.html'), $singleHtml, $utf8NoBom)
+  [System.IO.File]::WriteAllText((Join-Path $driveDir '三合一专业课_考前交互刷题版.html'), $singleHtml, $utf8NoBom)
+}
 
 # 2. Windows Tauri 2 frontend bundle
 $tauriFrontDir = Join-Path $projRoot 'shells\desktop-tauri\frontend'
@@ -285,7 +418,7 @@ $pwaIconsDir = Join-Path $pwaDir 'icons'
 if (Test-Path -LiteralPath $pwaDir) { Remove-Item -Recurse -Force $pwaDir }
 New-Item -ItemType Directory -Force $pwaIconsDir | Out-Null
 
-$pwaHtml = Build-AppHtml $true
+$pwaHtml = Build-AppHtml $true 'hrbust'
 $pwaIndexPath = Join-Path $pwaDir 'index.html'
 [System.IO.File]::WriteAllText($pwaIndexPath, $pwaHtml, $utf8NoBom)
 
@@ -308,7 +441,7 @@ $manifestJson = @'
 {
   "name": "Serenty",
   "short_name": "Serenty",
-  "description": "三合一专业课离线刷题应用（622 题全量三段式教学解析）",
+  "description": "Serenty 校园教务与三合一专业课离线工作台",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -341,7 +474,7 @@ $manifestJson = @'
 
 $hashHex = (Get-FileHash -LiteralPath $pwaIndexPath -Algorithm SHA256).Hash.Substring(0, 8).ToLowerInvariant()
 $swJs = @"
-const CACHE_NAME = 'serenty-pwa-v1-$hashHex';
+const CACHE_NAME = 'serenty-pwa-v2-$hashHex';
 const PRECACHE_URLS = [
   './',
   './index.html',
@@ -414,39 +547,38 @@ $headersTxt = @"
 "@
 [System.IO.File]::WriteAllText((Join-Path $pwaDir '_headers'), $headersTxt, $utf8NoBom)
 
-# 5. Package clean POSIX ZIP archives + guide copy under dist\release
-$pwaZip = Join-Path $releaseDir 'Serenty_iPhone_PWA离线包.zip'
-New-PosixZip $pwaDir $pwaZip $null
+# 5. Package clean POSIX ZIP archives locally in dist\ (+ mirror to Google Drive when mounted)
+$pwaZipLocal = Join-Path $distDir 'Serenty_iPhone_PWA离线包.zip'
+New-PosixZip $pwaDir $pwaZipLocal $null
 
-$srcZip = Join-Path $releaseDir 'Serenty_三端源码与云端打包工程.zip'
-New-PosixZip $projRoot $srcZip {
+$srcZipLocal = Join-Path $distDir 'Serenty_三端源码与云端打包工程.zip'
+New-PosixZip $projRoot $srcZipLocal {
   param($rel)
   if ($rel -match '^\.git/') { return $true }
   if ($rel -match '^shots/') { return $true }
   if ($rel -match '^dist/[^/]+\.html$') { return $true }
+  if ($rel -match '^dist/[^/]+\.zip$') { return $true }
   if ($rel -match '^dist/release/') { return $true }
   if ($rel -match 'target/|build/|\.gradle/') { return $true }
   if ($rel -match '\.tmp$|\.log$') { return $true }
   return $false
 }
 
-$guideOut = Join-Path $releaseDir 'Serenty_三端安装与使用指南.md'
-Copy-Item -LiteralPath (Join-Path $projRoot 'README_三端打包与使用指南.md') -Destination $guideOut -Force
-
-# Optional: keep the original Google Drive handoff folder in sync when mounted.
-$driveDir = 'G:\我的云端硬盘'
-if (Test-Path -LiteralPath $driveDir) {
-  Copy-Item -LiteralPath $outDistSerenty -Destination (Join-Path $driveDir 'Serenty_三合一专业课刷题.html') -Force
-  Copy-Item -LiteralPath $outDistLegacy -Destination (Join-Path $driveDir '三合一专业课_考前交互刷题版.html') -Force
-  Copy-Item -LiteralPath $pwaZip -Destination $driveDir -Force
-  Copy-Item -LiteralPath $srcZip -Destination $driveDir -Force
-  Copy-Item -LiteralPath $guideOut -Destination $driveDir -Force
+if ($SyncDrive -and $hasDrive) {
+  Copy-Item -LiteralPath $pwaZipLocal -Destination (Join-Path $driveDir 'Serenty_iPhone_PWA离线包.zip') -Force
+  Copy-Item -LiteralPath $srcZipLocal -Destination (Join-Path $driveDir 'Serenty_三端源码与云端打包工程.zip') -Force
+  Copy-Item -LiteralPath (Join-Path $projRoot 'README_三端打包与使用指南.md') -Destination (Join-Path $driveDir 'Serenty_三端安装与使用指南.md') -Force
+  Write-Output "Drive synced: True (-SyncDrive enabled)"
+} else {
+  Write-Output "Drive synced: False (skipped by default; pass -SyncDrive to mirror)"
 }
 
 $fiHtml = Get-Item -LiteralPath $outDistSerenty
-$fiPwaZip = Get-Item -LiteralPath $pwaZip
-$fiSrcZip = Get-Item -LiteralPath $srcZip
+$fiGen = Get-Item -LiteralPath $outDistGeneric
+$fiPwaZip = Get-Item -LiteralPath $pwaZipLocal
+$fiSrcZip = Get-Item -LiteralPath $srcZipLocal
 Write-Output ("BUILD OK! Single HTML: {0:N0} bytes ({1:N2} MB)" -f $fiHtml.Length, ($fiHtml.Length / 1MB))
-Write-Output ("PWA Cache: serenty-pwa-v1-$hashHex")
-Write-Output ("PWA ZIP:   {0:N0} bytes -> $pwaZip" -f $fiPwaZip.Length)
-Write-Output ("SRC ZIP:   {0:N0} bytes -> $srcZip" -f $fiSrcZip.Length)
+Write-Output ("Generic Pure HTML: {0:N0} bytes ({1:N2} MB)" -f $fiGen.Length, ($fiGen.Length / 1MB))
+Write-Output ("PWA Cache: serenty-pwa-v2-$hashHex")
+Write-Output ("PWA ZIP:   {0:N0} bytes -> $pwaZipLocal" -f $fiPwaZip.Length)
+Write-Output ("SRC ZIP:   {0:N0} bytes -> $srcZipLocal" -f $fiSrcZip.Length)

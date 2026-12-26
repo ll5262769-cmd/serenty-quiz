@@ -13,7 +13,9 @@
       mockHistory: [],
       qOrder: {},
       optOrder: {},
-      easterEggUnlockedAt: 0
+      easterEggUnlockedAt: 0,
+      tabEggs: {},
+      dailyActivity: {}
     };
   }
 
@@ -45,7 +47,8 @@
         starred: false,
         starredUpdatedAt: 0,
         note: '',
-        noteUpdatedAt: 0
+        noteUpdatedAt: 0,
+        nextReviewAt: 0
       };
     }
     return {
@@ -62,7 +65,8 @@
       starred: !!r.starred,
       starredUpdatedAt: Number(r.starredUpdatedAt) || 0,
       note: typeof r.note === 'string' ? r.note : '',
-      noteUpdatedAt: Number(r.noteUpdatedAt) || 0
+      noteUpdatedAt: Number(r.noteUpdatedAt) || 0,
+      nextReviewAt: Number(r.nextReviewAt) || 0
     };
   }
 
@@ -93,7 +97,8 @@
       starred: starSrc.starred,
       starredUpdatedAt: starSrc.starredUpdatedAt,
       note: noteSrc.note,
-      noteUpdatedAt: noteSrc.noteUpdatedAt
+      noteUpdatedAt: noteSrc.noteUpdatedAt,
+      nextReviewAt: main.nextReviewAt
     };
   }
 
@@ -123,6 +128,32 @@
       Number(localProg && localProg.easterEggUnlockedAt) || 0,
       Number(remoteProg && remoteProg.easterEggUnlockedAt) || 0
     );
+    const lEggs = (localProg && localProg.tabEggs && typeof localProg.tabEggs === 'object') ? localProg.tabEggs : {};
+    const rEggs = (remoteProg && remoteProg.tabEggs && typeof remoteProg.tabEggs === 'object') ? remoteProg.tabEggs : {};
+    const eggKeys = new Set(Object.keys(lEggs).concat(Object.keys(rEggs)));
+    base.tabEggs = {};
+    eggKeys.forEach(k => {
+      const a = lEggs[k] || {};
+      const b = rEggs[k] || {};
+      const newer = (Number(b.updatedAt) || Math.max(Number(b.kingAt) || 0, Number(b.grubAt) || 0))
+        >= (Number(a.updatedAt) || Math.max(Number(a.kingAt) || 0, Number(a.grubAt) || 0)) ? b : a;
+      base.tabEggs[k] = {
+        kingAt: Math.max(Number(a.kingAt) || 0, Number(b.kingAt) || 0),
+        grubAt: Math.max(Number(a.grubAt) || 0, Number(b.grubAt) || 0),
+        lastAcc: typeof newer.lastAcc === 'number' ? newer.lastAcc : 0,
+        lastTotal: Number(newer.lastTotal) || 0,
+        lastLabel: typeof newer.lastLabel === 'string' ? newer.lastLabel : '',
+        updatedAt: Math.max(Number(a.updatedAt) || 0, Number(b.updatedAt) || 0)
+      };
+    });
+    const lDaily = (localProg && localProg.dailyActivity && typeof localProg.dailyActivity === 'object') ? localProg.dailyActivity : {};
+    const rDaily = (remoteProg && remoteProg.dailyActivity && typeof remoteProg.dailyActivity === 'object') ? remoteProg.dailyActivity : {};
+    const dayKeys = new Set(Object.keys(lDaily).concat(Object.keys(rDaily)));
+    base.dailyActivity = {};
+    dayKeys.forEach(dk => {
+      const v = Math.max(Number(lDaily[dk]) || 0, Number(rDaily[dk]) || 0);
+      if (v > 0) base.dailyActivity[dk] = v;
+    });
     base.optOrder = (localProg && localProg.optOrder) || (remoteProg && remoteProg.optOrder) || {};
     base.updatedAt = Math.max(Date.now(), (localProg && localProg.updatedAt) || 0, (remoteProg && remoteProg.updatedAt) || 0);
     return base;
@@ -167,7 +198,8 @@
       c: progress.courseId || '',
       u: progress.updatedAt || Date.now(),
       r: compactRecs,
-      h: (progress.mockHistory || []).slice(0, 20)
+      h: (progress.mockHistory || []).slice(0, 20),
+      d: (progress && progress.dailyActivity && typeof progress.dailyActivity === 'object') ? progress.dailyActivity : {}
     };
     return 'UQZ1:' + b64EncodeUtf8(JSON.stringify(payload));
   }
@@ -200,6 +232,12 @@
         });
       }
       if (Array.isArray(data.h)) prog.mockHistory = data.h;
+      if (data.d && typeof data.d === 'object' && !Array.isArray(data.d)) {
+        Object.keys(data.d).forEach(dk => {
+          const n = Number(data.d[dk]) || 0;
+          if (/^\d{4}-\d{2}-\d{2}$/.test(dk) && n > 0) prog.dailyActivity[dk] = n;
+        });
+      }
       return { format: 'UQZ1', progress: prog, count: importedCount, prefs: null };
     }
 

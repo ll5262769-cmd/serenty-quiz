@@ -7,9 +7,11 @@ import java.io.File
 
 class QuizBridge(
     private val context: Context,
+    private val campusProxy: CampusProxy,
     private val onPickJson: (String) -> Unit,
     private val onSaveText: (String, String, String) -> Unit,
-    private val onThemeChange: (Boolean) -> Unit
+    private val onThemeChange: (Boolean) -> Unit,
+    private val onResolveAsync: (String, Boolean, String) -> Unit
 ) {
     private val rootDir: File by lazy {
         File(context.filesDir, "quiz_data").apply { mkdirs() }
@@ -114,5 +116,40 @@ class QuizBridge(
     @JavascriptInterface
     fun setTheme(theme: String) {
         onThemeChange(theme == "dark")
+    }
+
+    @JavascriptInterface
+    fun campusHttp(reqId: String, reqJson: String) {
+        campusProxy.httpRequest(reqJson) { ok, jsonPayload ->
+            onResolveAsync(reqId, ok, org.json.JSONObject.quote(jsonPayload))
+        }
+    }
+
+    @JavascriptInterface
+    fun campusClearCookies(reqId: String) {
+        campusProxy.clearCookies { ok, literal ->
+            onResolveAsync(reqId, ok, literal)
+        }
+    }
+
+    @JavascriptInterface
+    fun campusVaultGet(reqId: String) {
+        campusProxy.vaultGet { ok, literal ->
+            onResolveAsync(reqId, ok, literal)
+        }
+    }
+
+    @JavascriptInterface
+    fun campusVaultSet(reqId: String, payload: String) {
+        campusProxy.vaultSet(payload) { ok, literal ->
+            onResolveAsync(reqId, ok, literal)
+        }
+    }
+
+    @JavascriptInterface
+    fun campusVaultClear(reqId: String) {
+        campusProxy.vaultClear { ok, literal ->
+            onResolveAsync(reqId, ok, literal)
+        }
     }
 }

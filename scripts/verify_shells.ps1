@@ -171,7 +171,7 @@ try {
   const reg = await navigator.serviceWorker.ready;
   await new Promise(r => setTimeout(r, 400));
   const keys = await caches.keys();
-  const serentyKey = keys.find(k => k.startsWith('serenty-pwa-v1-')) || '';
+  const serentyKey = keys.find(k => k.startsWith('serenty-pwa-v')) || '';
   let cachedPaths = [];
   if (serentyKey) {
     const c = await caches.open(serentyKey);
@@ -313,7 +313,12 @@ try {
     kvListPrefix: (p) => JSON.stringify(Object.keys(kv).filter(k => k.startsWith(p))),
     setTheme: (t) => { window.__AND_THEMES__.push(t); },
     pickJsonFile: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, null), 10),
-    saveTextFile: (reqId, name, content) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10)
+    saveTextFile: (reqId, name, content) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10),
+    campusHttp: (reqId, reqJson) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ ok: true, status: 200, finalUrl: 'http://jwzx.hrbust.edu.cn/academic/listLeft.do', contentType: 'text/html;charset=UTF-8', bodyBase64: '', elapsedMs: 12 })), 10),
+    campusClearCookies: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10),
+    campusVaultGet: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ username: '2026000001', remember: true })), 10),
+    campusVaultSet: (reqId, payload) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10),
+    campusVaultClear: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10)
   };
 })();
 '@
@@ -337,11 +342,14 @@ try {
   window.__QUIZ_APP__.applyTheme();
   const themeSynced = window.__AND_THEMES__.includes('dark');
   const saved = await window.__QUIZ_BRIDGE__.saveTextFile('test.json', '{}');
-  return JSON.stringify({ backClosedSplash, isAndroidBackend, backClosedModal, backWhenIdle, themeSynced, saved });
+  const campusCap = !!(window.__QUIZ_BRIDGE__.capabilities && window.__QUIZ_BRIDGE__.capabilities.canCampusProxy);
+  const cHttp = await window.__QUIZ_BRIDGE__.campusHttp({ method: 'GET', url: 'http://jwzx.hrbust.edu.cn/academic/listLeft.do' });
+  const cVault = await window.__QUIZ_BRIDGE__.campusVaultGet();
+  return JSON.stringify({ backClosedSplash, isAndroidBackend, backClosedModal, backWhenIdle, themeSynced, saved, campusCap, cHttpOk: !!(cHttp && cHttp.ok), cVaultOk: !!(cVault && cVault.username === '2026000001') });
 })()
 '@; returnByValue = $true; awaitPromise = $true }
     $s5 = $s5Raw.result.value | ConvertFrom-Json
-    Check 'S5. Android WebView bridge (backend, handleBack, theme, SAF cb)' ($s5.backClosedSplash -and $s5.isAndroidBackend -and $s5.backClosedModal -and (-not $s5.backWhenIdle) -and $s5.themeSynced -and $s5.saved) ($s5 | ConvertTo-Json -Compress)
+    Check 'S5. Android WebView bridge (backend, handleBack, theme, SAF, campus proxy)' ($s5.backClosedSplash -and $s5.isAndroidBackend -and $s5.backClosedModal -and (-not $s5.backWhenIdle) -and $s5.themeSynced -and $s5.saved -and $s5.campusCap -and $s5.cHttpOk -and $s5.cVaultOk) ($s5 | ConvertTo-Json -Compress)
   } finally {
     try { $aws.Dispose() } catch {}
     Stop-Process -Id $androidProc.Id -Force -ErrorAction SilentlyContinue
@@ -355,6 +363,7 @@ try {
     'shells\desktop-tauri\src-tauri\build.rs',
     'shells\desktop-tauri\src-tauri\src\main.rs',
     'shells\desktop-tauri\src-tauri\src\lib.rs',
+    'shells\desktop-tauri\src-tauri\src\campus.rs',
     'shells\desktop-tauri\src-tauri\tauri.conf.json',
     'shells\desktop-tauri\src-tauri\capabilities\default.json',
     'shells\desktop-tauri\src-tauri\icons\icon.ico',
@@ -366,36 +375,55 @@ try {
     'shells\android-webview\build.gradle.kts',
     'shells\android-webview\app\build.gradle.kts',
     'shells\android-webview\app\src\main\AndroidManifest.xml',
+    'shells\android-webview\app\src\main\res\xml\network_security_config.xml',
     'shells\android-webview\app\src\main\res\mipmap-night-xxxhdpi\ic_launcher.png',
     'shells\android-webview\app\src\main\java\com\serenty\app\MainActivity.kt',
     'shells\android-webview\app\src\main\java\com\serenty\app\QuizBridge.kt',
+    'shells\android-webview\app\src\main\java\com\serenty\app\CampusProxy.kt',
     'shells\android-webview\app\src\main\assets\www\index.html',
+    'src\core\campus.js',
+    'src\core\hrbust-model.js',
+    'src\core\typing-trail.js',
     '.github\workflows\build-three-platforms.yml',
     '.github\workflows\deploy-iphone-pwa.yml',
     'README_三端打包与使用指南.md'
   )
   $missing = @($mustFiles | Where-Object { -not (Test-Path -LiteralPath (Join-Path $projRoot $_)) })
   # Validate JSON syntax of Tauri configs & PWA manifest
-  $null = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\tauri.conf.json'), $utf8NoBom) | ConvertFrom-Json
+  $tauriConf = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\tauri.conf.json'), $utf8NoBom) | ConvertFrom-Json
   $null = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\capabilities\default.json'), $utf8NoBom) | ConvertFrom-Json
   $null = [IO.File]::ReadAllText((Join-Path $pwaDir 'manifest.webmanifest'), $utf8NoBom) | ConvertFrom-Json
+  $gAppTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\build.gradle.kts'), $utf8NoBom)
+  $cargoPreTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\Cargo.toml'), $utf8NoBom)
+  $verOk = ($tauriConf.version -eq '2.2.0') -and ($cargoPreTxt -match 'version\s*=\s*"2\.2\.0"') -and ($gAppTxt -match 'versionName\s*=\s*"2\.2\.0"') -and ($gAppTxt -match 'versionCode\s*=\s*4')
   $gProps = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\gradle.properties'), $utf8NoBom)
   $hasAndroidX = $gProps -match 'android\.useAndroidX=true'
+  $mainKt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\MainActivity.kt'), $utf8NoBom)
+  $hasInsetsFix = ($mainKt -match 'FrameLayout') -and ($mainKt -match 'displayCutout\(\)') -and ($mainKt -match 'ime\(\)') -and ($mainKt -match 'WindowInsetsCompat\.CONSUMED') -and ($mainKt -match 'serenty_prefs')
+  $cargoTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\Cargo.toml'), $utf8NoBom)
+  $libRs = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\src\lib.rs'), $utf8NoBom)
+  $hasWinBootTheme = ($libRs -match 'theme\.txt') -and ($libRs -match 'set_background_color') -and ($libRs -match 'OnceLock')
+  $genPurePath = Join-Path $projRoot 'dist\Serenty_通用高校纯净版.html'
+  $genPureOk = (Test-Path -LiteralPath $genPurePath) -and ([IO.File]::ReadAllText($genPurePath, $utf8NoBom) -match "window\.__DEFAULT_CAMPUS_MODE__ = 'generic';") -and ([IO.File]::ReadAllText($genPurePath, $utf8NoBom) -match 'window\.__EMBEDDED_COURSES__ = \[\];')
+  $quizKt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\QuizBridge.kt'), $utf8NoBom)
+  $manXml = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\AndroidManifest.xml'), $utf8NoBom)
+  $nscXml = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\res\xml\network_security_config.xml'), $utf8NoBom)
+  $campusWiringOk = ($cargoTxt -match 'reqwest') -and ($cargoTxt -match 'encoding_rs') -and ($cargoTxt -match 'base64') `
+    -and ($libRs -match 'campus::campus_http') -and ($libRs -match 'campus::campus_vault_get') `
+    -and ($quizKt -match 'fun campusHttp') -and ($quizKt -match 'fun campusVaultGet') `
+    -and ($manXml -match 'android\.permission\.INTERNET') -and ($manXml -match 'networkSecurityConfig') `
+    -and ($nscXml -match 'jwzx\.hrbust\.edu\.cn') -and ($nscXml -match 'base-config cleartextTrafficPermitted="false"')
 
   # Validate ZIP archives have POSIX forward slashes & expected roots
-  $pwaZipPath = Join-Path $projRoot 'dist\release\Serenty_iPhone_PWA离线包.zip'
-  $srcZipPath = Join-Path $projRoot 'dist\release\Serenty_三端源码与云端打包工程.zip'
-  if (-not (Test-Path -LiteralPath $pwaZipPath)) { $pwaZipPath = 'G:\我的云端硬盘\Serenty_iPhone_PWA离线包.zip' }
-  if (-not (Test-Path -LiteralPath $srcZipPath)) { $srcZipPath = 'G:\我的云端硬盘\Serenty_三端源码与云端打包工程.zip' }
-  $pwaZip = [System.IO.Compression.ZipFile]::OpenRead($pwaZipPath)
+  $pwaZip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $projRoot 'dist\Serenty_iPhone_PWA离线包.zip'))
   $pwaEntries = @($pwaZip.Entries | ForEach-Object { $_.FullName })
   $pwaZip.Dispose()
   $pwaZipOk = ($pwaEntries -contains 'index.html') -and ($pwaEntries -contains 'manifest.webmanifest') -and ($pwaEntries -contains 'sw.js') -and (-not ($pwaEntries | Where-Object { $_ -match '\\' }))
 
-  $srcZip = [System.IO.Compression.ZipFile]::OpenRead($srcZipPath)
+  $srcZip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $projRoot 'dist\Serenty_三端源码与云端打包工程.zip'))
   $srcEntries = @($srcZip.Entries | ForEach-Object { $_.FullName })
   $srcZip.Dispose()
-  $srcZipOk = ($srcEntries -contains '.github/workflows/build-three-platforms.yml') -and ($srcEntries -contains 'shells/desktop-tauri/src-tauri/src/lib.rs') -and ($srcEntries -contains 'shells/android-webview/app/src/main/java/com/serenty/app/MainActivity.kt') -and (-not ($srcEntries | Where-Object { $_ -match '\\' }))
+  $srcZipOk = ($srcEntries -contains '.github/workflows/build-three-platforms.yml') -and ($srcEntries -contains 'shells/desktop-tauri/src-tauri/src/lib.rs') -and ($srcEntries -contains 'shells/android-webview/app/src/main/java/com/serenty/app/MainActivity.kt') -and ($srcEntries -contains 'src/core/hrbust-model.js') -and ($srcEntries -contains 'src/core/typing-trail.js') -and (-not ($srcEntries | Where-Object { $_ -match '\\' })) -and (-not ($srcEntries | Where-Object { $_ -match '\.zip$' }))
 
   # Scan all source/config/output text for forbidden brand names & legacy Google icon hexes
   $scanPaths = @(
@@ -404,7 +432,9 @@ try {
     (Join-Path $pwaDir 'sw.js'),
     (Join-Path $pwaDir 'manifest.webmanifest'),
     (Join-Path $projRoot 'shells\desktop-tauri\src-tauri\src\lib.rs'),
+    (Join-Path $projRoot 'shells\desktop-tauri\src-tauri\src\campus.rs'),
     (Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\MainActivity.kt'),
+    (Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\CampusProxy.kt'),
     (Join-Path $projRoot 'README_三端打包与使用指南.md')
   )
   $brandHits = 0
@@ -424,7 +454,7 @@ try {
     $legacyHexHits += ([regex]::Matches($ltxt, '(?i)#(?:4285F4|EA4335|FBBC05|34A853)')).Count
   }
 
-  Check 'S6. Shells, configs, POSIX zips, zero brand & legacy hex hits' ($missing.Count -eq 0 -and $hasAndroidX -and $pwaZipOk -and $srcZipOk -and $brandHits -eq 0 -and $legacyHexHits -eq 0) ("miss=$($missing.Count), androidX=$hasAndroidX, pwaZipOk=$pwaZipOk($($pwaEntries.Count)), srcZipOk=$srcZipOk($($srcEntries.Count)), brandHits=$brandHits, legacyHexHits=$legacyHexHits")
+  Check 'S6. Shells, configs, v2.2.0, cold-start theme, generic pure HTML, POSIX zips, zero brand & legacy hex' ($missing.Count -eq 0 -and $verOk -and $hasAndroidX -and $hasInsetsFix -and $hasWinBootTheme -and $genPureOk -and $campusWiringOk -and $pwaZipOk -and $srcZipOk -and $brandHits -eq 0 -and $legacyHexHits -eq 0) ("miss=$($missing.Count), verOk=$verOk, androidX=$hasAndroidX, insetsFix=$hasInsetsFix, winBootTheme=$hasWinBootTheme, genPureOk=$genPureOk, campusWiring=$campusWiringOk, pwaZipOk=$pwaZipOk($($pwaEntries.Count)), srcZipOk=$srcZipOk($($srcEntries.Count)), brandHits=$brandHits, legacyHexHits=$legacyHexHits")
 
   Write-Host ("`n=== SHELLS SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

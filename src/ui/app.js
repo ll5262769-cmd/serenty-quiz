@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const { sanitizer, validator, merge, storage, engine } = window.UQ;
+  const { sanitizer, validator, merge, storage, campus, engine } = window.UQ;
   const esc = sanitizer.escapeHtml;
   const san = sanitizer.sanitizeHtml;
   const strip = sanitizer.stripHtml;
@@ -43,7 +43,19 @@
     panelRight: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>',
     clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     sparkles: '<path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/>',
-    help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>'
+    help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/>',
+    calendar: '<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',
+    copy: '<rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+    shield: '<path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>',
+    undo: '<path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/>',
+    edit: '<path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>',
+    campus: '<path d="M22 10v6M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c0 2 3 3 6 3s6-1 6-3v-5"/>',
+    pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
+    arrowLeft: '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    arrowRight: '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+    swap: '<path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/>',
+    door: '<path d="M13 4h3a2 2 0 0 1 2 2v14"/><path d="M2 20h3"/><path d="M13 20h9"/><path d="M10 12v.01"/><path d="M13 4.562v16.157a1 1 0 0 1-1.242.97L5 20V5.562a2 2 0 0 1 1.515-1.94l4-1A2 2 0 0 1 13 4.561Z"/>',
+    focus: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/>'
   };
   function ic(name, cls) {
     const p = ICONS[name];
@@ -102,8 +114,82 @@
     mergeMode: 'smart',     // 'smart' | 'overwrite'
     sessionStreak: 0,
     justPickedId: '',
-    cardAnimId: ''
+    cardAnimId: '',
+    sessionLimit: 0,
+    sessionBatchOffset: 0,
+    bookshelfManageMode: false,
+    bookshelfTab: 'import',
+    pasteJsonOpen: false,
+    deletedCourseUndo: null,
+    pendingDeleteCourse: null,
+    deleteCountdownTimer: null,
+    pendingConflictPack: null,
+    promptDraft: {
+      title: '',
+      kinds: ['single', 'judge', 'flashcard'],
+      withTeach: true,
+      withCheat: true,
+      scenario: 'full',
+      examDate: '',
+      examTime: '',
+      examLoc: ''
+    },
+
+    // Phase 2: Campus Portal State (strictly isolated from quiz progress)
+    campus: {
+      activeTab: 'exams',          // 'exams' | 'timetable' | 'rooms' | 'eva'
+      loggedIn: false,
+      termLabel: '',
+      dateText: '',
+      currentWeek: 17,
+      menuUrls: {},
+      exams: [],
+      examsFetchedAt: 0,
+      examChanges: [],
+      timetable: null,             // { years, terms, selectedYear, selectedTerm, entries, courseList, fetchedAt }
+      ttWeek: 17,
+      ttView: 'grid',              // 'grid' | 'list' | 'day'
+      ttDayIdx: (new Date().getDay() + 6) % 7,
+      ttSelectedEntry: null,
+      roomFormMeta: null,
+      roomSelections: {},
+      roomResult: null,            // ALWAYS fetched live, never persisted to disk
+      roomPeriodFilter: 'all',     // 'all' | 'now' | '0'..'5'
+      evaPlan: [],                 // transient draft plan
+      evaFetchedAt: 0,
+      evaBusy: false,
+      evaBatchAbort: false,
+      captchaDataUrl: '',
+      captchaError: '',
+      loginAfterCallback: null,
+      loginUsername: '',
+      loginPassword: '',
+      loginRemember: true
+    },
+    // Serenty 2.0 Tri-space & Portal State
+    space: 'portal',               // 'portal' | 'campus' | 'study'
+    portalQuery: '',
+    portalExpanded: false,
+    portalActiveIdx: 0,
+    portalCamPreset: 'hero',
+    portalStageFullscreen: false,
+    focusOpen: false,
+    focusSec: 25 * 60,
+    focusRunning: false,
+    filterScopeOpen: false,
+    ephemeralWarnDismissed: false,
+    campusAddCourseOpen: false,
+    campusAddExamOpen: false,
+    purgedBuiltinMetas: [],
+    courseSearchCache: new Map(),
+
+    campusTask: null               // { id, label, detail, startedAt, cancelled, minimized, showTimer, tickTimer }
   };
+
+  let portalTypingTimer = null;
+  let focusInterval = null;
+  let focusDustRaf = 0;
+  let focusSymEls = [];
 
   let saveProgTimer = null;
   let saveProgPendingOp = false;
@@ -181,6 +267,109 @@
     satX: (256 + 162 * Math.cos(-42 * Math.PI / 180)).toFixed(1),
     satY: (256 + 162 * Math.sin(-42 * Math.PI / 180)).toFixed(1)
   };
+  UQ.brandPaths = BRAND_PATHS;
+
+  let portalBrandTear = null;
+  let aboutBrandTear = null;
+
+  function ensureSegThumb(segEl) {
+    if (!segEl) return null;
+    let th = segEl.querySelector(':scope > .seg-thumb');
+    if (!th) {
+      th = document.createElement('span');
+      th.className = 'seg-thumb';
+      th.setAttribute('aria-hidden', 'true');
+      segEl.insertBefore(th, segEl.firstChild);
+    }
+    segEl.classList.add('has-thumb');
+    return th;
+  }
+
+  function syncSegThumb(segEl, animate) {
+    if (!segEl) return;
+    const th = ensureSegThumb(segEl);
+    if (!th) return;
+    const active = segEl.querySelector('button.on, button.on-exc, button.on-good, button.on-mid, button.on-poor');
+    if (!active || active.offsetWidth <= 0) {
+      th.classList.remove('is-ready');
+      return;
+    }
+    if (segEl.classList.contains('eva-tier-seg')) {
+      const tone = active.classList.contains('on-exc') ? 'exc'
+        : (active.classList.contains('on-good') ? 'good'
+          : (active.classList.contains('on-mid') ? 'mid'
+            : (active.classList.contains('on-poor') ? 'poor' : '')));
+      if (tone) th.setAttribute('data-tone', tone);
+    }
+    if (!animate) th.style.transition = 'none';
+    th.style.width = `${active.offsetWidth}px`;
+    th.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
+    th.classList.add('is-ready');
+    if (!animate) {
+      void th.offsetWidth;
+      th.style.transition = '';
+    } else {
+      th.classList.add('is-moving');
+      clearTimeout(th.__moveTimer);
+      th.__moveTimer = setTimeout(() => th.classList.remove('is-moving'), 280);
+    }
+  }
+
+  function syncAllSegThumbs(root, animate) {
+    const scope = root || document;
+    scope.querySelectorAll('.tier-seg').forEach(seg => syncSegThumb(seg, !!animate));
+  }
+
+  function pulseToggleStretch(btn) {
+    if (!btn) return;
+    btn.classList.add('is-stretching');
+    clearTimeout(btn.__stretchTimer);
+    btn.__stretchTimer = setTimeout(() => btn.classList.remove('is-stretching'), 170);
+  }
+
+  function setSegActiveInPlace(segEl, matchVal, animate) {
+    if (!segEl) return;
+    segEl.querySelectorAll('button[data-val]').forEach(b => {
+      b.classList.toggle('on', b.getAttribute('data-val') === String(matchVal));
+    });
+    syncSegThumb(segEl, animate !== false);
+  }
+
+  function syncSettingsControlsInPlace(animate) {
+    const sm = document.getElementById('settings-modal');
+    if (!sm || !sm.classList.contains('open')) return;
+    const hrbust = isHrbustMode();
+    const schoolRow = document.getElementById('pref-school-name-row');
+    if (schoolRow) schoolRow.hidden = hrbust;
+    const campusSeg = sm.querySelector('#seg-pref-campus');
+    if (campusSeg) setSegActiveInPlace(campusSeg, hrbust ? 'hrbust' : 'generic', animate);
+    const startSeg = sm.querySelector('#seg-pref-startup');
+    if (startSeg) {
+      const cBtn = startSeg.querySelector('button[data-val="campus"]');
+      if (cBtn) cBtn.textContent = hrbust ? '教务' : '日程';
+      setSegActiveInPlace(startSeg, rt.prefs.startupSpace || 'portal', animate);
+    }
+    const fontSeg = sm.querySelector('#seg-pref-font');
+    if (fontSeg) setSegActiveInPlace(fontSeg, rt.prefs.fontStyle === 'sans' ? 'sans' : 'serif', animate);
+    const sizeSeg = sm.querySelector('#seg-pref-size');
+    if (sizeSeg) setSegActiveInPlace(sizeSeg, (rt.prefs.fontSize === 'compact' || rt.prefs.fontSize === 'large') ? rt.prefs.fontSize : 'normal', animate);
+    const expSeg = sm.querySelector('#seg-pref-exp');
+    if (expSeg) setSegActiveInPlace(expSeg, rt.prefs.defaultExpMode === 'brief' ? 'brief' : 'teach', animate);
+    const mergeSeg = sm.querySelector('#seg-pref-merge');
+    if (mergeSeg) setSegActiveInPlace(mergeSeg, rt.mergeMode === 'overwrite' ? 'overwrite' : 'smart', animate);
+
+    const setTog = (sel, on) => {
+      const b = sm.querySelector(sel);
+      if (b) b.setAttribute('aria-pressed', String(!!on));
+    };
+    setTog('[data-act="toggle-theme"]', rt.prefs.theme === 'dark');
+    setTog('[data-act="toggle-ambient-bg"]', rt.prefs.ambientBgEnabled !== false);
+    setTog('[data-act="toggle-typing-trail"]', rt.prefs.typingTrailEnabled !== false);
+    setTog('[data-act="toggle-haptic"]', rt.prefs.hapticEnabled !== false);
+    setTog('[data-act="toggle-splash"]', rt.prefs.splashEnabled !== false);
+    setTog('[data-act="toggle-particles"]', rt.prefs.particlesEnabled !== false);
+    setTog('[data-act="toggle-sound"]', !!rt.prefs.soundEnabled);
+  }
 
   function makeFaviconUri(dark) {
     const p = dark
@@ -190,23 +379,299 @@
     return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
   }
 
-  function applyTheme() {
+  function isHrbustMode() {
+    return rt.prefs.campusMode !== 'generic';
+  }
+
+  function getCampusSpaceTitle() {
+    return isHrbustMode() ? '校园教务空间' : '教务控制台';
+  }
+
+  function isEphemeralWebEnv() {
+    if (rt.ephemeralWarnDismissed) return false;
+    if (store.getBridge && store.getBridge()) return false;
+    const href = String(location.href || '');
+    if (/^content:\/\//i.test(href) || /mm\.external|micromessenger/i.test(href + ' ' + (navigator.userAgent || ''))) {
+      return true;
+    }
+    const bi = store.getBackendInfo ? store.getBackendInfo() : null;
+    if (bi && bi.backend === 'memory') return true;
+    return false;
+  }
+
+  function triggerHaptic(kind) {
+    if (rt.prefs.hapticEnabled === false) return;
+    if (!navigator || typeof navigator.vibrate !== 'function') return;
+    try {
+      const map = { toggle: 8, jelly: [10, 26, 8], ok: 12, bad: [14, 38, 18] };
+      navigator.vibrate(map[kind] || 8);
+    } catch (e) {}
+  }
+
+  function playJellyBounce(el, soft) {
+    if (!el || typeof el.animate !== 'function') return;
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (reduced) return;
+    if (el.__jellyAnim && typeof el.__jellyAnim.cancel === 'function') {
+      try { el.__jellyAnim.cancel(); } catch (e) {}
+    }
+    const k = soft ? 0.55 : 1.0;
+    const keyframes = [
+      { transform: 'scale(1, 1) rotate(0deg)' },
+      { transform: `scale(${(1 + 0.16 * k).toFixed(3)}, ${(1 - 0.15 * k).toFixed(3)}) rotate(${(-4 * k).toFixed(1)}deg)`, offset: 0.22 },
+      { transform: `scale(${(1 - 0.12 * k).toFixed(3)}, ${(1 + 0.14 * k).toFixed(3)}) rotate(${(3.5 * k).toFixed(1)}deg)`, offset: 0.44 },
+      { transform: `scale(${(1 + 0.07 * k).toFixed(3)}, ${(1 - 0.06 * k).toFixed(3)}) rotate(${(-2 * k).toFixed(1)}deg)`, offset: 0.66 },
+      { transform: `scale(${(1 - 0.03 * k).toFixed(3)}, ${(1 + 0.03 * k).toFixed(3)}) rotate(${(1 * k).toFixed(1)}deg)`, offset: 0.84 },
+      { transform: 'scale(1, 1) rotate(0deg)' }
+    ];
+    el.__jellyAnim = el.animate(keyframes, { duration: soft ? 380 : 480, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+  }
+
+  function applyAmbientBgPref() {
+    const on = rt.prefs.ambientBgEnabled !== false;
+    document.documentElement.setAttribute('data-ambient-bg', on ? 'on' : 'off');
+    if (UQ.particles && UQ.particles.ambientBackdrop) {
+      UQ.particles.ambientBackdrop.setEnabled(on && !rt.zenMode);
+    }
+  }
+
+  function applyTheme(evt) {
     const dark = rt.prefs.theme === 'dark';
-    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-    const mt = document.getElementById('meta-theme');
-    if (mt) mt.setAttribute('content', dark ? '#1F1E1D' : '#F5F4EF');
-    const sb = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
-    if (sb) sb.setAttribute('content', dark ? 'black-translucent' : 'default');
-    const fav = document.getElementById('app-favicon');
-    if (fav) fav.setAttribute('href', makeFaviconUri(dark));
-    const touch = document.getElementById('app-touch-icon');
-    if (touch) touch.setAttribute('href', dark ? './icons/apple-touch-icon-180-dark.png' : './icons/apple-touch-icon-180.png');
-    const br = store.getBridge && store.getBridge();
-    if (br && typeof br.setTheme === 'function') br.setTheme(dark ? 'dark' : 'light');
+    try { localStorage.setItem('serenty_theme_boot', dark ? 'dark' : 'light'); } catch (e) {}
+    const commit = (syncNativeNow) => {
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      const mt = document.getElementById('meta-theme');
+      if (mt) mt.setAttribute('content', dark ? '#1F1E1D' : '#F5F4EF');
+      const sb = document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]');
+      if (sb) sb.setAttribute('content', dark ? 'black-translucent' : 'default');
+      const fav = document.getElementById('app-favicon');
+      if (fav) fav.setAttribute('href', makeFaviconUri(dark));
+      const touch = document.getElementById('app-touch-icon');
+      if (touch) touch.setAttribute('href', dark ? './icons/apple-touch-icon-180-dark.png' : './icons/apple-touch-icon-180.png');
+      if (syncNativeNow) {
+        const br = store.getBridge && store.getBridge();
+        if (br && typeof br.setTheme === 'function') br.setTheme(dark ? 'dark' : 'light');
+      }
+      if (UQ.hrbustModel && rt.space === 'portal') UQ.hrbustModel.renderOnce();
+      if (UQ.particles && UQ.particles.ambientBackdrop) UQ.particles.ambientBackdrop.onThemeChange();
+      if (portalBrandTear) portalBrandTear.rebuild();
+      if (aboutBrandTear) aboutBrandTear.rebuild();
+      syncPortalTopThemeBtn();
+    };
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (document.startViewTransition && !reduced && evt && typeof evt.clientX === 'number') {
+      const rootEl = document.documentElement;
+      const x = evt.clientX || (window.innerWidth - 96);
+      const y = evt.clientY || 28;
+      const r = Math.hypot(Math.max(x, window.innerWidth - x), Math.max(y, window.innerHeight - y));
+      const hasOpenModal = !!document.querySelector('.modal-mask.open, .lb-mask.open');
+      rootEl.classList.add('is-theme-switching');
+      if (UQ.hrbustModel && rt.space === 'portal' && typeof UQ.hrbustModel.pause === 'function') {
+        UQ.hrbustModel.pause();
+      }
+      if (UQ.particles && UQ.particles.ambientBackdrop) UQ.particles.ambientBackdrop.pause();
+      const tr = document.startViewTransition(() => commit(false));
+      tr.ready.then(() => {
+        if (hasOpenModal) {
+          rootEl.animate(
+            { opacity: [0, 1] },
+            { duration: 220, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', pseudoElement: '::view-transition-new(root)' }
+          );
+        } else {
+          rootEl.animate(
+            { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${r}px at ${x}px ${y}px)`] },
+            { duration: 300, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', pseudoElement: '::view-transition-new(root)' }
+          );
+        }
+      }).catch(() => {});
+      tr.finished.finally(() => {
+        rootEl.classList.remove('is-theme-switching');
+        if (UQ.hrbustModel && rt.space === 'portal' && typeof UQ.hrbustModel.resume === 'function') {
+          UQ.hrbustModel.resume();
+        }
+        if (UQ.particles && UQ.particles.ambientBackdrop) UQ.particles.ambientBackdrop.resume();
+        const br = store.getBridge && store.getBridge();
+        if (br && typeof br.setTheme === 'function') br.setTheme(dark ? 'dark' : 'light');
+      });
+    } else {
+      commit(true);
+    }
+  }
+
+  function applyTypingTrailPref() {
+    if (UQ.typingTrail && typeof UQ.typingTrail.setEnabled === 'function') {
+      UQ.typingTrail.setEnabled(rt.prefs.typingTrailEnabled !== false);
+    }
+  }
+
+  function syncPortalTopThemeBtn() {
+    const btn = document.getElementById('portal-theme-btn');
+    if (!btn) return;
+    const isDark = rt.prefs.theme === 'dark';
+    btn.innerHTML = `${ic(isDark ? 'sun' : 'moon', 'ic-sm')}<span class="tool-lbl">${isDark ? '日间' : '夜间'}</span>`;
+  }
+
+  function astrolabeSvg(size, cls) {
+    return `<svg class="astrolabe-svg ${cls || ''}" width="${size}" height="${size}" viewBox="0 0 512 512" aria-hidden="true">
+      <rect class="ab-bg" x="18" y="18" width="476" height="476" rx="110" stroke-width="14"/>
+      <path class="ab-outer" d="${BRAND_PATHS.outer}"/>
+      <path class="ab-inner" d="${BRAND_PATHS.innerMain}"/>
+      <path class="ab-sub" d="${BRAND_PATHS.innerSub}"/>
+      <circle class="ab-core" cx="256" cy="256" r="64"/>
+      <circle class="ab-sat" cx="${BRAND_PATHS.satX}" cy="${BRAND_PATHS.satY}" r="31"/>
+    </svg>`;
+  }
+
+  function renderOdometer(num, digits) {
+    const d = digits || 2;
+    const str = String(Math.max(0, Math.round(Number(num) || 0))).padStart(d, '0');
+    return `<span class="odo">${str.split('').map(ch => {
+      const col = '<span>0</span><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span>';
+      return `<span class="odo-digit"><span class="odo-strip" style="transform:translateY(-${Number(ch) || 0}em)">${col}</span></span>`;
+    }).join('')}</span>`;
   }
 
   function applyFontStyle() {
     document.documentElement.setAttribute('data-font', rt.prefs.fontStyle === 'sans' ? 'sans' : 'serif');
+  }
+
+  function syncDocumentTitle() {
+    if (rt.space === 'campus') {
+      document.title = `${getCampusSpaceTitle()} · Serenty`;
+    } else if (rt.space === 'study') {
+      const t = rt.course && rt.course.courseMeta && rt.course.courseMeta.title;
+      document.title = t ? `${t} · Serenty` : '专业刷题空间 · Serenty';
+    } else {
+      document.title = 'Serenty · 校园与专业课工作台';
+    }
+  }
+
+  function computeDailyStudyTarget(courseId, pack, prog) {
+    const disp = formatExamDisplay(getCourseExamInfo(courseId, pack));
+    if (!disp || disp.daysLeft < 0) return null;
+    const total = (pack && Array.isArray(pack.questions)) ? pack.questions.length : 0;
+    if (total <= 0) return null;
+    const recs = (prog && prog.records) || {};
+    let done = 0;
+    pack.questions.forEach(q => {
+      const r = recs[q.id];
+      if (r && (r.status === 'correct' || r.status === 'wrong' || r.status === 'mastered')) done++;
+    });
+    const remaining = Math.max(0, total - done);
+    if (remaining === 0) return { daysLeft: disp.daysLeft, remaining: 0, perDay: 0, label: '已刷完' };
+    const effectiveDays = Math.max(1, disp.daysLeft);
+    const perDay = Math.ceil(remaining / effectiveDays);
+    return {
+      daysLeft: disp.daysLeft,
+      remaining,
+      perDay,
+      label: disp.daysLeft === 0 ? `今日开考 · 剩 ${remaining} 题` : `今日建议 ${perDay} 题`
+    };
+  }
+
+  async function rebuildCourseSearchCache() {
+    const list = await store.listCourses();
+    rt.coursesList = list;
+    const hiddenSet = new Set(Array.isArray(rt.prefs.hiddenBuiltinIds) ? rt.prefs.hiddenBuiltinIds : []);
+    const deletedSet = new Set(Array.isArray(rt.prefs.deletedBuiltinIds) ? rt.prefs.deletedBuiltinIds : []);
+    const visibleIds = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (c.isBuiltin && (hiddenSet.has(c.courseId) || deletedSet.has(c.courseId))) continue;
+      visibleIds.add(c.courseId);
+      if (!rt.courseSearchCache.has(c.courseId)) {
+        const pack = await store.loadCourse(c.courseId);
+        if (pack) {
+          rt.courseSearchCache.set(c.courseId, {
+            title: pack.courseMeta.title || c.courseId,
+            idx: engine.indexCourse(pack)
+          });
+        }
+      }
+    }
+    Array.from(rt.courseSearchCache.keys()).forEach(cid => {
+      if (!visibleIds.has(cid)) rt.courseSearchCache.delete(cid);
+    });
+  }
+
+  function applyFontSize() {
+    const fs = rt.prefs.fontSize;
+    document.documentElement.setAttribute('data-font-size', (fs === 'compact' || fs === 'large') ? fs : 'normal');
+  }
+
+  function formatStemHtml(raw) {
+    const safe = san(raw || '');
+    return safe.split(/(<[^>]+>)/).map(tok => {
+      if (tok.startsWith('<')) return tok;
+      return tok.replace(/([^\s<]{1,2})([（(][\s\u3000]*[）)][。．.？?！!]?)/g, '<span class="nowrap-tail">$1$2</span>');
+    }).join('');
+  }
+
+  function todayKey(d) {
+    const dt = d || new Date();
+    const y = dt.getFullYear();
+    const m = String(dt.getMonth() + 1).padStart(2, '0');
+    const day = String(dt.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function recordDailyActivity() {
+    if (!rt.progress) return;
+    const k = todayKey();
+    rt.progress.dailyActivity = (rt.progress.dailyActivity && typeof rt.progress.dailyActivity === 'object') ? rt.progress.dailyActivity : {};
+    rt.progress.dailyActivity[k] = (Number(rt.progress.dailyActivity[k]) || 0) + 1;
+    rt.prefs.dailyTotals = (rt.prefs.dailyTotals && typeof rt.prefs.dailyTotals === 'object') ? rt.prefs.dailyTotals : {};
+    rt.prefs.dailyTotals[k] = (Number(rt.prefs.dailyTotals[k]) || 0) + 1;
+    // Keep only recent 65 days globally to stay lightweight
+    const cutoff = new Date();
+    cutoff.setDate(cutoff.getDate() - 65);
+    const minKey = todayKey(cutoff);
+    Object.keys(rt.prefs.dailyTotals).forEach(dk => {
+      if (dk < minKey) delete rt.prefs.dailyTotals[dk];
+    });
+    store.saveGlobalPrefs(rt.prefs);
+  }
+
+  function getCourseExamInfo(courseId, pack) {
+    const cid = courseId || (rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId) || '';
+    const map = (rt.prefs && rt.prefs.examSchedules) || {};
+    if (Object.prototype.hasOwnProperty.call(map, cid)) {
+      const custom = map[cid];
+      if (!custom || custom.cleared) return null;
+      if (custom.date) return custom;
+    }
+    const p = pack || (rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId === cid ? rt.course : null);
+    if (p && p.courseMeta && p.courseMeta.examInfo && p.courseMeta.examInfo.date) {
+      return p.courseMeta.examInfo;
+    }
+    const defs = storage.DEFAULT_EXAM_SCHEDULES || {};
+    return defs[cid] || null;
+  }
+
+  function formatExamDisplay(info) {
+    if (!info || !info.date) return null;
+    const m = String(info.date).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return null;
+    const now = new Date();
+    const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const exam0 = new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)).getTime();
+    const daysLeft = Math.round((exam0 - today0) / 86400000);
+    const shortDate = `${m[2]}.${m[3]}`;
+    const timeStr = (info.time || '').trim();
+    const endStr = (info.endTime || '').trim();
+    const locStr = (info.location || '').trim();
+    const shortLabel = timeStr ? `${shortDate} ${timeStr}` : shortDate;
+    const fullLabel = locStr ? `${shortLabel} · ${locStr}` : shortLabel;
+    const rangeLabel = endStr && timeStr ? `${info.date} ${timeStr}–${endStr}` : (timeStr ? `${info.date} ${timeStr}` : info.date);
+    const isSoon = daysLeft >= 0 && daysLeft <= 3;
+    const countdownText = daysLeft === 0 ? '今天考试' : (daysLeft > 0 ? `剩 ${daysLeft} 天` : '已考完');
+    return { daysLeft, shortDate, timeStr, endStr, locStr, location: locStr, shortLabel, fullLabel, rangeLabel, isSoon, countdownText };
+  }
+
+  function getDaysToExam() {
+    const info = getCourseExamInfo();
+    const disp = formatExamDisplay(info);
+    return disp ? disp.daysLeft : null;
   }
 
   function applyParticlesPref() {
@@ -225,21 +690,33 @@
     </svg>`;
   }
 
-  function getChoiceProgressStats() {
-    if (!rt.idx || !rt.progress) return { total: 0, done: 0, ok: 0, accPct: 0 };
+  function getTabProgressStats(tabId) {
+    if (!rt.idx || !rt.progress) return { tabId, label: tabId, total: 0, done: 0, ok: 0, accPct: 0 };
+    const tabObj = (rt.idx.tabs || []).find(t => t.id === tabId);
+    const label = tabObj ? tabObj.label : (tabId === 'exam' ? '选择题' : tabId);
+    const ids = (rt.idx.byTab && rt.idx.byTab[tabId]) || [];
     const recs = rt.progress.records || {};
     let total = 0, done = 0, ok = 0;
-    rt.idx.qMap.forEach((q) => {
-      if (q.kind === 'single' || q.kind === 'multi') {
-        total++;
-        const r = recs[q.id];
-        if (r && (r.status === 'correct' || r.status === 'wrong')) {
-          done++;
-          if (r.status === 'correct') ok++;
-        }
+    ids.forEach((id) => {
+      const q = rt.idx.qMap.get(id);
+      if (!q) return;
+      total++;
+      const r = recs[id];
+      if (!r) return;
+      if (q.kind === 'flashcard' || q.kind === 'calc' || q.kind === 'cloze') {
+        if (r.status === 'mastered' && !r.inWrongBook) { done++; ok++; }
+        else if (r.inWrongBook || r.status === 'wrong') { done++; }
+      } else {
+        if (r.status === 'correct') { done++; ok++; }
+        else if (r.status === 'wrong') { done++; }
       }
     });
-    return { total, done, ok, accPct: total > 0 ? Math.round((ok / total) * 100) : 0 };
+    return { tabId, label, total, done, ok, accPct: total > 0 ? Math.round((ok / total) * 100) : 0 };
+  }
+
+  function getChoiceProgressStats() {
+    const choiceTab = (rt.idx && rt.idx.tabs || []).find(t => (t.kinds || []).some(k => k === 'single' || k === 'multi'));
+    return getTabProgressStats(choiceTab ? choiceTab.id : 'exam');
   }
 
   let easterEggTimer = null;
@@ -247,40 +724,67 @@
     if (easterEggTimer) { clearTimeout(easterEggTimer); easterEggTimer = null; }
   }
 
-  function launchEasterEgg(stats, forcedTitle) {
+  function launchEasterEgg(stats, forcedTitle, variant) {
     if (!UQ.particles || typeof UQ.particles.playEasterEgg !== 'function') return;
     const s = stats || getChoiceProgressStats();
     const title = forcedTitle || (rt.course && rt.course.courseMeta && rt.course.courseMeta.title) || '专业课';
     UQ.particles.playEasterEgg({
+      variant: variant === 'grub' ? 'grub' : 'king',
       courseTitle: title,
+      tabLabel: s.label || '选择题',
+      totalCount: s.total,
       totalChoice: s.total,
       accPct: s.accPct
     });
   }
 
-  function checkChoiceEasterEgg(forceReplay) {
-    if (!rt.course || !rt.progress) return false;
-    const s = getChoiceProgressStats();
+  function checkTabEasterEgg(tabId, forceVariant) {
+    if (!rt.course || !rt.progress || !rt.idx) return false;
+    if (!tabId || tabId === 'wrong') return false;
+    const s = getTabProgressStats(tabId);
     if (s.total === 0) return false;
     const capturedId = rt.course.courseMeta.courseId;
     const capturedTitle = rt.course.courseMeta.title || '专业课';
-    if (forceReplay) {
-      launchEasterEgg(s, capturedTitle);
+    if (forceVariant === 'king' || forceVariant === 'grub') {
+      launchEasterEgg(s, capturedTitle, forceVariant);
       return true;
     }
-    if (s.done === s.total && !rt.progress.easterEggUnlockedAt) {
-      rt.progress.easterEggUnlockedAt = Date.now();
-      saveProg(false);
-      clearAutoNext();
-      clearEasterEggTimer();
-      easterEggTimer = setTimeout(() => {
-        easterEggTimer = null;
-        if (!rt.course || rt.course.courseMeta.courseId !== capturedId) return;
-        launchEasterEgg(s, capturedTitle);
-      }, 480);
-      return true;
+    if (s.done !== s.total) return false;
+    let variant = null;
+    if (s.accPct > 90) variant = 'king';
+    else if (s.accPct < 60) variant = 'grub';
+    if (!variant) return false;
+
+    if (!rt.progress.tabEggs || typeof rt.progress.tabEggs !== 'object') rt.progress.tabEggs = {};
+    const slot = rt.progress.tabEggs[tabId] = rt.progress.tabEggs[tabId] || {
+      kingAt: 0, grubAt: 0, lastAcc: 0, lastTotal: 0, lastLabel: s.label, updatedAt: 0
+    };
+    const key = variant === 'king' ? 'kingAt' : 'grubAt';
+    if (slot[key] > 0) return false;
+
+    const now = Date.now();
+    slot[key] = now;
+    slot.lastAcc = s.accPct;
+    slot.lastTotal = s.total;
+    slot.lastLabel = s.label;
+    slot.updatedAt = now;
+    if (variant === 'king' && tabId === 'exam') {
+      rt.progress.easterEggUnlockedAt = Math.max(Number(rt.progress.easterEggUnlockedAt) || 0, now);
     }
-    return false;
+    saveProg(false);
+    clearAutoNext();
+    clearEasterEggTimer();
+    easterEggTimer = setTimeout(() => {
+      easterEggTimer = null;
+      if (!rt.course || rt.course.courseMeta.courseId !== capturedId) return;
+      launchEasterEgg(s, capturedTitle, variant);
+    }, 480);
+    return true;
+  }
+
+  function checkChoiceEasterEgg(forceReplay) {
+    const choiceTab = (rt.idx && rt.idx.tabs || []).find(t => (t.kinds || []).some(k => k === 'single' || k === 'multi'));
+    return checkTabEasterEgg(choiceTab ? choiceTab.id : 'exam', forceReplay ? 'king' : null);
   }
 
   function syncComboEmbers() {
@@ -295,6 +799,9 @@
 
   function applyZen() {
     document.body.classList.toggle('is-zen', !!rt.zenMode);
+    if (UQ.particles && UQ.particles.ambientBackdrop) {
+      UQ.particles.ambientBackdrop.setEnabled(rt.prefs.ambientBgEnabled !== false && !rt.zenMode);
+    }
   }
 
   function clearAutoNext() {
@@ -378,6 +885,8 @@
     rt.validation = validator.validateCoursePack(pack);
     let prog = await store.loadProgress(courseId);
     if (!prog) prog = merge.createEmptyProgress(courseId);
+    if (!prog.tabEggs || typeof prog.tabEggs !== 'object') prog.tabEggs = {};
+    if (!prog.dailyActivity || typeof prog.dailyActivity !== 'object') prog.dailyActivity = {};
     rt.progress = prog;
     ensureOrders();
 
@@ -399,6 +908,8 @@
     rt.editingNoteId = '';
     rt.cheatHighlight = '';
     rt.sessionStreak = 0;
+    rt.sessionBatchOffset = 0;
+    rt.pendingConflictPack = null;
     rt.listPage = 0;
     stopMockTimer();
     rt.mock = null;
@@ -421,7 +932,7 @@
     rt.prefs.lastCourseId = courseId;
     await store.saveGlobalPrefs(rt.prefs);
     rt.coursesList = await store.listCourses();
-    document.title = `${pack.courseMeta.title} · Serenty`;
+    syncDocumentTitle();
     renderAll();
     return true;
   }
@@ -438,7 +949,7 @@
     return Array.from(set);
   }
 
-  function getFilteredIds() {
+  function getFilteredIdsFull() {
     if (!rt.idx) return [];
     if (rt.mock && !rt.mock.submitted) {
       return rt.mock.items.map(it => it.id);
@@ -468,6 +979,17 @@
       }
       return true;
     });
+  }
+
+  function getFilteredIds() {
+    const all = getFilteredIdsFull();
+    if (!rt.mock && !rt.retestRoundIds && rt.tab !== 'wrong' && rt.sessionLimit === 20 && all.length > 0) {
+      const maxOff = Math.max(0, Math.floor((all.length - 1) / 20) * 20);
+      const off = Math.min(Math.max(0, rt.sessionBatchOffset || 0), maxOff);
+      rt.sessionBatchOffset = off;
+      return all.slice(off, off + 20);
+    }
+    return all;
   }
 
   function getItemDotStatus(id) {
@@ -526,17 +1048,21 @@
     const tabs = dynamicTabs.concat([{ id: 'wrong', label: '错题本', icon: 'bookmarkX', badge: stats.wrongBook }]);
     const topEl = document.getElementById('topbar');
     const warnDot = (appMode === 'standalone' && (rt.prefs.unsyncedOps || 0) >= 8) ? '<span class="tb-warn-dot" title="有新刷题记录尚未导出备份"></span>' : '';
+    const exDisp = formatExamDisplay(getCourseExamInfo(meta.courseId, rt.course));
+    const examChipHtml = exDisp ? `<button class="exam-chip-pc ${exDisp.isSoon ? 'is-soon' : ''}" data-open="exam-modal" title="考试安排：${esc(exDisp.fullLabel)}（${esc(exDisp.countdownText)}，点击查看或修改）">${ic('calendar', 'ic-sm')}<span class="ec-time">${esc(exDisp.shortLabel)}</span>${exDisp.location ? `<span class="ec-sep">·</span><span class="ec-loc">${esc(exDisp.location)}</span>` : ''}</button>` : '';
 
+    const isStudyPinned = rt.prefs.startupSpace === 'study';
     topEl.innerHTML = `<div class="topbar-inner">
       <div class="topbar-left">
+        <button class="tb-back-portal" data-act="enter-space" data-val="portal" title="返回 Serenty 星仪门户">${ic('arrowLeft', 'ic-sm')}<span>门户</span></button>
         ${appMode === 'multi' ? `
           <button class="course-pill" data-open="bookshelf-modal" title="Serenty 课程书架（当前：${esc(title)}）">
-            <span class="cp-dot">${brandLogoSvg()}</span>
+            <span class="cp-dot jelly-logo" data-jelly-logo="1">${brandLogoSvg()}</span>
             <span class="cp-title">${esc(title)}</span>
             <span class="cp-chev">${ic('chevDown', 'ic-sm')}</span>
           </button>` : `
           <div class="course-pill" style="cursor:default;">
-            <span class="cp-dot">${brandLogoSvg()}</span>
+            <span class="cp-dot jelly-logo" data-jelly-logo="1">${brandLogoSvg()}</span>
             <span class="cp-title">${esc(title)}</span>
           </div>`}
         <div class="top-tabs" role="tablist" aria-label="题库分区">
@@ -547,6 +1073,9 @@
         </div>
       </div>
       <div class="topbar-right">
+        ${examChipHtml}
+        <button class="tb-btn tb-pin-btn ${isStudyPinned ? 'is-pinned' : ''}" data-act="toggle-pin-space" data-val="study" title="${isStudyPinned ? '已固定启动进入刷题空间（点击取消）' : '固定下次打开直接进入刷题空间'}">${ic('pin', 'ic-sm')}<span>${isStudyPinned ? '已固定' : '固定'}</span></button>
+        <button class="tb-btn tb-campus-btn" data-act="enter-space" data-val="campus" title="切换至${esc(getCampusSpaceTitle())}">${isHrbustMode() ? `<span class="campus-dot ${rt.campusTask ? 'is-busy' : (rt.campus.loggedIn ? 'is-online' : '')}"></span>` : ''}${ic('swap', 'ic-sm')}<span>${isHrbustMode() ? '教务' : '日程'}</span></button>
         <button class="tb-btn" data-open="search-modal" title="全局搜索 (/)">${ic('search', 'ic-sm')}<span>搜索</span></button>
         ${(rt.course && Array.isArray(rt.course.cheatSheets) && rt.course.cheatSheets.length > 0) ? `
           <button class="tb-btn" data-open="cheat-modal" title="速查口诀与勘误 (C)">${ic('book', 'ic-sm')}<span>速查</span></button>` : ''}
@@ -567,7 +1096,7 @@
     if (rt.mock) return `模考 · ${rt.mock.preset.name} · ${ids.length} 题`;
     const parts = [];
     if (rt.tab === 'wrong') {
-      parts.push(rt.retestRoundIds ? '本轮错题重测' : (rt.wrongFilter === 'all' ? '全部错题' : ({ choice: '选择错题', judge: '判断错题', bank: '抽背错题' }[rt.wrongFilter])));
+      parts.push(rt.retestRoundIds ? '本轮错题重测' : (rt.wrongFilter === 'all' ? '全部错题' : ({ choice: '选择错题', judge: '判断错题', bank: '抽背错题', due: '到期复习' }[rt.wrongFilter] || '错题')));
     } else {
       if (rt.groupFilter !== 'all') {
         const g = rt.idx.groupMap.get(rt.groupFilter);
@@ -584,6 +1113,7 @@
     }
     if (rt.onlyUnseen) parts.push('未做');
     if (rt.onlyStarred) parts.push('星标');
+    if (!rt.mock && rt.tab !== 'wrong' && rt.sessionLimit === 20) parts.push('20题微刷');
     const curPos = rt.prefs.viewMode === 'focus' && ids.length > 0 ? `第 ${(rt.focusIdx[rt.tab] || 0) + 1}/${ids.length} 题` : `共 ${ids.length} 题`;
     return `${parts.join(' · ')} · ${curPos}`;
   }
@@ -592,10 +1122,12 @@
     const filterActive = rt.groupFilter !== 'all' || rt.sourceFilter !== 'all' || rt.topicFilter !== 'all' || rt.onlyUnseen || rt.onlyStarred || rt.wrongFilter !== 'all';
     const hasWb = window.innerWidth >= 1024;
     const streakBadge = (!rt.mock && rt.sessionStreak >= 2) ? `<span class="streak-pill" title="本轮连续答对">连对 ${rt.sessionStreak}</span>` : '';
+    const dailyTgt = (!rt.mock && rt.course) ? computeDailyStudyTarget(rt.course.courseMeta.courseId, rt.course, rt.progress) : null;
+    const dailyBadge = (dailyTgt && dailyTgt.remaining > 0) ? `<span class="daily-target-pill" title="距考试 ${dailyTgt.daysLeft} 天，未做 ${dailyTgt.remaining} 题">${esc(dailyTgt.label)}</span>` : '';
     return `<div class="status-bar">
       <div class="status-info">
         <span class="status-text" title="${esc(buildScopeLabel(ids))}">${esc(buildScopeLabel(ids))}</span>
-        ${streakBadge}
+        ${streakBadge}${dailyBadge}
       </div>
       <div class="status-actions">
         ${!rt.mock ? `<button class="pill-btn ${filterActive ? 'active' : ''}" data-open="filter-modal">${ic('sliders', 'ic-sm')}<span>筛选与模式</span></button>` : ''}
@@ -707,7 +1239,10 @@
       </div>
       <div class="exp-body">${bodyHtml || '<span style="color:var(--ink3);">本题暂无文字解析。</span>'}${fbBanner}</div>
       ${!isMockMode ? `<div class="exp-ft">
-        <button class="btn-soft" style="height:30px;font-size:12px;" data-act="redo-q" data-id="${esc(q.id)}">${ic('rotate', 'ic-sm')}<span>${q.kind === 'judge' ? '重做此题' : '重做（换选项）'}</span></button>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button class="btn-soft" style="height:30px;font-size:12px;" data-act="redo-q" data-id="${esc(q.id)}">${ic('rotate', 'ic-sm')}<span>${q.kind === 'judge' ? '重做此题' : '重做（换选项）'}</span></button>
+          <button class="btn-soft" style="height:30px;font-size:12px;" data-act="ask-ai" data-id="${esc(q.id)}" title="复制题目与解析，发给 AI 深入追问">${ic('copy', 'ic-sm')}<span>问 AI</span></button>
+        </div>
         <button class="btn-soft" style="height:30px;font-size:12px;" data-act="edit-note" data-id="${esc(q.id)}">${ic('note', 'ic-sm')}<span>${(rec && rec.note) ? '编辑便签' : '添加便签'}</span></button>
       </div>` : ''}
     </div>`;
@@ -806,7 +1341,7 @@
     const cardCls = 'q-card' + enterCls + (answered ? (isOk ? ' is-done' : ' is-wrong') : '');
     return `<article class="${cardCls}" data-id="${esc(q.id)}" data-kind="${q.kind}">
       ${renderCardHeader(q, rec, idxNum)}
-      <div class="q-stem">${san(q.stem)}</div>
+      <div class="q-stem">${formatStemHtml(q.stem)}</div>
       ${renderMedia(q.stemMedia, '题干附图')}
       ${optsHtml}
       ${submitRow}
@@ -848,7 +1383,7 @@
     const cardCls = 'q-card' + enterCls + (answered ? (isOk ? ' is-done' : ' is-wrong') : '');
     return `<article class="${cardCls}" data-id="${esc(q.id)}" data-kind="judge">
       ${renderCardHeader(q, rec, idxNum)}
-      <div class="q-stem">${san(q.stem)}</div>
+      <div class="q-stem">${formatStemHtml(q.stem)}</div>
       ${renderMedia(q.stemMedia, '题干附图')}
       <div class="judge-row">
         <button class="${tCls}" data-act="pick-judge" data-id="${esc(q.id)}" data-val="true"${answered ? ' aria-disabled="true"' : ''}>${ic('checkCircle', 'ic-sm')}正确（√）</button>
@@ -925,13 +1460,14 @@
     const cardCls = 'q-card' + enterCls + (isWrg ? ' is-wrong' : (isMas ? ' is-done' : ''));
     return `<article class="${cardCls}" data-id="${esc(q.id)}" data-kind="flashcard">
       ${renderCardHeader(q, rec, idxNum)}
-      <div class="q-stem">${san(q.stem)}</div>
+      <div class="q-stem">${formatStemHtml(q.stem)}</div>
       ${renderMedia(q.stemMedia, '题干原图')}
       ${hasMedia && rt.prefs.imgAlwaysShow ? renderMedia(q.answerMedia, '参考矢量图（常显）') : ''}
       ${ansArea}
       <div class="submit-row">
         <button class="btn-ok-outline ${isMas ? 'active' : ''}" data-act="mark-master" data-id="${esc(q.id)}">${ic('check', 'ic-sm')}<span>${isMas ? '已掌握' : '标记掌握'}</span></button>
         <button class="btn-bad-outline ${isWrg ? 'active' : ''}" data-act="mark-wrong-bank" data-id="${esc(q.id)}">${ic('bookmarkX', 'ic-sm')}<span>${isWrg ? '在错题本' : '加入错题'}</span></button>
+        <button class="btn-soft" style="height:40px;" data-act="ask-ai" data-id="${esc(q.id)}" title="复制题目与解析问 AI">${ic('copy', 'ic-sm')}</button>
         <button class="btn-soft" style="height:40px;" data-act="edit-note" data-id="${esc(q.id)}" title="添加便签 (N)">${ic('note', 'ic-sm')}</button>
       </div>
       ${renderNoteArea(q, rec)}
@@ -996,6 +1532,7 @@
       <div class="submit-row">
         <button class="btn-ok-outline ${isMas ? 'active' : ''}" data-act="mark-master" data-id="${esc(q.id)}">${ic('check', 'ic-sm')}<span>${isMas ? '已掌握' : '标记掌握'}</span></button>
         <button class="btn-bad-outline ${isWrg ? 'active' : ''}" data-act="mark-wrong-bank" data-id="${esc(q.id)}">${ic('bookmarkX', 'ic-sm')}<span>${isWrg ? '在错题本' : '加入错题'}</span></button>
+        <button class="btn-soft" style="height:40px;" data-act="ask-ai" data-id="${esc(q.id)}" title="复制题目与解析问 AI">${ic('copy', 'ic-sm')}</button>
         <button class="btn-soft" style="height:40px;" data-act="edit-note" data-id="${esc(q.id)}" title="添加便签 (N)">${ic('note', 'ic-sm')}</button>
       </div>
       ${renderNoteArea(q, rec)}
@@ -1047,7 +1584,7 @@
     const cardCls = 'q-card' + enterCls + (isWrg ? ' is-wrong' : (isMas ? ' is-done' : ''));
     return `<article class="${cardCls}" data-id="${esc(q.id)}" data-kind="calc">
       ${renderCardHeader(q, rec, idxNum)}
-      <div class="q-stem">${san(q.stem)}</div>
+      <div class="q-stem">${formatStemHtml(q.stem)}</div>
       ${renderMedia(q.stemMedia, '题目原图（常显）')}
       ${hasAnsMedia && rt.prefs.imgAlwaysShow ? renderMedia(q.answerMedia, '参考图示（常显）') : ''}
       ${shown === 0 ? `<button class="flash-mask" data-act="calc-next-step" data-id="${esc(q.id)}" style="width:100%;">
@@ -1060,6 +1597,7 @@
       <div class="submit-row">
         <button class="btn-ok-outline ${isMas ? 'active' : ''}" data-act="mark-master" data-id="${esc(q.id)}">${ic('check', 'ic-sm')}<span>${isMas ? '已掌握' : '标记掌握'}</span></button>
         <button class="btn-bad-outline ${isWrg ? 'active' : ''}" data-act="mark-wrong-bank" data-id="${esc(q.id)}">${ic('bookmarkX', 'ic-sm')}<span>${isWrg ? '在错题本' : '加入错题'}</span></button>
+        <button class="btn-soft" style="height:40px;" data-act="ask-ai" data-id="${esc(q.id)}" title="复制题目与解析问 AI">${ic('copy', 'ic-sm')}</button>
         <button class="btn-soft" style="height:40px;" data-act="edit-note" data-id="${esc(q.id)}" title="添加便签 (N)">${ic('note', 'ic-sm')}</button>
       </div>
       ${renderNoteArea(q, rec)}
@@ -1127,7 +1665,17 @@
   // ===== Render Main Column =====
   function renderMain(ids) {
     const el = document.getElementById('main-col');
-    let html = renderStatusBar(ids);
+    const meta = (rt.course && rt.course.courseMeta) || {};
+    const exDisp = formatExamDisplay(getCourseExamInfo(meta.courseId, rt.course));
+    const campusDotCls = rt.campusTask ? 'is-busy' : (rt.campus.loggedIn ? 'is-online' : '');
+    let html = `<div class="exam-strip-mob">
+      <button class="exam-strip-main ${exDisp && exDisp.isSoon ? 'is-soon' : ''}" data-open="exam-modal" aria-label="查看或编辑考试日程">
+        <span class="es-left">${ic('calendar', 'ic-sm')}<span>${exDisp ? esc(exDisp.countdownText) : '考试日程'}</span></span>
+        <span class="es-right">${exDisp ? esc(exDisp.fullLabel) : '点击设置或从教务同步'}</span>
+      </button>
+      <button class="campus-strip-btn" data-act="enter-space" data-val="campus" aria-label="切换至${esc(getCampusSpaceTitle())}">${isHrbustMode() ? `<span class="campus-dot ${campusDotCls}"></span>` : ''}${ic('swap', 'ic-sm')}<span>${isHrbustMode() ? '教务' : '日程'}</span></button>
+    </div>`;
+    html += renderStatusBar(ids);
 
     if (rt.mock) {
       html += renderMockBanner();
@@ -1177,6 +1725,23 @@
           <button class="btn-soft" data-act="page-prev" ${rt.listPage <= 0 ? 'disabled' : ''}>上一页</button>
           <span style="font-size:13px;color:var(--ink2);font-weight:700;">第 ${rt.listPage + 1} / ${totalPages} 页</span>
           <button class="btn-soft" data-act="page-next" ${rt.listPage >= totalPages - 1 ? 'disabled' : ''}>下一页</button>
+        </div>`;
+      }
+    }
+
+    if (!rt.mock && !rt.retestRoundIds && rt.tab !== 'wrong' && rt.sessionLimit === 20 && ids.length > 0) {
+      const fullIds = getFilteredIdsFull();
+      const batchDone = ids.filter(qid => getItemDotStatus(qid) !== 'todo').length;
+      if (batchDone === ids.length) {
+        const batchOk = ids.filter(qid => getItemDotStatus(qid) === 'ok').length;
+        const bAcc = Math.round((batchOk / ids.length) * 100);
+        const hasNext = (rt.sessionBatchOffset + ids.length) < fullIds.length;
+        html += `<div class="session-done-card">
+          <div><b>本组 20 题微刷完成</b> · 掌握/正确 <strong>${batchOk}/${ids.length}（${bAcc}%）</strong></div>
+          <div style="display:flex;gap:6px;">
+            ${hasNext ? `<button class="btn-primary" style="height:32px;font-size:12.5px;" data-act="next-session-batch">下一组 20 题</button>` : ''}
+            <button class="btn-soft" style="height:32px;font-size:12.5px;" data-act="set-session-limit" data-val="0">恢复全部题量</button>
+          </div>
         </div>`;
       }
     }
@@ -1232,16 +1797,88 @@
           <span style="color:var(--ink2);">${esc(h.presetName || h.presetId)}</span>
           <strong class="num" style="color:var(--navy);">${h.score}/${h.maxScore}</strong>
         </div>`).join('')}
-      </div>` : ''}`;
+      </div>` : ''}
+      ${renderHeatmapCard()}`;
+  }
+
+  function renderHeatmapCard() {
+    const totals = (rt.prefs && rt.prefs.dailyTotals) || {};
+    const cells = [];
+    const now = new Date();
+    const todayStr = todayKey(now);
+    const todayCnt = Number(totals[todayStr]) || 0;
+    for (let i = 27; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const key = todayKey(d);
+      const cnt = Number(totals[key]) || 0;
+      const lv = cnt >= 40 ? 'hm-lv4' : (cnt >= 20 ? 'hm-lv3' : (cnt >= 8 ? 'hm-lv2' : (cnt >= 1 ? 'hm-lv1' : '')));
+      cells.push(`<div class="hm-cell ${lv} ${i === 0 ? 'is-today' : ''}" title="${key}：刷 ${cnt} 题"></div>`);
+    }
+    return `<div class="wb-card" id="wb-heatmap-card">
+      <div class="wb-hd"><span>${ic('calendar', 'ic-sm')} 近 28 天刷题足迹</span><span class="num" style="font-size:11.5px;color:var(--ink3);font-weight:600;">今日 ${todayCnt} 题</span></div>
+      <div class="hm-grid">${cells.join('')}</div>
+      <div class="hm-foot">
+        <span>4 周前</span>
+        <span class="hm-legend">少 <i class="hm-cell"></i><i class="hm-cell hm-lv1"></i><i class="hm-cell hm-lv2"></i><i class="hm-cell hm-lv3"></i><i class="hm-cell hm-lv4"></i> 多</span>
+      </div>
+    </div>`;
+  }
+
+  function renderEmptyCourseState() {
+    const hasPurged = Array.isArray(rt.prefs.deletedBuiltinIds) && rt.prefs.deletedBuiltinIds.length > 0 && rt.purgedBuiltinMetas.length > 0;
+    const mainEl = document.getElementById('main-col');
+    const topEl = document.getElementById('topbar');
+    const mEl = document.getElementById('mobile-tabbar');
+    const wbEl = document.getElementById('pc-workbench');
+    const layoutEl = document.getElementById('layout');
+    if (layoutEl) layoutEl.classList.add('is-empty-shelf');
+    if (wbEl) wbEl.innerHTML = '';
+    if (mEl) mEl.innerHTML = '';
+    if (topEl) {
+      topEl.innerHTML = `<div class="topbar-inner">
+        <div class="topbar-left">
+          <button class="tb-back-portal" data-act="enter-space" data-val="portal" title="返回 Serenty 星仪门户">${ic('arrowLeft', 'ic-sm')}<span>门户</span></button>
+          <button class="course-pill" data-open="bookshelf-modal" title="Serenty 课程书架">
+            <span class="cp-dot jelly-logo" data-jelly-logo="1">${brandLogoSvg()}</span>
+            <span class="cp-title">Serenty 书架</span>
+            <span class="cp-chev">${ic('chevDown', 'ic-sm')}</span>
+          </button>
+        </div>
+        <div class="topbar-right">
+          <button class="tb-btn tb-campus-btn" data-act="enter-space" data-val="campus">${ic('swap', 'ic-sm')}<span>${isHrbustMode() ? '教务' : '日程'}</span></button>
+          <button class="tb-btn" data-open="settings-modal">${ic('settings', 'ic-sm')}<span>设置</span></button>
+        </div>
+      </div>`;
+    }
+    if (mainEl) {
+      mainEl.innerHTML = `<div class="empty-state" style="margin-top:26px;display:flex;flex-direction:column;align-items:center;">
+        ${astrolabeSvg(64)}
+        <b style="display:block;font-size:19px;margin:12px 0 6px;color:var(--ink);">当前书架为空</b>
+        <div style="font-size:13.5px;color:var(--ink2);max-width:400px;margin:0 auto 18px;line-height:1.6;">
+          所有课程已移除并释放内存。你可以随时导入任意专业课 <code>*.course.json</code> 题库包，或用 AI 提示词一键生成。
+        </div>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <button class="btn-primary" style="height:38px;padding:0 16px;" data-act="open-bookshelf-import">${ic('upload', 'ic-sm')}导入 *.course.json 课程包</button>
+          <button class="btn-soft" style="height:38px;padding:0 16px;" data-act="open-bookshelf-prompt">${ic('sparkles', 'ic-sm')}AI 生成导课提示词</button>
+        </div>
+        ${hasPurged ? `<div style="margin-top:14px;"><button class="pill-btn" data-open="bookshelf-modal">管理已删除内置课程</button></div>` : ''}
+      </div>`;
+    }
   }
 
   function renderAll() {
-    if (!rt.course || !rt.idx) return;
+    if (!rt.course || !rt.idx) {
+      renderEmptyCourseState();
+      return;
+    }
+    const layoutEl = document.getElementById('layout');
+    if (layoutEl) layoutEl.classList.remove('is-empty-shelf');
     const ids = getFilteredIds();
     rt.lastRenderedIds = ids;
     renderTopbar();
     renderMain(ids);
     renderWorkbench(ids);
+    requestAnimationFrame(() => syncAllSegThumbs(document.getElementById('main-col'), false));
     syncComboEmbers();
     rt.justPickedId = '';
     rt.cardAnimId = '';
@@ -1267,6 +1904,7 @@
       renderTopbar();
       renderWorkbench(ids);
       syncComboEmbers();
+      if (nextEl) requestAnimationFrame(() => syncAllSegThumbs(nextEl, false));
       rt.justPickedId = '';
       rt.cardAnimId = '';
       return;
@@ -1277,31 +1915,75 @@
   // ===== Render Modals / Drawers =====
   function renderFilterModal() {
     const body = document.getElementById('filter-body');
+    if (!rt.course || !rt.idx) {
+      body.innerHTML = '<div style="text-align:center;color:var(--ink3);padding:24px;">当前未加载课程，请先导入课程包。</div>';
+      return;
+    }
     const sources = getSourcesForTab();
     const groups = (rt.course.courseMeta && rt.course.courseMeta.groups) || [];
     const topics = (rt.course.courseMeta && rt.course.courseMeta.topics) || [];
     const presets = (rt.course.courseMeta && rt.course.courseMeta.mockPresets) || [];
 
+    const scopeParts = [];
+    if (rt.tab === 'wrong') {
+      if (rt.wrongFilter !== 'all') scopeParts.push({ due: '到期应复习', choice: '选择题', judge: '判断题', bank: '抽背大题' }[rt.wrongFilter] || rt.wrongFilter);
+    } else {
+      if (rt.groupFilter !== 'all') {
+        const gObj = groups.find(x => x.id === rt.groupFilter);
+        scopeParts.push(gObj ? gObj.name : rt.groupFilter);
+      }
+      if (rt.sourceFilter !== 'all') scopeParts.push(rt.sourceFilter);
+      if (rt.topicFilter !== 'all') {
+        const tObj = topics.find(x => x.id === rt.topicFilter);
+        scopeParts.push(tObj ? (tObj.shortName || tObj.name) : rt.topicFilter);
+      }
+    }
+    const scopeSummary = scopeParts.length > 0 ? scopeParts.join(' · ') : '全部范围';
+    const scopeIsFiltered = scopeParts.length > 0;
+
+    const foldHtml = rt.tab === 'wrong' ? `
+      <div class="chip-scroll-row" style="margin-bottom:9px;">
+        ${(() => {
+          const dueCnt = engine.countDueWrong ? engine.countDueWrong(rt.idx, rt.progress) : 0;
+          return [['all', '全部错题'], ['due', '到期应复习' + (dueCnt > 0 ? ` (${dueCnt})` : '')], ['choice', '选择题'], ['judge', '判断题'], ['bank', '填空/抽背/大题']].map(([k, l]) =>
+            `<button class="chip ${rt.wrongFilter === k ? (k === 'due' ? 'on-teal' : 'on') : ''}" data-act="set-wrong-filter" data-val="${k}">${l}</button>`).join('');
+        })()}
+      </div>` : `
+      <div class="filter-fold-card ${rt.filterScopeOpen ? 'is-open' : ''}" id="filter-scope-card">
+        <button class="filter-fold-hd" data-act="toggle-filter-scope" aria-expanded="${!!rt.filterScopeOpen}">
+          <span class="filter-fold-hd-left">
+            <b>范围筛选</b>
+            <span class="filter-summary-pill ${scopeIsFiltered ? 'is-active' : ''}">${esc(scopeSummary)}</span>
+          </span>
+          <span class="filter-fold-chev">${ic('chevDown', 'ic-sm')}</span>
+        </button>
+        <div class="filter-fold-body">
+          <div class="filter-fold-inner">
+            <div class="filter-fold-content">
+              ${groups.length > 0 ? `<div class="filter-dim-label">分组</div>
+              <div class="chip-scroll-row">
+                <button class="chip ${rt.groupFilter === 'all' ? 'on' : ''}" data-act="set-group" data-val="all">全部分组</button>
+                ${groups.map(g => `<button class="chip ${rt.groupFilter === g.id ? (g.accent === 'teal' ? 'on-teal' : 'on') : ''}" data-act="set-group" data-val="${esc(g.id)}">${esc(g.name)}</button>`).join('')}
+              </div>` : ''}
+              ${sources.length > 1 ? `<div class="filter-dim-label">试卷</div>
+              <div class="chip-scroll-row">
+                <button class="chip ${rt.sourceFilter === 'all' ? 'on' : ''}" data-act="set-source" data-val="all">全部试卷</button>
+                ${sources.map(s => `<button class="chip ${rt.sourceFilter === s ? 'on' : ''}" data-act="set-source" data-val="${esc(s)}">${esc(s)}</button>`).join('')}
+              </div>` : ''}
+              ${topics.length > 0 ? `<div class="filter-dim-label">专题</div>
+              <div class="chip-scroll-row">
+                <button class="chip ${rt.topicFilter === 'all' ? 'on' : ''}" data-act="set-topic" data-val="all">全部专题</button>
+                ${topics.map(t => `<button class="chip ${rt.topicFilter === t.id ? 'on-teal' : ''}" data-act="set-topic" data-val="${esc(t.id)}">${esc(t.shortName || t.name)}</button>`).join('')}
+              </div>` : ''}
+            </div>
+          </div>
+        </div>
+      </div>`;
+
     body.innerHTML = `
       <div class="panel-sec">
-        <div class="panel-h">刷什么 · 范围筛选</div>
-        ${rt.tab === 'wrong' ? `
-          <div class="chip-row">
-            ${[['all', '全部错题'], ['choice', '选择题'], ['judge', '判断题'], ['bank', '填空/抽背/大题']].map(([k, l]) =>
-              `<button class="chip ${rt.wrongFilter === k ? 'on' : ''}" data-act="set-wrong-filter" data-val="${k}">${l}</button>`).join('')}
-          </div>` : `
-          <div class="chip-row">
-            <button class="chip ${rt.groupFilter === 'all' ? 'on' : ''}" data-act="set-group" data-val="all">全部分组</button>
-            ${groups.map(g => `<button class="chip ${rt.groupFilter === g.id ? (g.accent === 'teal' ? 'on-teal' : 'on') : ''}" data-act="set-group" data-val="${esc(g.id)}">${esc(g.name)}</button>`).join('')}
-          </div>
-          ${sources.length > 1 ? `<div class="chip-row">
-            <button class="chip ${rt.sourceFilter === 'all' ? 'on' : ''}" data-act="set-source" data-val="all">全部试卷</button>
-            ${sources.map(s => `<button class="chip ${rt.sourceFilter === s ? 'on' : ''}" data-act="set-source" data-val="${esc(s)}">${esc(s)}</button>`).join('')}
-          </div>` : ''}
-          <div class="chip-row">
-            <button class="chip ${rt.topicFilter === 'all' ? 'on' : ''}" data-act="set-topic" data-val="all">全部专题</button>
-            ${topics.map(t => `<button class="chip ${rt.topicFilter === t.id ? 'on-teal' : ''}" data-act="set-topic" data-val="${esc(t.id)}">${esc(t.shortName || t.name)}</button>`).join('')}
-          </div>`}
+        <div class="panel-h">刷什么</div>
+        ${foldHtml}
         <div class="switch-row">
           <div class="sw-txt"><b>仅看未做 / 未掌握</b><small>专注新题，自动隐藏已完成项</small></div>
           <button class="toggle-btn" data-act="toggle-unseen" aria-pressed="${rt.onlyUnseen}"></button>
@@ -1319,6 +2001,10 @@
           <button class="chip ${rt.prefs.viewMode === 'list' ? 'on' : ''}" data-act="set-view-mode" data-val="list">列表通刷</button>
           <button class="chip" data-act="shuffle-order">${ic('shuffle', 'ic-sm')}打乱本组顺序</button>
         </div>
+        ${rt.tab !== 'wrong' ? `<div class="chip-row">
+          <button class="chip ${rt.sessionLimit === 0 ? 'on-teal' : ''}" data-act="set-session-limit" data-val="0">题量不限</button>
+          <button class="chip ${rt.sessionLimit === 20 ? 'on-teal' : ''}" data-act="set-session-limit" data-val="20">20 题微刷</button>
+        </div>` : ''}
         <div class="switch-row">
           <div class="sw-txt"><b>答对自动切题</b><small>单题模式下答对自动进下一题</small></div>
           <button class="toggle-btn" data-act="toggle-pref" data-val="autoNext" aria-pressed="${rt.prefs.autoNext}"></button>
@@ -1351,11 +2037,291 @@
     `;
   }
 
+  function stripJsonFences(text) {
+    let s = String(text || '').trim();
+    s = s.replace(/^\uFEFF/, '');
+    const m = s.match(/```(?:json|JSON)?\s*([\s\S]*?)```/);
+    if (m && m[1]) s = m[1].trim();
+    const first = s.indexOf('{');
+    const last = s.lastIndexOf('}');
+    if (first > 0 && last > first) s = s.slice(first, last + 1);
+    return s;
+  }
+
+  function copyTextSafely(text, okMsg) {
+    const val = String(text || '');
+    const fallback = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+        document.body.appendChild(ta);
+        ta.focus();
+        ta.select();
+        const ok = document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast(ok ? okMsg : '复制失败，请手动复制');
+      } catch (e) { showToast('复制失败，请手动复制'); }
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(val).then(() => showToast(okMsg)).catch(fallback);
+    } else {
+      fallback();
+    }
+  }
+
+  function buildAskAiText(q, optOrder) {
+    if (!q) return '';
+    const order = optOrder || engine.getOptOrder(q, rt.progress);
+    const lines = [
+      `我在刷《${(rt.course && rt.course.courseMeta && rt.course.courseMeta.title) || '专业课'}》时卡在这道题，请帮我用通俗易懂的语言讲透原理、常见陷阱和记忆口诀：`,
+      '',
+      `【题型】${q.kind} · 【题号】${q.num || q.id}`,
+      `【题干】${strip(q.stem)}`
+    ];
+    if (Array.isArray(q.options) && q.options.length > 0) {
+      order.forEach((origK, idx) => {
+        const o = q.options.find(x => x.key === origK);
+        if (o) lines.push(`${engine.DISP_KEYS[idx] || origK}. ${strip(o.html)}`);
+      });
+      lines.push(`【参考答案】${engine.formatDispAnswer(q, q.answer, order)}`);
+    } else if (q.kind === 'judge') {
+      lines.push(`【参考答案】${q.answer ? '正确（√）' : '错误（×）'}`);
+    } else if (q.kind === 'cloze') {
+      lines.push(`【参考填空】${(q.blanks || []).map((b, i) => `(${i + 1}) ${(b.accept || [])[0] || ''}`).join('；')}`);
+    } else if (q.kind === 'calc') {
+      lines.push(`【参考步骤】${(q.steps || []).map(s => `${s.title}: ${strip(s.content)}`).join(' | ')}`);
+    } else if (q.answerHtml) {
+      lines.push(`【参考答案】${strip(q.answerHtml)}`);
+    }
+    if (q.expBrief) {
+      lines.push(`【已有解析】${strip(engine.resolveOptPlaceholders(q.expBrief, q, order))}`);
+    }
+    lines.push('', '请先给一句生活化直觉，再一步步推导，最后告诉我考场上怎么一眼识别干扰项。');
+    return lines.join('\n');
+  }
+
+  function buildAiCoursePrompt(draft) {
+    const d = draft || rt.promptDraft;
+    const isPhoto = d.scenario === 'photo';
+    const title = (d.title || '').trim() || '【填入课程名，如：电机学】';
+    const kinds = Array.isArray(d.kinds) && d.kinds.length > 0 ? d.kinds : (isPhoto ? ['single', 'judge', 'flashcard'] : ['single', 'judge', 'flashcard']);
+    const kindNames = {
+      single: '单选 (single)',
+      multi: '多选 (multi)',
+      judge: '判断 (judge)',
+      cloze: '填空 (cloze)',
+      flashcard: '抽背/简答 (flashcard)',
+      calc: '分步计算/大题 (calc)'
+    };
+    const examBlock = d.examDate
+      ? `,\n    "examInfo": { "date": "${d.examDate}", "time": "${d.examTime || '09:00'}", "endTime": "", "location": "${d.examLoc || ''}" }`
+      : '';
+    const teachSpec = d.withTeach
+      ? '每道题必须包含三段式 "expTeach": { "intuition": "生活化人话直觉", "derivation": "条件→过程→结论推导链", "pitfall": "考场防坑/易混辨析" }；'
+      : '"expTeach" 可省略；';
+    const cheatSpec = d.withCheat
+      ? '请在 "cheatSheets" 中补充 1~2 张考前核心口诀与易错勘误表；'
+      : '"cheatSheets" 可设为 []；';
+    const scenarioBlock = isPhoto
+      ? [
+          `【场景模式：拍照 / PDF / 错题本速记包】`,
+          `- 我将发送试卷照片、复习提纲截图或错题本文字。请先精准识别每一题的题干、选项、公式与答案，自动纠正 OCR 常见错别字（如下标、希腊字母与正负号）；`,
+          `- 优先提炼易错考点与记忆钩子，若截图里缺少选项或答案，请在 expBrief 明确标注「待核对」而非胡乱编造。`
+        ].join('\n')
+      : [
+          `【场景模式：整科备考题库】`,
+          `- 请按照教材章节或知识点专题合理划分 courseMeta.topics，完整覆盖我提供的真题、练习册与重点概念。`
+        ].join('\n');
+
+    return [
+      `请你作为专业课命题与排版工程师，根据我接下来提供的资料，生成一个可直接导入 Serenty 刷题软件的合法 JSON 课程包（*.course.json）。`,
+      ``,
+      scenarioBlock,
+      ``,
+      `【课程信息】`,
+      `- 课程名称：${title}`,
+      `- 包含题型：${kinds.map(k => kindNames[k] || k).join('、')}`,
+      `- ${teachSpec}`,
+      `- ${cheatSpec}`,
+      ``,
+      `【必须严格遵守的 Schema v1 质检规则（违反任意一条将被软件拦截）】`,
+      `1. 只输出纯 JSON 对象，不要附加任何解释文字或额外代码块之外的内容（若用 Markdown 代码块，仅限单个 json 块）。`,
+      `2. 顶层必须包含 "schemaVersion": 1、"courseMeta"、"assets": {}、"questions"（非空数组）、"cheatSheets"。`,
+      `3. courseMeta.courseId 必须为 2~48 位小写字母/数字/-/_（例如 "motor-2026"）；courseMeta.topics 为非空数组，每项含 id 与 name。`,
+      `4. 每道题 id 唯一，仅允许字母/数字/./_/-（如 "C1-Q1"），且 topicId 必须存在于 courseMeta.topics 中。`,
+      `5. 题型字段规范：`,
+      `   - single / multi：options 为 2~8 项，key 仅限 A~H 且不重复，answer 必须是字符串数组（single 长度=1，multi 长度>=2）。`,
+      `   - 防打乱错位规范：当 allowOptionShuffle 为 true 时，expBrief 与 expTeach 中禁止硬编码“选A/B项错/答案为C”，请改用动态占位符 {{opt:A}} 或直接引用选项内容文本，也可把解析写进 options[].note！`,
+      `   - judge：answer 必须为布尔值 true 或 false。`,
+      `   - flashcard：必须有非空 answerHtml，可用 {{采分点}} 包裹需要遮罩挖空的关键词。`,
+      `   - cloze：stem 中用 {{0}} {{1}} 标记空位，blanks 数组每项为 { "index": 0, "accept": ["标准答案"] }。`,
+      `   - calc：必须有非空 steps 数组，每项为 { "title": "步骤标题", "content": "推导与公式" }。`,
+      `6. 若使用 $...$ 写公式，务必保证 $ 成对闭合；禁止出现 <script> 或 on* 事件属性。`,
+      ``,
+      `【JSON 最小骨架参考】`,
+      `{`,
+      `  "schemaVersion": 1,`,
+      `  "courseMeta": {`,
+      `    "courseId": "custom-course-2026",`,
+      `    "title": "${title}",`,
+      `    "subtitle": "共 X 题 · AI 生成课程包",`,
+      `    "version": "1.0",`,
+      `    "accent": "teal",`,
+      `    "topics": [{ "id": "t1", "name": "核心专题一", "shortName": "专题一" }]${examBlock}`,
+      `  },`,
+      `  "assets": {},`,
+      `  "questions": [`,
+      `    {`,
+      `      "id": "Q1", "kind": "single", "topicId": "t1", "num": "单1",`,
+      `      "stem": "题干内容（　　）。", "allowOptionShuffle": true,`,
+      `      "options": [{ "key": "A", "html": "选项A" }, { "key": "B", "html": "选项B" }, { "key": "C", "html": "选项C" }, { "key": "D", "html": "选项D" }],`,
+      `      "answer": ["A"],`,
+      `      "expBrief": "核心答案是 {{opt:A}}，简要解析…",`,
+      `      "expTeach": { "intuition": "…", "derivation": "…", "pitfall": "…" }`,
+      `    }`,
+      `  ],`,
+      `  "cheatSheets": []`,
+      `}`,
+      ``,
+      `现在请等我发送${isPhoto ? '照片/PDF/错题文字' : '教材/真题/笔记材料'}后，直接开始生成完整的 *.course.json。`
+    ].join('\n');
+  }
+
+  function clearDeleteCountdown() {
+    if (rt.deleteCountdownTimer) { clearInterval(rt.deleteCountdownTimer); rt.deleteCountdownTimer = null; }
+  }
+
+  function updateDeleteModalState() {
+    const p = rt.pendingDeleteCourse;
+    const btn = document.getElementById('btn-confirm-delete-course');
+    const inp = document.getElementById('delete-confirm-input');
+    if (!p || !btn || !inp) return;
+    const matched = inp.value.trim() === p.title;
+    const leftMs = Math.max(0, p.unlockAt - Date.now());
+    const ready = matched && leftMs <= 0;
+    btn.disabled = !ready;
+    if (leftMs > 0) {
+      btn.textContent = `确认永久删除（${(leftMs / 1000).toFixed(1)}s）`;
+    } else if (!matched) {
+      btn.textContent = '请输入完整课程名以解锁';
+    } else {
+      btn.textContent = '确认永久删除';
+    }
+  }
+
+  async function openDeleteCourseModal(courseId) {
+    const list = await store.listCourses();
+    const target = list.find(c => c.courseId === courseId);
+    if (!target) return;
+    const prog = await store.loadProgress(courseId);
+    const fullPack = await store.loadCourse(courseId);
+    const approxKb = fullPack ? Math.max(1, Math.round(JSON.stringify(fullPack).length / 1024)) : 0;
+    const recs = (prog && prog.records) || {};
+    const done = Object.keys(recs).filter(k => recs[k] && ['correct', 'wrong', 'mastered'].includes(recs[k].status)).length;
+    const wrong = Object.keys(recs).filter(k => recs[k] && recs[k].inWrongBook).length;
+
+    clearDeleteCountdown();
+    rt.pendingDeleteCourse = {
+      courseId,
+      title: target.title,
+      subtitle: target.subtitle || '',
+      isBuiltin: !!target.isBuiltin,
+      questionCount: target.questionCount,
+      done,
+      wrong,
+      unlockAt: Date.now() + 1500
+    };
+
+    const body = document.getElementById('delete-course-body');
+    const kindHint = target.isBuiltin
+      ? `内置课程删除后会立即清理本地存档并释放运行内存${approxKb ? `（约 ${approxKb} KB）` : ''}；考完释放空间，后续随时可在书架底部取消删除标记并在下次打开恢复。`
+      : `将彻底删除自导课程及全部刷题进度。`;
+    body.innerHTML = `
+      <div style="padding:11px 13px;border-radius:11px;background:var(--red-soft);border:1px solid var(--red-line);color:var(--red);font-size:13px;line-height:1.55;margin-bottom:12px;">
+        <div style="font-weight:700;display:flex;align-items:center;gap:5px;margin-bottom:3px;">${ic('shield', 'ic-sm')}高风险删除保护</div>
+        <div>即将删除${target.isBuiltin ? '内置' : '自导'}课程 <strong>《${esc(target.title)}》</strong>（共 ${target.questionCount} 题，已刷 ${done} 题，错题 ${wrong} 题）。${kindHint}删除后 12 秒内可在书架撤销。</div>
+      </div>
+      <div style="display:flex;gap:8px;margin-bottom:12px;">
+        <button class="btn-soft" style="flex:1;" data-act="export-course-prog" data-val="${esc(courseId)}">${ic('download', 'ic-sm')}备份进度</button>
+        <button class="btn-soft" style="flex:1;" data-act="export-course-pack" data-val="${esc(courseId)}">${ic('upload', 'ic-sm')}导出题库包</button>
+      </div>
+      <label style="display:block;font-size:12.5px;color:var(--ink2);font-weight:600;">
+        请输入完整课程名「<strong>${esc(target.title)}</strong>」以确认：
+        <input type="text" class="danger-confirm-input" id="delete-confirm-input" placeholder="${esc(target.title)}" autocomplete="off" />
+      </label>
+      <div style="display:flex;gap:8px;margin-top:14px;">
+        <button class="btn-soft" style="flex:1;height:40px;" data-close="delete-course-modal">取消</button>
+        <button class="btn-danger-full" style="flex:1.4;height:40px;" id="btn-confirm-delete-course" data-act="confirm-delete-course" disabled>确认永久删除（1.5s）</button>
+      </div>`;
+
+    openModal('delete-course-modal');
+    updateDeleteModalState();
+    rt.deleteCountdownTimer = setInterval(() => {
+      if (!rt.pendingDeleteCourse) { clearDeleteCountdown(); return; }
+      updateDeleteModalState();
+      if (Date.now() >= rt.pendingDeleteCourse.unlockAt) clearDeleteCountdown();
+    }, 200);
+    setTimeout(() => { const inp = document.getElementById('delete-confirm-input'); if (inp) inp.focus(); }, 60);
+  }
+
+  async function restoreDeletedCourse() {
+    const snap = rt.deletedCourseUndo;
+    if (!snap) return;
+    if (snap.timer) clearTimeout(snap.timer);
+    rt.deletedCourseUndo = null;
+    const cid = snap.pack.courseMeta.courseId;
+    if (snap.isBuiltin) {
+      rt.prefs.deletedBuiltinIds = (rt.prefs.deletedBuiltinIds || []).filter(x => x !== cid);
+      rt.purgedBuiltinMetas = (rt.purgedBuiltinMetas || []).filter(x => x.courseId !== cid);
+      await store.saveGlobalPrefs(rt.prefs);
+    }
+    await store.saveCourse(snap.pack, !!snap.isBuiltin);
+    if (snap.progress) await store.saveProgress(cid, snap.progress);
+    rt.courseSearchCache.set(cid, { title: snap.pack.courseMeta.title || cid, idx: engine.indexCourse(snap.pack) });
+    rt.coursesList = await store.listCourses();
+    if (!rt.course) await activateCourse(cid, false);
+    if (rt.space === 'portal') refreshPortalStatusOnly();
+    showToast(`已撤销删除，恢复《${snap.pack.courseMeta.title}》`);
+    if (document.getElementById('bookshelf-modal').classList.contains('open')) renderBookshelfModal();
+  }
+
+  async function exportCoursePack(courseId) {
+    const pack = await store.loadCourse(courseId);
+    if (!pack) { showToast('未找到该课程数据包'); return false; }
+    const ok = await downloadFile(`${courseId}.course.json`, JSON.stringify(pack, null, 2));
+    if (ok) showToast(`已导出《${pack.courseMeta.title}》题库包，可分享给同学直接导入`);
+    return ok;
+  }
+
+  function getUnlockedEggEntries(prog) {
+    const out = [];
+    if (!prog) return out;
+    const map = prog.tabEggs && typeof prog.tabEggs === 'object' ? prog.tabEggs : {};
+    Object.keys(map).forEach(tid => {
+      const slot = map[tid];
+      if (!slot) return;
+      const lbl = slot.lastLabel || tid;
+      if (slot.kingAt > 0) out.push({ tabId: tid, variant: 'king', label: lbl, acc: slot.lastAcc });
+      if (slot.grubAt > 0) out.push({ tabId: tid, variant: 'grub', label: lbl, acc: slot.lastAcc });
+    });
+    if (out.length === 0 && prog.easterEggUnlockedAt > 0) {
+      out.push({ tabId: 'exam', variant: 'king', label: '选择题', acc: null });
+    }
+    return out;
+  }
+
   async function renderBookshelfModal() {
     const body = document.getElementById('bookshelf-body');
     const list = await store.listCourses();
     rt.coursesList = list;
-    const cards = await Promise.all(list.map(async c => {
+    const hiddenSet = new Set(Array.isArray(rt.prefs.hiddenBuiltinIds) ? rt.prefs.hiddenBuiltinIds : []);
+    const deletedSet = new Set(Array.isArray(rt.prefs.deletedBuiltinIds) ? rt.prefs.deletedBuiltinIds : []);
+    const visibleList = list.filter(c => !(c.isBuiltin && (hiddenSet.has(c.courseId) || deletedSet.has(c.courseId))));
+    const hiddenBuiltins = list.filter(c => c.isBuiltin && hiddenSet.has(c.courseId) && !deletedSet.has(c.courseId));
+    const purgedBuiltins = (rt.purgedBuiltinMetas || []).filter(m => deletedSet.has(m.courseId));
+
+    const cards = await Promise.all(visibleList.map(async c => {
       const p = await store.loadProgress(c.courseId);
       const recs = (p && p.records) || {};
       const done = Object.keys(recs).filter(k => recs[k] && ['correct', 'wrong', 'mastered'].includes(recs[k].status)).length;
@@ -1364,18 +2330,63 @@
       const active = rt.course && rt.course.courseMeta.courseId === c.courseId;
       const fullPack = await store.loadCourse(c.courseId);
       const accent = (fullPack && fullPack.courseMeta && fullPack.courseMeta.accent) || 'navy';
-      const eggBadge = (p && p.easterEggUnlockedAt > 0 && active)
-        ? `<button class="egg-trophy-btn" data-act="replay-easter-egg" title="重温做题王通关彩蛋">🏆 做题王</button>`
-        : '';
+      const exDisp = formatExamDisplay(getCourseExamInfo(c.courseId, fullPack));
+      const eggEntries = active ? getUnlockedEggEntries(p).slice(0, 2) : [];
+      const eggBadges = eggEntries.map(eg =>
+        `<button class="egg-trophy-btn ${eg.variant === 'grub' ? 'is-grub' : ''}" data-act="replay-tab-egg" data-val="${esc(eg.tabId)}" data-variant="${eg.variant}" title="重温${esc(eg.label)}${eg.variant === 'grub' ? '做题蛆' : '做题王'}彩蛋">${eg.variant === 'grub' ? '🐛' : '🏆'} ${esc(eg.variant === 'grub' ? '做题蛆' : '做题王')}</button>`
+      ).join('');
+      let rightAct = `<span class="badge ${active ? 'b-diel' : 'b-topic'}">${active ? '当前' : (c.isBuiltin ? '内置' : '自导')}</span>`;
+      if (rt.bookshelfManageMode) {
+        rightAct = `<span style="display:inline-flex;gap:5px;align-items:center;">
+          <button class="btn-soft" style="height:26px;padding:0 8px;font-size:11.5px;" data-act="export-course-pack" data-val="${esc(c.courseId)}" title="导出为 *.course.json 分享给同学">导出</button>
+          <button class="btn-soft" style="height:26px;padding:0 9px;font-size:11.5px;color:var(--red);border-color:var(--red-line);" data-act="delete-course" data-val="${esc(c.courseId)}">${ic('trash', 'ic-sm')}删除</button>
+        </span>`;
+      }
       return `<div class="course-card ${active ? 'active' : ''}" data-act="switch-course" data-val="${esc(c.courseId)}">
         <div class="course-card-top">
           <span class="course-card-title"><span class="cc-dot accent-${esc(accent)}"></span>${esc(c.title)}</span>
-          <span style="display:inline-flex;align-items:center;gap:6px;flex-shrink:0;">${eggBadge}${!c.isBuiltin ? `<button class="q-ic-btn" data-act="delete-course" data-val="${esc(c.courseId)}" title="删除此导入课程">${ic('trash', 'ic-sm')}</button>` : `<span class="badge ${active ? 'b-diel' : 'b-topic'}">${active ? '当前' : '内置'}</span>`}</span>
+          <span style="display:inline-flex;align-items:center;gap:5px;flex-shrink:0;">${eggBadges}${rightAct}</span>
         </div>
-        <div class="course-card-meta">${esc(c.subtitle || '')} · 已刷 ${done}/${c.questionCount}（${pct}%）· 错题 ${wrong}</div>
+        <div class="course-card-meta">${esc(c.subtitle || '')} · 已刷 ${done}/${c.questionCount}（${pct}%）· 错题 ${wrong}${exDisp ? ` · 考试 ${esc(exDisp.shortLabel)}` : ''}</div>
         <div class="cc-bar"><i style="width:${pct}%"></i></div>
       </div>`;
     }));
+
+    const emptyShelfHint = visibleList.length === 0 ? `<div style="padding:18px 14px;border-radius:12px;background:var(--surface2);border:1px dashed var(--line);text-align:center;color:var(--ink2);font-size:12.5px;margin-bottom:10px;">当前书架暂无课程，可从下方导入题库包或用 AI 生成。</div>` : '';
+
+    const undoHtml = rt.deletedCourseUndo ? `<div class="undo-banner">
+      <span>已删除《${esc(rt.deletedCourseUndo.pack.courseMeta.title)}》</span>
+      <button class="btn-soft" style="height:26px;padding:0 10px;font-size:12px;" data-act="undo-delete-course">${ic('undo', 'ic-sm')}撤销删除</button>
+    </div>` : '';
+
+    const foldCount = hiddenBuiltins.length + purgedBuiltins.length;
+    const hiddenHtml = foldCount > 0 ? `<details class="hidden-courses-box">
+      <summary><span>已移除 / 隐藏的内置课程（${foldCount} 门）</span>${ic('chevDown', 'ic-sm')}</summary>
+      <div class="hidden-courses-list">
+        ${hiddenBuiltins.map(c => `<div class="hidden-course-row">
+          <span>${esc(c.title)}（${c.questionCount} 题 · 已隐藏）</span>
+          <button class="btn-soft" style="height:26px;padding:0 10px;font-size:11.5px;" data-act="restore-builtin-course" data-val="${esc(c.courseId)}">恢复显示</button>
+        </div>`).join('')}
+        ${purgedBuiltins.map(c => `<div class="hidden-course-row">
+          <span>${esc(c.title)}（${c.questionCount} 题 · 已释放内存）</span>
+          <button class="btn-soft" style="height:26px;padding:0 10px;font-size:11.5px;" data-act="unmark-deleted-builtin" data-val="${esc(c.courseId)}">重开恢复</button>
+        </div>`).join('')}
+      </div>
+    </details>` : '';
+
+    let conflictHtml = '';
+    if (rt.pendingConflictPack) {
+      const cp = rt.pendingConflictPack;
+      conflictHtml = `<div class="val-report" style="border-color:var(--amber-line);background:var(--amber-soft);color:var(--ink);">
+        <b style="color:var(--amber);">检测到同 ID 课程：《${esc(cp.courseMeta.title)}》（${esc(cp.courseMeta.courseId)}）</b>
+        <div style="margin:4px 0 8px;font-size:12px;color:var(--ink2);">请选择导入方式，绝不静默覆盖原有刷题记录：</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn-primary" style="height:30px;font-size:12px;padding:0 12px;" data-act="conflict-overwrite">更新题库并保留进度</button>
+          <button class="btn-soft" style="height:30px;font-size:12px;" data-act="conflict-clone">另存为新课程</button>
+          <button class="btn-soft" style="height:30px;font-size:12px;" data-act="conflict-cancel">取消</button>
+        </div>
+      </div>`;
+    }
 
     let repHtml = '';
     if (rt.importReport) {
@@ -1388,15 +2399,126 @@
       </div>`;
     }
 
-    body.innerHTML = `
-      ${cards.join('')}
+    const pd = rt.promptDraft;
+    const promptText = buildAiCoursePrompt(pd);
+    const kindOptions = [['single', '单选'], ['multi', '多选'], ['judge', '判断'], ['cloze', '填空'], ['flashcard', '抽背'], ['calc', '计算大题']];
+
+    const bottomHtml = rt.bookshelfTab === 'prompt' ? `
+      <div class="bs-panel-card">
+        <div class="bs-field">
+          <label>场景模板</label>
+          <div class="tier-seg" style="width:100%;">
+            <button style="flex:1;" class="${pd.scenario !== 'photo' ? 'on' : ''}" data-act="prompt-set-scenario" data-val="full">整科备考题库</button>
+            <button style="flex:1;" class="${pd.scenario === 'photo' ? 'on' : ''}" data-act="prompt-set-scenario" data-val="photo">拍照·错题速记包</button>
+          </div>
+        </div>
+        <div class="bs-field">
+          <label for="prompt-title">课程名称（选填，不填则留占位符）</label>
+          <input id="prompt-title" class="bs-input" type="text" placeholder="如：电机学 / 自动控制原理" value="${esc(pd.title)}" />
+        </div>
+        <div class="bs-field">
+          <label>需要包含的题型</label>
+          <div class="chip-row" style="margin-bottom:0;">
+            ${kindOptions.map(([k, l]) => `<button class="chip ${pd.kinds.includes(k) ? 'on' : ''}" style="height:28px;font-size:12px;padding:0 10px;" data-act="prompt-toggle-kind" data-val="${k}">${l}</button>`).join('')}
+          </div>
+        </div>
+        <div class="bs-row2 bs-field">
+          <button class="chip ${pd.withTeach ? 'on-teal' : ''}" style="justify-content:center;height:30px;font-size:12px;" data-act="prompt-toggle-flag" data-val="withTeach">${pd.withTeach ? '✓ ' : ''}三段式傻瓜教学</button>
+          <button class="chip ${pd.withCheat ? 'on-teal' : ''}" style="justify-content:center;height:30px;font-size:12px;" data-act="prompt-toggle-flag" data-val="withCheat">${pd.withCheat ? '✓ ' : ''}考前口诀速查表</button>
+        </div>
+        <div class="bs-row2 bs-field">
+          <div><label for="prompt-exam-date">考试日期（选填）</label><input id="prompt-exam-date" class="bs-input" type="date" value="${esc(pd.examDate)}" /></div>
+          <div><label for="prompt-exam-time">开考时间（选填）</label><input id="prompt-exam-time" class="bs-input" type="time" value="${esc(pd.examTime)}" /></div>
+        </div>
+        <div class="bs-field">
+          <label for="prompt-exam-loc">考场地点（选填）</label>
+          <input id="prompt-exam-loc" class="bs-input" type="text" placeholder="如：教三-204" value="${esc(pd.examLoc)}" />
+        </div>
+        <button class="btn-primary" style="width:100%;height:38px;font-size:13px;" data-act="copy-ai-prompt">${ic('copy', 'ic-sm')}一键复制给 AI 的导课提示词</button>
+        <details class="prompt-preview">
+          <summary>展开预览生成的提示词（自动对齐 Schema v1 校验规则）</summary>
+          <pre id="prompt-preview-pre">${esc(promptText)}</pre>
+        </details>
+      </div>` : `
       <div class="drop-zone" id="import-drop-zone">
         ${ic('upload', 'ic-lg')}
         <div style="margin-top:6px;font-weight:700;">导入新专业课题库包（*.course.json）</div>
-        <div style="font-size:12px;margin:4px 0 10px;">支持拖入文件到窗口任意位置，自动执行 Schema v1 质检</div>
-        <button class="btn-primary" style="height:34px;font-size:13px;" data-act="trigger-import-course">选择 JSON 文件</button>
+        <div style="font-size:12px;margin:4px 0 10px;">支持拖入文件或直接粘贴 AI 生成的 JSON，自动质检</div>
+        <div style="display:flex;gap:8px;justify-content:center;flex-wrap:wrap;">
+          <button class="btn-primary" style="height:34px;font-size:13px;" data-act="trigger-import-course">选择 JSON 文件</button>
+          <button class="btn-soft" style="height:34px;font-size:13px;" data-act="toggle-paste-json">${rt.pasteJsonOpen ? '收起粘贴框' : '粘贴 JSON 文本'}</button>
+        </div>
+        ${rt.pasteJsonOpen ? `<div style="margin-top:10px;text-align:left;">
+          <textarea class="code-area" id="paste-course-json" style="height:120px;" placeholder="直接粘贴 AI 生成的 JSON（自动识别并剥离 json 代码块标记）…"></textarea>
+          <button class="btn-primary" style="width:100%;height:34px;font-size:12.5px;margin-top:6px;" data-act="import-pasted-json">校验并导入粘贴的课程</button>
+        </div>` : ''}
       </div>
+      ${conflictHtml}
       ${repHtml}`;
+
+    body.innerHTML = `
+      <div class="bookshelf-tools">
+        <span>可见课程 <strong>${visibleList.length}</strong> 门${foldCount > 0 ? ` · 已移出 ${foldCount}` : ''}</span>
+        <button class="pill-btn ${rt.bookshelfManageMode ? 'active' : ''}" style="height:28px;font-size:12px;" data-act="toggle-bookshelf-manage">${rt.bookshelfManageMode ? '完成管理' : '管理课程'}</button>
+      </div>
+      ${undoHtml}
+      ${emptyShelfHint}
+      ${cards.join('')}
+      ${hiddenHtml}
+      <div style="display:flex;justify-content:center;margin-top:14px;">
+        <div class="tier-seg" role="tablist" aria-label="添加课程方式">
+          <button class="${rt.bookshelfTab !== 'prompt' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="import">导入题库包</button>
+          <button class="${rt.bookshelfTab === 'prompt' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="prompt">AI 生成提示词</button>
+        </div>
+      </div>
+      ${bottomHtml}`;
+  }
+
+  async function renderExamModal() {
+    const body = document.getElementById('exam-body');
+    const list = await store.listCourses();
+    const hiddenSet = new Set(Array.isArray(rt.prefs.hiddenBuiltinIds) ? rt.prefs.hiddenBuiltinIds : []);
+    const deletedSet = new Set(Array.isArray(rt.prefs.deletedBuiltinIds) ? rt.prefs.deletedBuiltinIds : []);
+    const visibleList = list.filter(c => !(c.isBuiltin && (hiddenSet.has(c.courseId) || deletedSet.has(c.courseId))));
+    const curCid = rt.course && rt.course.courseMeta.courseId;
+    const rows = await Promise.all(visibleList.map(async c => {
+      const pack = await store.loadCourse(c.courseId);
+      const info = getCourseExamInfo(c.courseId, pack);
+      const d = formatExamDisplay(info);
+      return `<div class="exam-list-row ${c.courseId === curCid ? 'is-active' : ''}" style="cursor:pointer;" data-act="switch-course-from-exam" data-val="${esc(c.courseId)}">
+        <div style="min-width:0;">
+          <div style="font-weight:650;color:var(--ink);">${esc(c.title)}</div>
+          <div style="font-size:12px;color:var(--ink2);">${d ? `${esc(d.rangeLabel)}${d.locStr ? ' · ' + esc(d.locStr) : ''}` : '暂未设置考试时间'}</div>
+        </div>
+        ${d ? `<span class="badge ${d.isSoon ? 'b-hot' : 'b-topic'}" style="flex-shrink:0;">${esc(d.countdownText)}</span>` : '<span class="badge b-kind">未设置</span>'}
+      </div>`;
+    }));
+
+    const curInfo = curCid ? (getCourseExamInfo(curCid, rt.course) || {}) : {};
+    const editSec = curCid ? `<div class="panel-sec">
+        <div class="panel-h">编辑当前课程考试信息：《${esc(rt.course.courseMeta.title || '')}》</div>
+        <div class="bs-row2 bs-field">
+          <div><label for="exam-edit-date">考试日期</label><input id="exam-edit-date" class="bs-input" type="date" value="${esc(curInfo.date || '')}" /></div>
+          <div><label for="exam-edit-loc">考场地点</label><input id="exam-edit-loc" class="bs-input" type="text" placeholder="如：教三-204" value="${esc(curInfo.location || '')}" /></div>
+        </div>
+        <div class="bs-row2 bs-field">
+          <div><label for="exam-edit-time">开始时间</label><input id="exam-edit-time" class="bs-input" type="time" value="${esc(curInfo.time || '')}" /></div>
+          <div><label for="exam-edit-end">结束时间（选填）</label><input id="exam-edit-end" class="bs-input" type="time" value="${esc(curInfo.endTime || '')}" /></div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-primary" style="flex:1.4;height:36px;font-size:13px;" data-act="save-exam-info">保存考试日程</button>
+          <button class="btn-soft" style="flex:1;height:36px;font-size:13px;" data-act="clear-exam-info">清除显示</button>
+        </div>
+      </div>` : `<div class="panel-sec"><div style="font-size:12.5px;color:var(--ink3);text-align:center;">可在「${esc(getCampusSpaceTitle())}」中添加非题库科目的自定义考试日程。</div></div>`;
+    body.innerHTML = `
+      <div class="panel-sec">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;">
+          <div class="panel-h" style="margin-bottom:0;">全部课程排考总览（点击可切换课程）</div>
+          ${isHrbustMode() ? `<button class="pill-btn" style="height:28px;font-size:12px;" data-act="exam-modal-sync-campus">${ic('rotate', 'ic-sm')}教务同步最新考试</button>` : `<button class="pill-btn" style="height:28px;font-size:12px;" data-act="enter-space" data-val="campus">打开${esc(getCampusSpaceTitle())}</button>`}
+        </div>
+        ${rows.length > 0 ? rows.join('') : '<div style="font-size:12.5px;color:var(--ink3);padding:8px 0;">当前书架暂无题库课程。</div>'}
+      </div>
+      ${editSec}`;
   }
 
   function renderCheatModal() {
@@ -1480,46 +2602,128 @@
     resEl.innerHTML = html;
   }
 
+  function renderAboutSerentyModal() {
+    const body = document.getElementById('about-serenty-body');
+    if (!body) return;
+    if (aboutBrandTear) { aboutBrandTear.destroy(); aboutBrandTear = null; }
+    body.innerHTML = `
+      <div class="about-brand-tear-box">
+        <div class="about-brand-tear" id="about-brand-tear-wrap" title="悬停或轻划体验相位撕裂 · 点击脉冲重组">
+          <canvas class="brand-tear-canvas" aria-label="Serenty 交互品牌标志"></canvas>
+        </div>
+        <div style="font-size:11.5px;color:var(--ink3);line-height:1.45;flex:1;min-width:140px;">
+          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.2.0')} · 光轨晶格</b>
+          悬停划过体验相位撕裂，轻点脉冲重组
+        </div>
+      </div>
+      <div class="about-serenty-grid">
+        <div class="about-meaning-card"><b>Seren</b><span>源自 Serendipity，寓意复习路上不期而遇的好运与豁然开朗。</span></div>
+        <div class="about-meaning-card"><b>Ty</b><span>呼应幸运女神 Tyche，愿每一次临场判断都偏向准备充分的你。</span></div>
+        <div class="about-meaning-card"><b>Serenity</b><span>从容与笃定，界面克制不喧哗，考前再紧也能静下心来。</span></div>
+        <div class="about-meaning-card"><b>Certainty</b><span>十拿九稳的确定感，用错题连对与三段推导把运气变成实力。</span></div>
+      </div>
+      <div style="font-size:12px;color:var(--ink3);text-align:center;line-height:1.6;">
+        作者：潇黎知府九日 · 本地优先 · 严格隔离 · 零追踪
+      </div>`;
+    const wrap = document.getElementById('about-brand-tear-wrap');
+    if (wrap && UQ.particles && typeof UQ.particles.mountBrandTear === 'function') {
+      requestAnimationFrame(() => {
+        aboutBrandTear = UQ.particles.mountBrandTear(wrap, { isHero: true, onTap: () => triggerHaptic('jelly') });
+      });
+    }
+  }
+
   function renderSettingsModal() {
     const body = document.getElementById('settings-body');
     const backend = store.getBackendInfo();
     const st = rt.validation ? rt.validation.stats : {};
-    const code = merge.encodeProgressCode(rt.progress);
+    const code = rt.progress ? merge.encodeProgressCode(rt.progress) : '';
 
     body.innerHTML = `
       <div class="panel-sec">
-        <div class="panel-h">阅读与默认偏好</div>
+        <div class="panel-h">阅读与工作台偏好</div>
+        <div class="switch-row">
+          <div class="sw-txt"><b>适用校园模式</b><small>切换后持久固定，无需每次重选</small></div>
+          <div class="tier-seg" id="seg-pref-campus">
+            <button class="${isHrbustMode() ? 'on' : ''}" data-act="set-campus-mode" data-val="hrbust">哈理工</button>
+            <button class="${!isHrbustMode() ? 'on' : ''}" data-act="set-campus-mode" data-val="generic">通用高校</button>
+          </div>
+        </div>
+        <div class="switch-row" id="pref-school-name-row" style="gap:8px;" ${isHrbustMode() ? 'hidden' : ''}>
+          <div class="sw-txt"><b>学校 / 抬头名称</b><small>选填，显示于门户顶栏状态胶囊</small></div>
+          <input id="pref-school-name" class="bs-input" type="text" style="width:150px;height:30px;font-size:12.5px;" placeholder="通用高校" value="${esc(rt.prefs.schoolName || '')}" />
+        </div>
         <div class="switch-row">
           <div class="sw-txt"><b>夜间护眼模式</b><small>暖炭暗底，原图保留柔和纸底不反色</small></div>
           <button class="toggle-btn" data-act="toggle-theme" aria-pressed="${rt.prefs.theme === 'dark'}"></button>
         </div>
         <div class="switch-row">
+          <div class="sw-txt"><b>精密光轨晶格背景</b><small>44px 缓存微栅与微光脉冲，关闭则绝对纯色</small></div>
+          <button class="toggle-btn" data-act="toggle-ambient-bg" aria-pressed="${rt.prefs.ambientBgEnabled !== false}"></button>
+        </div>
+        <div class="switch-row">
           <div class="sw-txt"><b>题干字体风格</b><small>书卷衬线沉浸阅读，无衬线更紧凑</small></div>
-          <div class="tier-seg">
+          <div class="tier-seg" id="seg-pref-font">
             <button class="${rt.prefs.fontStyle !== 'sans' ? 'on' : ''}" data-act="set-font-style" data-val="serif">衬线</button>
             <button class="${rt.prefs.fontStyle === 'sans' ? 'on' : ''}" data-act="set-font-style" data-val="sans">无衬线</button>
           </div>
         </div>
         <div class="switch-row">
-          <div class="sw-txt"><b>启动开屏动画</b><small>2.6 秒做题王粒子汇聚，轻触跳过</small></div>
-          <button class="toggle-btn" data-act="toggle-splash" aria-pressed="${rt.prefs.splashEnabled !== false}"></button>
+          <div class="sw-txt"><b>阅读字号大小</b><small>兼顾 2K 最大化宽屏与睡前手机阅读</small></div>
+          <div class="tier-seg" id="seg-pref-size">
+            <button class="${rt.prefs.fontSize === 'compact' ? 'on' : ''}" data-act="set-font-size" data-val="compact">紧凑</button>
+            <button class="${!rt.prefs.fontSize || rt.prefs.fontSize === 'normal' ? 'on' : ''}" data-act="set-font-size" data-val="normal">标准</button>
+            <button class="${rt.prefs.fontSize === 'large' ? 'on' : ''}" data-act="set-font-size" data-val="large">舒展</button>
+          </div>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><b>默认启动页</b><small>固定后下次冷启动跳过门户直达目标空间</small></div>
+          <div class="tier-seg" id="seg-pref-startup">
+            <button class="${(rt.prefs.startupSpace || 'portal') === 'portal' ? 'on' : ''}" data-act="set-startup-space" data-val="portal">门户</button>
+            <button class="${rt.prefs.startupSpace === 'campus' ? 'on' : ''}" data-act="set-startup-space" data-val="campus">${isHrbustMode() ? '教务' : '日程'}</button>
+            <button class="${rt.prefs.startupSpace === 'study' ? 'on' : ''}" data-act="set-startup-space" data-val="study">刷题</button>
+          </div>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><b>打字轻微拖影动效</b><small>命令栏、搜索栏落字轻残影与微光拖尾（密码框屏蔽）</small></div>
+          <button class="toggle-btn" data-act="toggle-typing-trail" aria-pressed="${rt.prefs.typingTrailEnabled !== false}"></button>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><b>触感微震反馈</b><small>移动端切开关、点图标与答题时轻震（仅支持设备）</small></div>
+          <button class="toggle-btn" data-act="toggle-haptic" aria-pressed="${rt.prefs.hapticEnabled !== false}"></button>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><b>示波点阵晶化开屏</b><small>锁相扫描与 4K 矢量徽章晶化，轻触跳过</small></div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button class="btn-soft" style="height:28px;font-size:11.5px;padding:0 10px;" data-act="replay-splash">重播</button>
+            <button class="toggle-btn" data-act="toggle-splash" aria-pressed="${rt.prefs.splashEnabled !== false}"></button>
+          </div>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><b>专注星仪屏保</b><small>番茄钟 + ${isHrbustMode() ? '电工公式' : '学术符号'}轨道（按需开启零耗电）</small></div>
+          <button class="btn-soft" style="height:28px;font-size:11.5px;padding:0 10px;" data-act="open-focus">${ic('focus', 'ic-sm')}开启</button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>刷题交互粒子</b><small>答对消散、连对火星与星尘反馈</small></div>
           <button class="toggle-btn" data-act="toggle-particles" aria-pressed="${rt.prefs.particlesEnabled !== false}"></button>
         </div>
-        ${(rt.progress && rt.progress.easterEggUnlockedAt > 0) ? `
-        <div class="switch-row">
-          <div class="sw-txt"><b>做题王通关彩蛋</b><small>本课选择题已刷完，可随时重温</small></div>
-          <button class="egg-trophy-btn" data-act="replay-easter-egg">🏆 重温彩蛋</button>
-        </div>` : ''}
+        ${(() => {
+          const eggs = getUnlockedEggEntries(rt.progress);
+          if (eggs.length === 0) return '';
+          return `<div class="switch-row" style="flex-wrap:wrap;">
+            <div class="sw-txt"><b>已解锁题型彩蛋</b><small>答完全部某类题型 &gt;90% 做题王 / &lt;60% 做题蛆</small></div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
+              ${eggs.map(eg => `<button class="egg-trophy-btn ${eg.variant === 'grub' ? 'is-grub' : ''}" data-act="replay-tab-egg" data-val="${esc(eg.tabId)}" data-variant="${eg.variant}">${eg.variant === 'grub' ? '🐛' : '🏆'} ${esc(eg.label)}${eg.variant === 'grub' ? '蛆' : '王'}</button>`).join('')}
+            </div>
+          </div>`;
+        })()}
         <div class="switch-row">
           <div class="sw-txt"><b>答题轻音效</b><small>答对/答错柔和木琴提示音（默认静音）</small></div>
           <button class="toggle-btn" data-act="toggle-sound" aria-pressed="${!!rt.prefs.soundEnabled}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>默认解析档位</b><small>一刷推荐教学，二刷推荐简答</small></div>
-          <div class="tier-seg">
+          <div class="tier-seg" id="seg-pref-exp">
             <button class="${rt.prefs.defaultExpMode === 'brief' ? 'on' : ''}" data-act="set-default-exp" data-val="brief">简答</button>
             <button class="${rt.prefs.defaultExpMode === 'teach' ? 'on' : ''}" data-act="set-default-exp" data-val="teach">教学</button>
           </div>
@@ -1533,7 +2737,7 @@
       <div class="panel-sec">
         <div class="panel-h">当前课程质检摘要</div>
         <div style="padding:10px 12px;border-radius:10px;background:var(--surface2);font-size:12.5px;line-height:1.7;border:1px solid var(--card-border);">
-          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 模式：<strong>${appMode}</strong></div>
+          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.2.0')}</strong></div>
           <div>题库统计：共 <strong>${st.total || 0}</strong> 题（单选 ${st.single || 0} / 多选 ${st.multi || 0} / 判断 ${st.judge || 0} / 填空 ${st.cloze || 0} / 抽背 ${st.flashcard || 0} / 简答计算 ${st.calc || 0}）</div>
           <div>增强覆盖：含傻瓜教学 <strong>${st.expTeach || 0}</strong> 题 · 矢量图 <strong>${st.svgAssets || 0}</strong> 张 · 原图 <strong>${st.imgAssets || 0}</strong> 张 · 校验错误 <strong>${rt.validation ? rt.validation.errors.length : 0}</strong></div>
         </div>
@@ -1555,35 +2759,39 @@
       <div class="panel-sec">
         <div class="panel-h">跨设备进度备份与智能合并</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-          <button class="btn-soft" style="flex:1;" data-act="export-prog-json">${ic('download', 'ic-sm')}导出 progress.json</button>
-          <button class="btn-soft" style="flex:1;" data-act="trigger-import-prog">${ic('upload', 'ic-sm')}导入 JSON（合并）</button>
+          <button class="btn-soft" style="flex:1;" data-act="export-prog-json" ${rt.course ? '' : 'disabled'}>${ic('download', 'ic-sm')}导出 progress.json</button>
+          <button class="btn-soft" style="flex:1;" data-act="trigger-import-prog" ${rt.course ? '' : 'disabled'}>${ic('upload', 'ic-sm')}导入 JSON（合并）</button>
         </div>
         <div style="font-size:12px;color:var(--ink3);margin-bottom:4px;">进度码（兼容 <code>UQZ1:</code> / <code>HVI1:</code> / <code>PS1:</code> / <code>EM1:</code>，防跨课串导）</div>
         <textarea class="code-area" id="backup-out" readonly>${esc(code)}</textarea>
         <div style="display:flex;gap:8px;margin-top:6px;">
-          <button class="btn-primary" style="height:34px;font-size:12.5px;" data-act="copy-code">复制当前进度码</button>
+          <button class="btn-primary" style="height:34px;font-size:12.5px;" data-act="copy-code" ${rt.course ? '' : 'disabled'}>复制当前进度码</button>
         </div>
         <textarea class="code-area" id="backup-in" style="margin-top:10px;" placeholder="粘贴 UQZ1: / HVI1: / PS1: / EM1: 进度码"></textarea>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;flex-wrap:wrap;">
-          <div class="tier-seg">
+          <div class="tier-seg" id="seg-pref-merge">
             <button class="${rt.mergeMode === 'smart' ? 'on' : ''}" data-act="set-merge-mode" data-val="smart">智能合并</button>
             <button class="${rt.mergeMode === 'overwrite' ? 'on' : ''}" data-act="set-merge-mode" data-val="overwrite">完全覆盖</button>
           </div>
-          <button class="btn-primary" style="height:34px;font-size:12.5px;" data-act="import-code">恢复进度</button>
+          <button class="btn-primary" style="height:34px;font-size:12.5px;" data-act="import-code" ${rt.course ? '' : 'disabled'}>恢复进度</button>
         </div>
       </div>
 
       <div class="panel-sec">
         <div class="panel-h">打印与危险操作</div>
         <div style="display:flex;gap:8px;margin-bottom:8px;">
-          <button class="btn-soft" style="flex:1;" data-act="print-wrongbook">${ic('printer', 'ic-sm')}错题精简打印视图</button>
+          <button class="btn-soft" style="flex:1;" data-act="print-wrongbook" ${rt.course ? '' : 'disabled'}>${ic('printer', 'ic-sm')}错题精简打印视图</button>
         </div>
-        <button class="btn-danger-full" data-act="reset-all-progress">${ic('trash', 'ic-sm')}清空当前课程全部进度并换序</button>
+        <button class="btn-danger-full" data-act="reset-all-progress" ${rt.course ? '' : 'disabled'}>${ic('trash', 'ic-sm')}清空当前课程全部进度并换序</button>
       </div>
       <div class="settings-credit">
-        <span class="sc-mark">${brandLogoSvg()}</span>
-        <span>Serenty · 作者：潇黎知府九日</span>
+        <button class="settings-credit-btn" data-act="open-about-serenty" title="查看 Serenty 品牌寓意">
+          <span class="sc-mark">${brandLogoSvg()}</span>
+          <span>Serenty · 作者：潇黎知府九日</span>
+          <span style="opacity:.65;">寓意 ›</span>
+        </button>
       </div>`;
+    syncAllSegThumbs(body, false);
   }
 
   // ===== Open / Close Modals (iOS Safari scroll-lock without bleed or jump) =====
@@ -1607,6 +2815,12 @@
     clearAutoNext();
     if (id === 'filter-modal') renderFilterModal();
     else if (id === 'bookshelf-modal') renderBookshelfModal();
+    else if (id === 'exam-modal') renderExamModal();
+    else if (id === 'about-serenty-modal') renderAboutSerentyModal();
+    else if (id === 'campus-modal') {
+      enterSpace('campus');
+      return;
+    }
     else if (id === 'cheat-modal') renderCheatModal();
     else if (id === 'sheet-modal') renderSheetModal();
     else if (id === 'settings-modal') renderSettingsModal();
@@ -1615,16 +2829,1588 @@
       setTimeout(() => { const inp = document.getElementById('global-search-input'); if (inp) inp.focus(); }, 80);
     }
     const el = document.getElementById(id);
-    if (el) el.classList.add('open');
+    if (el) {
+      el.classList.add('open');
+      syncAllSegThumbs(el, false);
+      requestAnimationFrame(() => syncAllSegThumbs(el, false));
+    }
     syncBodyLock();
   }
+  // ===== Phase 2: Campus Portal Center (Strictly Isolated & Non-Blocking) =====
+  function fmtSyncTime(ts) {
+    if (!ts) return '未同步';
+    const d = new Date(ts);
+    const pad = (n) => String(n).padStart(2, '0');
+    return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+  }
+
+  function refreshExamChipDomOnly() {
+    const meta = (rt.course && rt.course.courseMeta) || {};
+    const exDisp = formatExamDisplay(getCourseExamInfo(meta.courseId, rt.course));
+    const dotCls = rt.campusTask ? 'is-busy' : (rt.campus.loggedIn ? 'is-online' : '');
+    document.querySelectorAll('.campus-dot').forEach(el => {
+      el.className = 'campus-dot' + (dotCls ? ' ' + dotCls : '');
+    });
+    const pcChip = document.querySelector('.exam-chip-pc');
+    if (pcChip && exDisp) {
+      pcChip.className = 'exam-chip-pc' + (exDisp.isSoon ? ' is-soon' : '');
+      pcChip.title = `考试安排：${exDisp.fullLabel}（${exDisp.countdownText}，点击查看或修改）`;
+      pcChip.innerHTML = `${ic('calendar', 'ic-sm')}<span class="ec-time">${esc(exDisp.shortLabel)}</span>${exDisp.location ? `<span class="ec-sep">·</span><span class="ec-loc">${esc(exDisp.location)}</span>` : ''}`;
+    } else if (!pcChip && exDisp) {
+      const rightBar = document.querySelector('.topbar-right');
+      const campusBtn = rightBar && rightBar.querySelector('.tb-campus-btn');
+      if (rightBar && campusBtn) {
+        const tmp = document.createElement('button');
+        tmp.className = 'exam-chip-pc' + (exDisp.isSoon ? ' is-soon' : '');
+        tmp.setAttribute('data-open', 'exam-modal');
+        tmp.title = `考试安排：${exDisp.fullLabel}（${exDisp.countdownText}，点击查看或修改）`;
+        tmp.innerHTML = `${ic('calendar', 'ic-sm')}<span class="ec-time">${esc(exDisp.shortLabel)}</span>${exDisp.location ? `<span class="ec-sep">·</span><span class="ec-loc">${esc(exDisp.location)}</span>` : ''}`;
+        rightBar.insertBefore(tmp, campusBtn);
+      }
+    }
+    const mobMain = document.querySelector('.exam-strip-main');
+    if (mobMain) {
+      mobMain.className = 'exam-strip-main' + (exDisp && exDisp.isSoon ? ' is-soon' : '');
+      mobMain.innerHTML = `<span class="es-left">${ic('calendar', 'ic-sm')}<span>${exDisp ? esc(exDisp.countdownText) : '考试日程'}</span></span><span class="es-right">${exDisp ? esc(exDisp.fullLabel) : '点击设置或从教务同步'}</span>`;
+    }
+  }
+
+  async function saveCampusCache() {
+    // STRICT: never store roomResult (live classroom occupancy must always be fresh!)
+    const payload = {
+      termLabel: rt.campus.termLabel,
+      dateText: rt.campus.dateText,
+      currentWeek: rt.campus.currentWeek,
+      exams: rt.campus.exams,
+      examsFetchedAt: rt.campus.examsFetchedAt,
+      timetable: rt.campus.timetable
+    };
+    try { await store.saveCampusState(payload); } catch (e) {}
+  }
+
+  async function loadCampusCache() {
+    try {
+      const cached = await store.loadCampusState();
+      if (!cached || typeof cached !== 'object') return;
+      if (cached.termLabel) rt.campus.termLabel = cached.termLabel;
+      if (cached.dateText) rt.campus.dateText = cached.dateText;
+      if (cached.currentWeek) { rt.campus.currentWeek = cached.currentWeek; rt.campus.ttWeek = cached.currentWeek; }
+      if (Array.isArray(cached.exams)) rt.campus.exams = cached.exams;
+      if (cached.examsFetchedAt) rt.campus.examsFetchedAt = cached.examsFetchedAt;
+      if (cached.timetable && typeof cached.timetable === 'object') rt.campus.timetable = cached.timetable;
+    } catch (e) {}
+  }
+
+  function updateCampusProgressUi() {
+    const task = rt.campusTask;
+    const modal = document.getElementById('campus-progress-modal');
+    const body = document.getElementById('campus-progress-body');
+    const pill = document.getElementById('campus-bg-pill');
+    if (!task) {
+      if (modal) modal.classList.remove('open');
+      if (pill) pill.style.display = 'none';
+      syncBodyLock();
+      refreshExamChipDomOnly();
+      return;
+    }
+    const sec = ((Date.now() - task.startedAt) / 1000).toFixed(1);
+    if (body) {
+      body.innerHTML = `<div style="font-size:13.5px;font-weight:650;color:var(--ink);">${esc(task.label)}</div>
+        <div style="font-size:12.5px;color:var(--ink2);margin-top:4px;">${esc(task.detail || '正在等待教务系统响应，刷题进度完全不受影响…')}</div>
+        <div class="campus-prog-bar"><i></i></div>
+        <div style="font-size:11.5px;color:var(--ink3);margin-bottom:12px;">已等待 ${sec}s · 若校园网较慢可转入后台继续刷题</div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-soft" style="flex:1.2;height:36px;font-size:12.5px;" data-act="campus-bg-minimize">后台继续（返回刷题）</button>
+          <button class="btn-soft" style="flex:0.8;height:36px;font-size:12.5px;color:var(--red);border-color:var(--red-line);" data-act="campus-task-cancel">取消</button>
+        </div>`;
+    }
+    if (pill) {
+      if (task.minimized && task.shownOnce) {
+        pill.style.display = 'inline-flex';
+        pill.innerHTML = `<span class="campus-dot is-busy"></span><span>${esc(task.label)} (${sec}s)</span>`;
+      } else {
+        pill.style.display = 'none';
+      }
+    }
+  }
+
+  function finishCampusTask(task) {
+    if (!task) return;
+    if (task.showTimer) clearTimeout(task.showTimer);
+    if (task.tickTimer) clearInterval(task.tickTimer);
+    if (rt.campusTask && rt.campusTask.id === task.id) {
+      rt.campusTask = null;
+      updateCampusProgressUi();
+    }
+  }
+
+  async function runCampusTask(label, fn, opts) {
+    const o = opts || {};
+    const silent = !!o.silent;
+    const task = {
+      id: 'ct_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+      label,
+      detail: o.detail || '',
+      startedAt: Date.now(),
+      cancelled: false,
+      minimized: false,
+      shownOnce: false,
+      showTimer: null,
+      tickTimer: null
+    };
+    if (!silent) {
+      if (rt.campusTask) finishCampusTask(rt.campusTask);
+      rt.campusTask = task;
+      refreshExamChipDomOnly();
+      // Only pop up progress dialog if the request actually takes >= 800ms (e.g. 3~5s campus lag)
+      task.showTimer = setTimeout(() => {
+        if (!rt.campusTask || rt.campusTask.id !== task.id || task.cancelled) return;
+        task.shownOnce = true;
+        updateCampusProgressUi();
+        if (!task.minimized) {
+          const modal = document.getElementById('campus-progress-modal');
+          if (modal) modal.classList.add('open');
+          syncBodyLock();
+        }
+        task.tickTimer = setInterval(() => {
+          if (!rt.campusTask || rt.campusTask.id !== task.id) {
+            clearInterval(task.tickTimer);
+            return;
+          }
+          updateCampusProgressUi();
+        }, 250);
+      }, 800);
+    }
+    const ctx = {
+      isCancelled: () => task.cancelled,
+      setDetail: (txt) => { task.detail = txt; if (!silent && task.shownOnce) updateCampusProgressUi(); }
+    };
+    try {
+      return await fn(ctx);
+    } finally {
+      if (!silent) finishCampusTask(task);
+    }
+  }
+
+  async function applySessionInfo(sess) {
+    rt.campus.loggedIn = !!sess.loggedIn;
+    if (sess.termLabel) rt.campus.termLabel = sess.termLabel;
+    if (sess.dateText) rt.campus.dateText = sess.dateText;
+    if (sess.currentWeek) {
+      rt.campus.currentWeek = sess.currentWeek;
+      if (!rt.campus.ttWeek) rt.campus.ttWeek = sess.currentWeek;
+    }
+    if (sess.menuUrls && typeof sess.menuUrls === 'object') rt.campus.menuUrls = sess.menuUrls;
+    refreshExamChipDomOnly();
+    await saveCampusCache();
+  }
+
+  async function ensureCampusSessionQuiet() {
+    if (!campus.isSupported()) return false;
+    try {
+      const sess = await campus.probeSession();
+      await applySessionInfo(sess);
+      if (rt.space === 'campus') renderCampusView();
+      else if (rt.space === 'portal') refreshPortalStatusOnly();
+      return !!sess.loggedIn;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  async function loadLoginCaptcha() {
+    rt.campus.captchaError = '';
+    rt.campus.captchaDataUrl = '';
+    renderCampusLoginModal();
+    try {
+      const dataUrl = await campus.fetchCaptcha();
+      rt.campus.captchaDataUrl = dataUrl;
+    } catch (e) {
+      rt.campus.captchaError = e.message || '获取验证码失败';
+    }
+    if (document.getElementById('campus-login-modal').classList.contains('open')) {
+      renderCampusLoginModal();
+    }
+  }
+
+  function renderCampusLoginModal() {
+    const body = document.getElementById('campus-login-body');
+    if (!body) return;
+    body.innerHTML = `
+      <div style="font-size:12.5px;color:var(--ink2);margin-bottom:11px;line-height:1.5;">
+        直连 <code>jwzx.hrbust.edu.cn</code>，凭证通过系统级加密保存于本机。会话有效时无需重复输入密码，验证码仅由本人手动填写。
+      </div>
+      <div class="bs-field">
+        <label for="campus-u">学号</label>
+        <input id="campus-u" class="bs-input" type="text" placeholder="请输入教务在线学号" value="${esc(rt.campus.loginUsername || '')}" autocomplete="username" />
+      </div>
+      <div class="bs-field">
+        <label for="campus-p">密码</label>
+        <input id="campus-p" class="bs-input" type="password" data-no-trail="1" placeholder="请输入教务密码" value="${esc(rt.campus.loginPassword || '')}" autocomplete="current-password" />
+      </div>
+      <div class="bs-field">
+        <label for="campus-c">验证码（点击图片可刷新）</label>
+        <div class="captcha-row">
+          <input id="campus-c" class="bs-input" type="text" data-no-trail="1" placeholder="输入图中验证码" maxlength="8" autocomplete="off" />
+          <button type="button" class="captcha-img-btn" data-act="campus-refresh-captcha" title="点击刷新验证码">
+            ${rt.campus.captchaDataUrl ? `<img src="${rt.campus.captchaDataUrl}" alt="验证码" />` : (rt.campus.captchaError ? '点击重试' : '加载中…')}
+          </button>
+        </div>
+        ${rt.campus.captchaError ? `<div style="font-size:12px;color:var(--red);margin-top:4px;">${esc(rt.campus.captchaError)}</div>` : ''}
+      </div>
+      <label style="display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink2);margin:8px 0 14px;cursor:pointer;">
+        <input id="campus-remember" type="checkbox" ${rt.campus.loginRemember !== false ? 'checked' : ''} />
+        <span>在本机加密记住账号密码（下次仅需核对会话）</span>
+      </label>
+      <div id="campus-login-err" style="font-size:12.5px;color:var(--red);margin-bottom:8px;min-height:16px;"></div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn-soft" style="flex:0.8;height:38px;" data-close="campus-login-modal">取消</button>
+        <button class="btn-primary" style="flex:1.4;height:38px;" id="btn-campus-do-login" data-act="campus-do-login">登录教务在线</button>
+      </div>`;
+  }
+
+  async function openCampusLoginModal(afterCb) {
+    rt.campus.loginAfterCallback = typeof afterCb === 'function' ? afterCb : null;
+    if (!rt.campus.loginUsername) {
+      const saved = await campus.vaultGet();
+      if (saved && saved.username) {
+        rt.campus.loginUsername = saved.username;
+        rt.campus.loginPassword = saved.password || '';
+        rt.campus.loginRemember = saved.remember !== false;
+      }
+    }
+    const el = document.getElementById('campus-login-modal');
+    if (el) el.classList.add('open');
+    syncBodyLock();
+    await loadLoginCaptcha();
+    setTimeout(() => {
+      const target = rt.campus.loginUsername ? document.getElementById('campus-c') : document.getElementById('campus-u');
+      if (target) target.focus();
+    }, 60);
+  }
+
+  async function syncCampusExams(opts) {
+    const o = opts || {};
+    if (!campus.isSupported()) {
+      if (!o.silent) showToast('请在 Windows/Android 客户端中使用教务直连');
+      return;
+    }
+    const res = await runCampusTask('正在同步最新考试安排', async () => {
+      return await campus.fetchExams(rt.campus.menuUrls);
+    }, { silent: !!o.silent });
+    if (!res) return;
+    if (res.loginRequired) {
+      rt.campus.loggedIn = false;
+      refreshExamChipDomOnly();
+      if (!o.silent) {
+        showToast('教务会话已过期，请先登录');
+        await openCampusLoginModal(() => syncCampusExams(opts));
+      }
+      return;
+    }
+    rt.campus.exams = res.exams || [];
+    rt.campus.examsFetchedAt = res.fetchedAt || Date.now();
+    const matched = campus.matchExamsToCourses(rt.campus.exams, rt.coursesList, rt.prefs.examSchedules);
+    rt.campus.examChanges = matched.changes || [];
+    if (matched.changes.length > 0) {
+      rt.prefs.examSchedules = matched.updatedSchedules;
+      await store.saveGlobalPrefs(rt.prefs);
+      showToast(`已同步 ${rt.campus.exams.length} 门考试，发现 ${matched.changes.length} 处更新！`);
+    } else if (!o.silent) {
+      showToast(`已同步最新考试安排（共 ${rt.campus.exams.length} 门，无变更）`);
+    }
+    await saveCampusCache();
+    // STRICT: Only update exam chip DOM; NEVER call renderAll() so quiz draft/progress stays untouched!
+    refreshExamChipDomOnly();
+    if (document.getElementById('exam-modal').classList.contains('open')) renderExamModal();
+    if (rt.space === 'campus') renderCampusView();
+    else if (rt.space === 'portal') refreshPortalStatusOnly();
+  }
+
+  async function syncCampusTimetable(optYear, optTerm) {
+    const res = await runCampusTask('正在拉取学期课程表', async () => {
+      return await campus.fetchTimetable(rt.campus.menuUrls, optYear, optTerm);
+    });
+    if (!res) return;
+    if (res.loginRequired) {
+      rt.campus.loggedIn = false;
+      refreshExamChipDomOnly();
+      showToast('教务会话已过期，请先登录');
+      await openCampusLoginModal(() => syncCampusTimetable(optYear, optTerm));
+      return;
+    }
+    rt.campus.timetable = res;
+    if (!rt.campus.ttWeek) rt.campus.ttWeek = rt.campus.currentWeek || 17;
+    await saveCampusCache();
+    if (rt.space === 'campus') renderCampusView();
+    showToast(`已更新课表（${res.courseList.length} 门课程）`);
+  }
+
+  async function initRoomQueryForm() {
+    const res = await runCampusTask('正在读取教学楼与教室列表', async () => {
+      return await campus.loadRoomQueryForm(rt.campus.menuUrls, rt.campus.currentWeek);
+    });
+    if (!res) return;
+    if (res.loginRequired) {
+      rt.campus.loggedIn = false;
+      refreshExamChipDomOnly();
+      await openCampusLoginModal(() => initRoomQueryForm());
+      return;
+    }
+    rt.campus.roomFormMeta = res.formMeta;
+    const sels = {};
+    res.formMeta.selects.forEach(s => { sels[s.name] = s.value; });
+    rt.campus.roomSelections = sels;
+    if (rt.space === 'campus') renderCampusView();
+  }
+
+  async function cascadeRoomForm() {
+    if (!rt.campus.roomFormMeta) return;
+    const res = await runCampusTask('正在更新下级教室选项', async () => {
+      return await campus.loadRoomCascade(rt.campus.roomFormMeta, rt.campus.roomSelections);
+    });
+    if (!res) return;
+    if (res.loginRequired) {
+      rt.campus.loggedIn = false;
+      refreshExamChipDomOnly();
+      await openCampusLoginModal(() => cascadeRoomForm());
+      return;
+    }
+    rt.campus.roomFormMeta = res.formMeta;
+    const nextSel = Object.assign({}, rt.campus.roomSelections);
+    res.formMeta.selects.forEach(s => { nextSel[s.name] = s.value; });
+    rt.campus.roomSelections = nextSel;
+    if (rt.space === 'campus') renderCampusView();
+  }
+
+  async function runLiveRoomQuery() {
+    if (!rt.campus.roomFormMeta) { await initRoomQueryForm(); if (!rt.campus.roomFormMeta) return; }
+    const res = await runCampusTask('正在实时查询教务教室占用', async (ctx) => {
+      ctx.setDetail('直连教务系统实时核查占用，不使用任何本地缓存…');
+      return await campus.queryRoomsLive(rt.campus.roomFormMeta, rt.campus.roomSelections);
+    });
+    if (!res) return;
+    if (res.loginRequired) {
+      rt.campus.loggedIn = false;
+      refreshExamChipDomOnly();
+      await openCampusLoginModal(() => runLiveRoomQuery());
+      return;
+    }
+    rt.campus.roomResult = res;
+    if (res.formMeta && res.formMeta.selects.length > 0) rt.campus.roomFormMeta = res.formMeta;
+    if (rt.space === 'campus') renderCampusView();
+    showToast(`实时查询完成：返回 ${res.rooms.length} 间教室`);
+  }
+
+  async function syncCampusEvaList() {
+    const res = await runCampusTask('正在拉取教学评价课程列表', async () => {
+      return await campus.fetchEvaList(rt.campus.menuUrls);
+    });
+    if (!res) return;
+    if (res.loginRequired) {
+      rt.campus.loggedIn = false;
+      refreshExamChipDomOnly();
+      await openCampusLoginModal(() => syncCampusEvaList());
+      return;
+    }
+    rt.campus.evaPlan = campus.buildCompliantPlan(res.items || []);
+    rt.campus.evaFetchedAt = res.fetchedAt || Date.now();
+    if (rt.space === 'campus') renderCampusView();
+    const pend = rt.campus.evaPlan.filter(x => x.status !== 'done').length;
+    showToast(`已拉取 ${rt.campus.evaPlan.length} 门课程，待评 ${pend} 门（默认拟评「优」，科内 11 优 2 良）`);
+  }
+
+  function openEvaConfirmModal(mode, singleIdx) {
+    const plan = rt.campus.evaPlan || [];
+    const ratios = campus.computePlanRatios(plan);
+    const targets = mode === 'single'
+      ? (plan[singleIdx] ? [plan[singleIdx]] : [])
+      : plan.filter(x => x.status !== 'done' && x.evaUrl);
+    if (targets.length === 0) { showToast('当前没有可提交的未评课程'); return; }
+    const body = document.getElementById('campus-eva-confirm-body');
+    body.innerHTML = `
+      <div style="padding:11px 13px;border-radius:11px;background:var(--amber-soft);border:1px solid var(--amber-line);color:var(--ink);font-size:13px;line-height:1.55;margin-bottom:11px;">
+        <strong style="color:var(--amber);">提交后不可修改、不可撤回！</strong><br>
+        即将提交 <strong>${targets.length}</strong> 门课程评价。拟评「优」<strong>${ratios.excellent}/${ratios.total}</strong> 科；每门课程 13 项指标均按非全同分布（如「优」= <strong>11 优 + 2 良</strong>）自动填充并透传官方隐藏域令牌。
+      </div>
+      <div style="max-height:170px;overflow:auto;font-size:12px;color:var(--ink2);border:1px solid var(--card-border);border-radius:9px;padding:8px 10px;margin-bottom:12px;">
+        ${targets.map(t => {
+          const mix = campus.getInnerMix(t.tier, 13);
+          const tierTxt = { excellent: '优', good: '良', mid: '中', poor: '差' }[t.tier] || t.tier;
+          return `<div style="margin-bottom:5px;">• <strong>${esc(t.courseName)}</strong>（${esc(t.teacher)}）→ 拟评「<strong>${tierTxt}</strong>」<span style="color:var(--ink3);"> · ${esc(mix.label)}</span></div>`;
+        }).join('')}
+      </div>
+      <div style="display:flex;gap:8px;">
+        <button class="btn-soft" style="flex:1;height:38px;" data-close="campus-eva-confirm-modal">返回核对</button>
+        <button class="btn-primary" style="flex:1.4;height:38px;" data-act="campus-eva-confirm-exec" data-val="${mode}" data-idx="${mode === 'single' ? singleIdx : ''}">确认不可逆提交</button>
+      </div>`;
+    const m = document.getElementById('campus-eva-confirm-modal');
+    if (m) m.classList.add('open');
+    syncBodyLock();
+  }
+
+  async function executeEvaSubmissions(mode, singleIdx) {
+    closeModal('campus-eva-confirm-modal');
+    const plan = rt.campus.evaPlan || [];
+    const targetIndices = mode === 'single'
+      ? [singleIdx]
+      : plan.map((x, i) => (x.status !== 'done' && x.evaUrl ? i : -1)).filter(i => i >= 0);
+    if (targetIndices.length === 0) return;
+
+    rt.campus.evaBusy = true;
+    rt.campus.evaBatchAbort = false;
+    let okCount = 0;
+    await runCampusTask(`正在提交教学评价（0/${targetIndices.length}）`, async (ctx) => {
+      for (let k = 0; k < targetIndices.length; k++) {
+        if (ctx.isCancelled() || rt.campus.evaBatchAbort) break;
+        const idx = targetIndices[k];
+        const it = plan[idx];
+        if (!it || it.status === 'done') continue;
+        ctx.setDetail(`正在提交第 ${k + 1}/${targetIndices.length} 门：${it.courseName}（${it.teacher}）`);
+        if (rt.campusTask) rt.campusTask.label = `正在提交教学评价（${k + 1}/${targetIndices.length}）`;
+        try {
+          const r = await campus.submitSingleEva(it.evaUrl, it.tier, it.comments);
+          if (r.loginRequired) {
+            rt.campus.loggedIn = false;
+            showToast('登录已过期，已中止剩余评教');
+            break;
+          }
+          if (r.ok) {
+            it.status = 'done';
+            it.submitMsg = '已提交';
+            okCount++;
+          } else {
+            it.submitMsg = r.message || '提交失败';
+          }
+        } catch (e) {
+          it.submitMsg = e.message || '网络错误';
+        }
+        if (rt.space === 'campus') renderCampusView();
+        if (k < targetIndices.length - 1 && !ctx.isCancelled() && !rt.campus.evaBatchAbort) {
+          await new Promise(r => setTimeout(r, 900));
+        }
+      }
+    });
+    rt.campus.evaBusy = false;
+    refreshExamChipDomOnly();
+    if (rt.space === 'campus') renderCampusView();
+    showToast(`评教执行结束：成功提交 ${okCount}/${targetIndices.length} 门`);
+  }
+
+  function courseToneIdx(name) {
+    let h = 0;
+    const s = String(name || '');
+    for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0;
+    return h % 5;
+  }
+
+  function renderCampusTabExams() {
+    const exams = rt.campus.exams || [];
+    const changes = rt.campus.examChanges || [];
+    const changedNames = new Set(changes.map(c => campus.normCourseName(c.title)));
+    const nowStr = new Date().toISOString().slice(0, 10);
+    const rows = exams.map(ex => {
+      const isPast = !!(ex.date && ex.date < nowStr);
+      const isChanged = changedNames.has(campus.normCourseName(ex.courseName));
+      const d = ex.date ? formatExamDisplay({ date: ex.date, time: ex.time, endTime: ex.endTime, location: ex.location }) : null;
+      return `<div class="campus-exam-row ${isPast ? 'is-past' : ''} ${isChanged ? 'is-changed' : ''}">
+        <div style="min-width:0;">
+          <div style="font-weight:650;color:var(--ink);font-size:13.5px;">${esc(ex.courseName)}${isChanged ? ' <span class="badge b-hot">已更新</span>' : ''}</div>
+          <div style="font-size:12px;color:var(--ink2);margin-top:2px;">${esc(ex.rawTime || `${ex.date} ${ex.time}${ex.endTime ? '-' + ex.endTime : ''}`)}${ex.location ? ' · ' + esc(ex.location) : ''}</div>
+        </div>
+        <div style="flex-shrink:0;text-align:right;">
+          ${d ? (d.daysLeft > 0 && d.daysLeft <= 99 ? `<span class="badge ${isPast ? 'b-kind' : (d.isSoon ? 'b-hot' : 'b-topic')}" style="gap:3px;">剩 ${renderOdometer(d.daysLeft, d.daysLeft >= 10 ? 2 : 1)} 天</span>` : `<span class="badge ${isPast ? 'b-kind' : (d.isSoon ? 'b-hot' : 'b-topic')}">${esc(d.countdownText)}</span>`) : ''}
+          ${ex.examType ? `<div style="font-size:10.5px;color:var(--ink3);margin-top:2px;">${esc(ex.examType)}</div>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+    return `
+      <div class="campus-toolbar">
+        <span>上次同步：<strong>${esc(fmtSyncTime(rt.campus.examsFetchedAt))}</strong>（同步后自动更新右上角考试芯片）</span>
+        <button class="btn-primary" style="height:32px;font-size:12px;padding:0 12px;" data-act="campus-sync-exams">${ic('rotate', 'ic-sm')}立即刷新考试</button>
+      </div>
+      ${changes.length > 0 ? `<div class="campus-notice" style="border-color:var(--amber-line);background:var(--amber-soft);"><b>检测到 ${changes.length} 处考场/时间变更</b>${changes.map(c => `<div>• ${esc(c.title)}：${esc(c.oldVal)} → <strong>${esc(c.newVal)}</strong></div>`).join('')}</div>` : ''}
+      ${exams.length > 0 ? rows : `<div class="campus-notice"><b>暂未拉取考试安排</b>点击右上角「立即刷新考试」从教务在线获取最新排考信息。</div>`}`;
+  }
+
+  function renderCampusTabTimetable() {
+    const tt = rt.campus.timetable;
+    const wk = rt.campus.ttWeek || rt.campus.currentWeek || 17;
+    const view = rt.campus.ttView || (window.innerWidth < 680 ? 'day' : 'grid');
+    const todayIdx = (new Date().getDay() + 6) % 7;
+
+    const yearOpts = (tt && Array.isArray(tt.years) && tt.years.length > 0)
+      ? `<select id="tt-year-sel" class="bs-input" style="width:auto;height:30px;font-size:12px;padding:0 8px;">${tt.years.map(y => `<option value="${esc(y.value)}" ${y.value === tt.selectedYear ? 'selected' : ''}>${esc(y.label)}</option>`).join('')}</select>`
+      : '';
+    const termOpts = (tt && Array.isArray(tt.terms) && tt.terms.length > 0)
+      ? `<select id="tt-term-sel" class="bs-input" style="width:auto;height:30px;font-size:12px;padding:0 8px;">${tt.terms.map(t => `<option value="${esc(t.value)}" ${t.value === tt.selectedTerm ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>`
+      : '';
+
+    const toolbar = `<div class="campus-toolbar">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        ${yearOpts}${termOpts}
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="-1">‹</button>
+        <strong style="font-size:12.5px;min-width:68px;text-align:center;display:inline-flex;align-items:center;justify-content:center;gap:2px;">第 ${renderOdometer(wk, 2)} 周</strong>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="1">›</button>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 9px;" data-act="tt-week-now">本周</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <div class="tier-seg">
+          <button class="${view === 'grid' ? 'on' : ''}" data-act="tt-set-view" data-val="grid">周网格</button>
+          <button class="${view === 'day' ? 'on' : ''}" data-act="tt-set-view" data-val="day">按天</button>
+          <button class="${view === 'list' ? 'on' : ''}" data-act="tt-set-view" data-val="list">清单</button>
+        </div>
+        <button class="btn-primary" style="height:30px;font-size:12px;padding:0 11px;" data-act="campus-sync-tt">${ic('rotate', 'ic-sm')}刷新课表</button>
+      </div>
+    </div>`;
+
+    if (!tt) {
+      return toolbar + `<div class="campus-notice"><b>暂未拉取本学期课表</b>点击「刷新课表」同步最新课程与教学周安排（支持切换历史学年学期）。</div>`;
+    }
+    const entries = Array.isArray(tt.entries) ? tt.entries : [];
+    const activeEntries = entries.filter(en => campus.isActiveInWeek(en.weekSpec, wk));
+    let bodyHtml = '';
+
+    if (view === 'list') {
+      const list = Array.isArray(tt.courseList) ? tt.courseList : [];
+      bodyHtml = list.length > 0
+        ? list.map(c => `<div class="campus-exam-row"><div style="min-width:0;"><div style="font-weight:650;font-size:13.5px;color:var(--ink);">${esc(c.name)}</div><div style="font-size:12px;color:var(--ink2);margin-top:2px;">${esc([c.teacher, c.prop, c.credit ? c.credit + '学分' : ''].filter(Boolean).join(' · '))}</div><div style="font-size:11.5px;color:var(--ink3);margin-top:2px;">${esc(c.timeSummary || '无固定排课时间（实践/网课）')}</div></div></div>`).join('')
+        : `<div class="campus-notice">当前学期课程清单为空</div>`;
+    } else if (view === 'day') {
+      const dIdx = rt.campus.ttDayIdx !== undefined ? rt.campus.ttDayIdx : todayIdx;
+      const dayTabs = `<div class="chip-row">${campus.WEEKDAYS.map((lbl, i) => `<button class="chip ${i === dIdx ? 'on' : ''}" style="height:28px;font-size:12px;padding:0 10px;" data-act="tt-set-day" data-val="${i}">${lbl}</button>`).join('')}</div>`;
+      const dayItems = activeEntries.filter(en => en.dayIdx === dIdx).sort((a, b) => a.periodIdx - b.periodIdx);
+      bodyHtml = dayTabs + (dayItems.length > 0
+        ? dayItems.map(en => {
+            const p = campus.PERIOD_SLOTS[en.periodIdx] || { label: '', start: '' };
+            return `<div class="tt-day-card"><div class="tt-day-time">${esc(p.label)}<div style="color:var(--ink3);font-weight:500;">${esc(p.start)}</div></div><div style="min-width:0;"><div style="font-weight:700;font-size:13.5px;color:var(--ink);">${esc(en.title)}</div><div style="font-size:12px;color:var(--ink2);margin-top:2px;">${esc([en.location, en.teacher, en.weekSpec].filter(Boolean).join(' · '))}</div></div></div>`;
+          }).join('')
+        : `<div class="campus-notice">第 ${wk} 周 ${campus.WEEKDAYS[dIdx]} 暂无排课</div>`);
+    } else {
+      const headRow = `<tr><th class="tt-period-col">节次</th>${campus.WEEKDAYS.map((lbl, i) => `<th class="${i === todayIdx ? 'is-today' : ''}">${lbl}</th>`).join('')}</tr>`;
+      const bodyRows = campus.PERIOD_SLOTS.map(slot => {
+        const tds = campus.WEEKDAYS.map((_, d) => {
+          const cellItems = activeEntries.filter(en => en.dayIdx === d && en.periodIdx === slot.idx);
+          const cards = cellItems.map(en => {
+            const ei = entries.indexOf(en);
+            return `<button class="tt-cell-card tt-tone-${courseToneIdx(en.title)}" data-act="tt-pick-entry" data-val="${ei}"><b>${esc(en.title)}</b><div>${esc(en.location)}</div><div style="opacity:.82;">${esc(en.teacher)}</div></button>`;
+          }).join('');
+          return `<td>${cards}</td>`;
+        }).join('');
+        return `<tr><td class="tt-period-col"><strong>${esc(slot.label)}</strong><small>${esc(slot.start)}</small></td>${tds}</tr>`;
+      }).join('');
+      bodyHtml = `<div class="tt-scroll"><table class="tt-grid"><thead>${headRow}</thead><tbody>${bodyRows}</tbody></table></div>`;
+    }
+
+    const sel = rt.campus.ttSelectedEntry;
+    const detailHtml = sel ? `<div class="tt-detail-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;"><strong style="color:var(--ink);font-size:13.5px;">${esc(sel.title)}</strong><button class="modal-close" style="width:24px;height:24px;" data-act="tt-close-detail">✕</button></div>
+      <div>地点：${esc(sel.location || '待定')} · 教师：${esc(sel.teacher || '未知')}</div>
+      <div>周次：${esc(sel.weekSpec || '全周')}${sel.extra ? ' · ' + esc(sel.extra) : ''}</div>
+    </div>` : '';
+
+    return toolbar + bodyHtml + detailHtml + `<div style="font-size:11.5px;color:var(--ink3);">本学期第 ${wk} 周活跃课块：${activeEntries.length} 节 · 上次同步：${esc(fmtSyncTime(tt.fetchedAt))}</div>`;
+  }
+
+  function renderCampusTabRooms() {
+    const fm = rt.campus.roomFormMeta;
+    const res = rt.campus.roomResult;
+    const pFilter = rt.campus.roomPeriodFilter || 'all';
+    const curP = campus.getCurrentPeriodIndex();
+
+    const controlsHtml = fm && fm.selects.length > 0
+      ? `<div class="room-filter-grid">
+          ${fm.selects.map(s => `<div class="bs-field" style="margin-bottom:0;">
+            <label for="rf-${esc(s.name)}">${esc(({ area: '教学区', building: '教学楼', room: '教室', week: '周次', weekday: '星期' })[s.role] || s.name)}</label>
+            <select id="rf-${esc(s.name)}" class="bs-input room-sel" data-name="${esc(s.name)}" data-role="${esc(s.role)}">
+              ${s.options.map(o => `<option value="${esc(o.value)}" ${String(rt.campus.roomSelections[s.name] !== undefined ? rt.campus.roomSelections[s.name] : s.value) === String(o.value) ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
+            </select>
+          </div>`).join('')}
+        </div>`
+      : `<div class="campus-notice"><b>尚未加载教务实时查询表单</b>点击下方「初始化表单」直连教务在线获取最新教学楼与教室列表。</div>`;
+
+    const periodChips = `<div class="chip-row" style="margin-bottom:0;">
+      <button class="chip ${pFilter === 'all' ? 'on' : ''}" style="height:28px;font-size:11.5px;padding:0 10px;" data-act="room-period-filter" data-val="all">全天</button>
+      <button class="chip ${pFilter === 'now' ? 'on-teal' : ''}" style="height:28px;font-size:11.5px;padding:0 10px;" data-act="room-period-filter" data-val="now">当前时段(${esc(campus.PERIOD_SLOTS[curP].label)})</button>
+      ${campus.PERIOD_SLOTS.map(s => `<button class="chip ${pFilter === String(s.idx) ? 'on' : ''}" style="height:28px;font-size:11.5px;padding:0 9px;" data-act="room-period-filter" data-val="${s.idx}">${esc(s.label)}</button>`).join('')}
+    </div>`;
+
+    let resultHtml = '';
+    if (res) {
+      const targetIdx = pFilter === 'now' ? curP : (pFilter === 'all' ? -1 : parseInt(pFilter, 10));
+      let rooms = (res.rooms || []).slice();
+      if (targetIdx >= 0) {
+        rooms.sort((a, b) => {
+          const af = a.slots[targetIdx] && a.slots[targetIdx].free ? 0 : 1;
+          const bf = b.slots[targetIdx] && b.slots[targetIdx].free ? 0 : 1;
+          return af - bf;
+        });
+      }
+      const roomCards = rooms.map(rm => {
+        const isFreeTarget = targetIdx >= 0 ? !!(rm.slots[targetIdx] && rm.slots[targetIdx].free) : rm.allFree;
+        return `<div class="room-card ${isFreeTarget ? 'is-free' : ''}">
+          <div class="room-card-hd"><strong style="font-size:13.5px;color:var(--ink);">${esc(rm.name)}</strong><span class="badge ${isFreeTarget ? 'b-diel' : 'b-kind'}">${isFreeTarget ? '空闲' : '部分占用'}</span></div>
+          <div class="room-slots">${rm.slots.map(sl => `<div class="room-slot ${sl.free ? 'free' : 'busy'}"><div>${esc(sl.period)}</div><div>${esc(sl.free ? '空' : sl.detail.slice(0, 8))}</div></div>`).join('')}</div>
+        </div>`;
+      }).join('');
+      const rawHtml = res.rawTableHtml ? `<details class="hidden-courses-box"><summary><span>查看教务系统原始占用表格（兜底核对）</span>${ic('chevDown', 'ic-sm')}</summary><div class="room-raw-table" style="padding:10px;">${res.rawTableHtml}</div></details>` : '';
+      resultHtml = `<div style="font-size:12px;color:var(--ink2);">实时获取时间：<strong>${esc(fmtSyncTime(res.fetchedAt))}</strong> · 耗时 ${res.elapsedMs || 0}ms · 共 ${rooms.length} 间</div>` + (roomCards || `<div class="campus-notice">未能结构化解析教室矩阵，请展开下方教务原始表格核对。</div>`) + rawHtml;
+    }
+
+    return `
+      <div class="campus-toolbar">
+        <span class="campus-live-tag">● 教务直连实时数据 · 无本地缓存</span>
+        <div style="display:flex;gap:6px;">
+          <button class="btn-soft" style="height:30px;font-size:12px;" data-act="campus-init-rooms">${fm ? '重载选项' : '初始化表单'}</button>
+          <button class="btn-primary" style="height:30px;font-size:12px;padding:0 12px;" data-act="campus-query-rooms">${ic('search', 'ic-sm')}实时查询</button>
+        </div>
+      </div>
+      ${controlsHtml}
+      ${periodChips}
+      ${resultHtml}`;
+  }
+
+  function renderCampusTabEva() {
+    const plan = rt.campus.evaPlan || [];
+    const ratios = campus.computePlanRatios(plan);
+    const pendingCount = plan.filter(x => x.status !== 'done' && x.evaUrl).length;
+    const tierLabels = [['excellent', '优', 'on-exc'], ['good', '良', 'on-good'], ['mid', '中', 'on-mid'], ['poor', '差', 'on-poor']];
+    const tierChipMap = { excellent: ['green', '优'], good: ['indigo', '良'], mid: ['amber', '中'], poor: ['red', '差'] };
+    const defaultMix = campus.getInnerMix('excellent', 13);
+
+    const ratioCard = plan.length > 0 ? `<div class="eva-ratio-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+        <div style="font-size:13px;font-weight:700;color:var(--ink);">单科防全优校验 · 全部合规</div>
+        <span class="v2-chip green">拟评「优」${ratios.excellent}/${ratios.total} 科 · 每科均非全同/全优</span>
+      </div>
+      <div class="eva-bar" title="默认单科 13 项分布：11 优 + 2 良">
+        <i class="seg-exc" style="width:${(defaultMix.exc / defaultMix.total * 100).toFixed(1)}%"></i>
+        <i class="seg-good" style="width:${(defaultMix.good / defaultMix.total * 100).toFixed(1)}%"></i>
+      </div>
+      <div style="font-size:12px;color:var(--ink2);line-height:1.55;">
+        默认全部待评课程最终拟评档位为「优」，每科内部 13 项指标按「<strong>${esc(defaultMix.label)}</strong>」自动分布以规避教务系统“不能全选优秀/全同”校验。可逐科自由切换优/良/中/差，提交前仍透传隐藏域并弹出不可逆二次确认。
+      </div>
+    </div>` : '';
+
+    const itemsHtml = plan.map((it, idx) => {
+      const done = it.status === 'done';
+      const mix = campus.getInnerMix(it.tier || 'excellent', 13);
+      const tc = tierChipMap[it.tier || 'excellent'] || tierChipMap.excellent;
+      return `<div class="eva-item-card ${done ? 'is-done' : ''}">
+        <div class="eva-item-hd">
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap;">
+              <span style="font-weight:650;font-size:13.5px;color:var(--ink);">${esc(it.courseName)}</span>
+              <span class="v2-chip ${tc[0]}" style="height:21px;font-size:11px;">最终拟评：${tc[1]}</span>
+            </div>
+            <div style="font-size:12px;color:var(--ink2);margin-top:3px;">教师：${esc(it.teacher)} · 科内 13 项：${esc(mix.label)}（${esc(mix.scoreHint)}）${it.submitMsg ? ` · <strong style="color:${done ? 'var(--green)' : 'var(--red)'};">${esc(it.submitMsg)}</strong>` : ''}</div>
+          </div>
+          ${done ? `<span class="badge b-diel">已评估</span>` : `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <div class="tier-seg eva-tier-seg">${tierLabels.map(([tv, tl, tcls]) => `<button class="${(it.tier || 'excellent') === tv ? tcls : ''}" data-act="eva-set-tier" data-idx="${idx}" data-val="${tv}">${tl}</button>`).join('')}</div>
+            <button class="btn-soft" style="height:28px;font-size:11.5px;padding:0 9px;" data-act="eva-submit-one" data-idx="${idx}" ${it.evaUrl ? '' : 'disabled'}>提交</button>
+          </div>`}
+        </div>
+        <div class="eva-inner-bar">
+          ${mix.exc ? `<i class="seg-exc" style="width:${(mix.exc / mix.total * 100).toFixed(1)}%"></i>` : ''}
+          ${mix.good ? `<i class="seg-good" style="width:${(mix.good / mix.total * 100).toFixed(1)}%"></i>` : ''}
+          ${mix.mid ? `<i class="seg-mid" style="width:${(mix.mid / mix.total * 100).toFixed(1)}%"></i>` : ''}
+          ${mix.poor ? `<i class="seg-poor" style="width:${(mix.poor / mix.total * 100).toFixed(1)}%"></i>` : ''}
+        </div>
+        ${!done ? `<details style="margin-top:7px;"><summary style="font-size:11.5px;color:var(--ink3);cursor:pointer;">预览/修改自动填充的 4 段文字评语</summary>
+          <div style="margin-top:7px;display:flex;flex-direction:column;gap:6px;">
+            ${['值得肯定之处', '应该改进之处', '教材及参考书建议', '其他建议'].map((lbl, ci) => `<label style="font-size:11px;color:var(--ink2);">${lbl}<textarea class="code-area eva-comment-ta" data-idx="${idx}" data-ci="${ci}" style="height:50px;margin-top:2px;">${esc((it.comments && it.comments[ci]) || '')}</textarea></label>`).join('')}
+          </div>
+        </details>` : ''}
+      </div>`;
+    }).join('');
+
+    return `
+      <div class="campus-toolbar">
+        <span style="font-size:12px;">每科默认拟评「优」，科内 11 优 + 2 良防全优；提交前必经本人二次确认。</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn-soft" style="height:30px;font-size:12px;" data-act="campus-sync-eva">${ic('rotate', 'ic-sm')}刷新列表</button>
+          ${pendingCount > 0 ? `<button class="btn-soft" style="height:30px;font-size:12px;" data-act="eva-set-all-exc">全部设为优</button>
+          <button class="btn-soft" style="height:30px;font-size:12px;" data-act="eva-auto-quota">25/50/25 参考</button>
+          <button class="btn-primary" style="height:30px;font-size:12px;padding:0 12px;" data-act="eva-submit-all">确认提交全部 (${pendingCount}门)</button>` : ''}
+        </div>
+      </div>
+      ${ratioCard}
+      ${plan.length > 0 ? itemsHtml : `<div class="campus-notice"><b>暂未拉取待评课程</b>点击「刷新列表」读取本学期教学评价任务。</div>`}`;
+  }
+
+  // ===== Serenty 2.0: Standalone Portal, 3D Model Stage, Campus Space & Focus Orbit =====
+  function getPortalGreeting() {
+    const h = new Date().getHours();
+    const hello = h < 5 ? '夜深了' : (h < 11 ? '早上好' : (h < 14 ? '中午好' : (h < 18 ? '下午好' : '晚上好')));
+    if (!isHrbustMode()) {
+      const tag = (rt.prefs.schoolName || '').trim() || '离线就绪';
+      return `${hello} · ${tag}`;
+    }
+    const wk = rt.campus.currentWeek ? `第 ${rt.campus.currentWeek} 周` : '离线就绪';
+    return `${hello} · ${wk}`;
+  }
+
+  function getVisibleCourses() {
+    const hiddenSet = new Set(Array.isArray(rt.prefs.hiddenBuiltinIds) ? rt.prefs.hiddenBuiltinIds : []);
+    const deletedSet = new Set(Array.isArray(rt.prefs.deletedBuiltinIds) ? rt.prefs.deletedBuiltinIds : []);
+    return (rt.coursesList || []).filter(c => !(c.isBuiltin && (hiddenSet.has(c.courseId) || deletedSet.has(c.courseId))));
+  }
+
+  function getTotalCourseQuestionCount() {
+    return getVisibleCourses().reduce((acc, c) => acc + (Number(c.totalCount || c.questionCount) || 0), 0);
+  }
+
+  function getNextExamSummaryText() {
+    const pool = getVisibleCourses().map(c => ({ title: c.title, info: getCourseExamInfo(c.courseId) }))
+      .concat((rt.prefs.customExams || []).map(ex => ({ title: ex.title, info: ex })))
+      .map(x => ({ title: x.title, disp: formatExamDisplay(x.info) }))
+      .filter(x => x.disp && x.disp.daysLeft >= 0)
+      .sort((a, b) => a.disp.daysLeft - b.disp.daysLeft);
+    if (pool.length === 0) return isHrbustMode() ? '支持周课表、排考与实时空教室' : '支持 .ics 课表导入与自定义考试倒计时';
+    const next = pool[0];
+    return `最近排考：《${next.title}》${next.disp.countdownText}`;
+  }
+
+  function scoreCourseMatch(c, rawQ) {
+    const q = String(rawQ || '').trim().toLowerCase();
+    if (!q) return 0;
+    const core = q.replace(/(?:请|帮我|我想|我要|进入|打开|去刷|去|刷题|题库|练习|课程|复习|一下|的|吧|啊)/g, '').trim();
+    const tLow = String(c.title || '').toLowerCase();
+    const idLow = String(c.courseId || '').toLowerCase();
+    let score = 0;
+    if (core) {
+      if (tLow === core) score += 160;
+      else if (tLow.includes(core)) score += 120;
+      if (idLow === core || idLow.includes(core)) score += 80;
+      // Bigram overlap for partial fuzzy titles like "高压" matching "高电压绝缘技术"
+      const chars = Array.from(core);
+      let seqIdx = -1, seqHit = 0;
+      for (let i = 0; i < chars.length; i++) {
+        const pos = tLow.indexOf(chars[i], seqIdx + 1);
+        if (pos >= 0) { seqHit++; seqIdx = pos; }
+      }
+      if (chars.length >= 2 && seqHit === chars.length) score += 95;
+      else if (chars.length >= 2 && seqHit >= 2) score += Math.round((seqHit / chars.length) * 55);
+      // Explicit short aliases
+      if (/高压/.test(core) && /高电压/.test(tLow)) score += 110;
+      if (/电力/.test(core) && /电力/.test(tLow)) score += 105;
+      if (/材料/.test(core) && /材料/.test(tLow)) score += 105;
+    } else if (/题|刷|复习|错题/.test(q)) {
+      score = (rt.course && rt.course.courseMeta.courseId === c.courseId) ? 35 : 15;
+    }
+    return score;
+  }
+
+  function parsePortalIntent(raw) {
+    const q = String(raw || '').trim();
+    const hrbust = isHrbustMode();
+    const spaceName = getCampusSpaceTitle();
+    const tags = [];
+    if (hrbust && /东区/.test(q)) tags.push('东区');
+    if (hrbust && /西区/.test(q)) tags.push('西区');
+    if (hrbust && /现在|此刻|空教室|教室|自习/.test(q)) tags.push('空教室');
+    if (/课表|下周|今天|周|ics/i.test(q)) tags.push('课表');
+    if (/考|排考|倒计时|计划|日程/.test(q)) tags.push('考试日程');
+    if (hrbust && /评教|评价/.test(q)) tags.push('评教');
+
+    const visibleCourses = getVisibleCourses();
+    const isCampusOnlyQuery = /(?:教室|空教室|东区|西区|自习|课表|评教|评价|排考|考场|倒计时)/.test(q) && !/(?:题|刷|复习|错题|高压|电力|材料)/.test(q);
+    const scoredCourses = (q && !isCampusOnlyQuery)
+      ? visibleCourses.map(c => ({ c, s: scoreCourseMatch(c, q) })).filter(x => x.s > 0).sort((a, b) => b.s - a.s)
+      : [];
+    if (scoredCourses.length > 0) tags.push('刷题空间');
+
+    const items = [];
+    // Push top matched courses FIRST when the query clearly targets a course name
+    const topCourseScore = scoredCourses[0] ? scoredCourses[0].s : 0;
+    const pushCourses = () => {
+      scoredCourses.slice(0, 3).forEach(({ c }) => {
+        items.push({
+          ico: 'book', title: `进入《${c.title}》刷题`, sub: `独立专业刷题空间 · 共 ${c.questionCount} 题`, tag: '进入刷题',
+          action: { space: 'study', courseId: c.courseId }
+        });
+      });
+    };
+
+    if (topCourseScore >= 80) pushCourses();
+
+    if (hrbust && /教室|东区|西区|自习/.test(q)) {
+      const areaLabel = /东区/.test(q) ? '东区' : (/西区/.test(q) ? '西区' : '全部校区');
+      items.push({
+        ico: 'door', title: `实时查询${areaLabel}空教室`, sub: `${spaceName} · 直连教务零本地缓存`, tag: '进入教务',
+        action: { space: 'campus', tab: 'rooms' }
+      });
+    }
+    if (/考|排考|倒计时|计划|日程/.test(q)) {
+      items.push({
+        ico: 'clock', title: '查看考试日程与复习计划', sub: getNextExamSummaryText(), tag: spaceName,
+        action: { space: 'campus', tab: 'exams' }
+      });
+    }
+    if (/课表|下周|今天|周|ics/i.test(q)) {
+      items.push({
+        ico: 'calendar', title: hrbust ? `打开第 ${rt.campus.currentWeek || 17} 周课表` : '打开周课表与 .ics 导入',
+        sub: hrbust ? `${spaceName} · 自动区分单双周` : `${spaceName} · 支持手动排课与 .ics`,
+        tag: spaceName,
+        action: { space: 'campus', tab: 'timetable' }
+      });
+    }
+    if (hrbust && /评教|评价/.test(q)) {
+      items.push({
+        ico: 'shield', title: '打开教学评价助手', sub: '默认全科拟评「优」，科内 11 优 2 良防全优', tag: '进入教务',
+        action: { space: 'campus', tab: 'eva' }
+      });
+    }
+
+    if (topCourseScore < 80) pushCourses();
+
+    // P0-3: Cross-course question search across ALL visible courses
+    if (q.length >= 2) {
+      const qHits = [];
+      const curCid = rt.course && rt.course.courseMeta.courseId;
+      const cacheEntries = Array.from(rt.courseSearchCache.entries());
+      cacheEntries.sort((a, b) => (a[0] === curCid ? -1 : (b[0] === curCid ? 1 : 0)));
+      cacheEntries.forEach(([cid, entry]) => {
+        if (!entry || !entry.idx) return;
+        const hit = engine.globalSearch(entry.idx, cid === curCid ? rt.progress : null, q, 2);
+        if (hit && Array.isArray(hit.questions)) {
+          hit.questions.slice(0, 2).forEach(hq => {
+            qHits.push({ cid, title: entry.title, hq });
+          });
+        }
+      });
+      qHits.slice(0, 4).forEach(x => {
+        items.push({
+          ico: 'search',
+          title: strip(x.hq.snippet || x.hq.stem || '').slice(0, 34),
+          sub: `《${x.title}》· 直达原题`,
+          tag: '跳转原题',
+          action: { space: 'study', courseId: x.cid, jumpQid: x.hq.id }
+        });
+      });
+      if (qHits.length > 0 && !tags.includes('跨课搜题')) tags.push('跨课搜题');
+    }
+
+    if (items.length === 0) {
+      if (hrbust) {
+        items.push(
+          { ico: 'calendar', title: `打开第 ${rt.campus.currentWeek || 17} 周课表`, sub: `${spaceName} · 单双周过滤`, tag: spaceName, action: { space: 'campus', tab: 'timetable' } },
+          { ico: 'door', title: '实时查询此刻空教室', sub: `${spaceName} · 零本地缓存`, tag: spaceName, action: { space: 'campus', tab: 'rooms' } }
+        );
+      } else {
+        items.push(
+          { ico: 'clock', title: '查看考试日程与复习计划', sub: getNextExamSummaryText(), tag: spaceName, action: { space: 'campus', tab: 'exams' } },
+          { ico: 'calendar', title: '管理周课表（支持 .ics 导入）', sub: `${spaceName} · 离线本地保存`, tag: spaceName, action: { space: 'campus', tab: 'timetable' } }
+        );
+      }
+      items.push({
+        ico: 'book',
+        title: visibleCourses.length > 0 ? '进入专业课独立刷题空间' : '导入新专业课题库包',
+        sub: visibleCourses.length > 0 ? `${visibleCourses.length} 门课程严格隔离 · 共 ${getTotalCourseQuestionCount()} 题` : '支持 *.course.json 与 AI 一键提示词',
+        tag: '刷题空间',
+        action: { space: 'study' }
+      });
+    }
+
+    return { tags, items: items.slice(0, 5) };
+  }
+
+  async function executePortalCommand(idx) {
+    const p = parsePortalIntent(rt.portalQuery);
+    const items = p.items || [];
+    if (items.length === 0) return false;
+    const safeIdx = Math.max(0, Math.min(items.length - 1, Number(idx) || 0));
+    const item = items[safeIdx];
+    if (!item || !item.action) return false;
+    rt.portalExpanded = false;
+    rt.portalActiveIdx = 0;
+    if (item.action.courseId && (!rt.course || rt.course.courseMeta.courseId !== item.action.courseId)) {
+      await activateCourse(item.action.courseId, false);
+    }
+    if (item.action.space === 'study' && item.action.jumpQid && rt.idx) {
+      const q = rt.idx.qMap.get(item.action.jumpQid);
+      if (q) {
+        rt.tab = rt.idx.kindToTab.get(q.kind) || (rt.idx.tabs[0] && rt.idx.tabs[0].id) || 'exam';
+        rt.groupFilter = 'all'; rt.sourceFilter = 'all'; rt.topicFilter = 'all'; rt.onlyUnseen = false; rt.onlyStarred = false;
+        const ids = getFilteredIds();
+        const qIdx = ids.indexOf(q.id);
+        if (qIdx >= 0) { rt.focusIdx[rt.tab] = qIdx; rt.listPage = Math.floor(qIdx / rt.LIST_PAGE_SIZE); }
+      }
+    }
+    enterSpace(item.action.space, { tab: item.action.tab });
+    return true;
+  }
+
+  function refreshPortalStatusOnly() {
+    const chip = document.getElementById('portal-campus-chip');
+    if (chip) {
+      const hrbust = isHrbustMode();
+      const cls = !hrbust ? 'indigo' : (rt.campusTask ? 'amber' : (rt.campus.loggedIn ? 'green' : ''));
+      const txt = !hrbust
+        ? `${(rt.prefs.schoolName || '').trim() || '通用高校'} · 离线就绪`
+        : (!campus.isSupported()
+          ? '离线工作台 · PWA 模式'
+          : (rt.campus.loggedIn ? `第 ${rt.campus.currentWeek || 17} 周 · 教务在线` : `第 ${rt.campus.currentWeek || 17} 周 · 未登录教务`));
+      chip.className = 'v2-chip portal-status-chip ' + cls;
+      chip.innerHTML = `<span class="live-dot" style="background:${!hrbust ? 'var(--indigo)' : (rt.campus.loggedIn ? 'var(--green)' : (rt.campusTask ? 'var(--amber)' : 'var(--ink3)'))};"></span>${esc(txt)}`;
+    }
+    const examMeta = document.getElementById('portal-campus-meta');
+    if (examMeta) examMeta.textContent = getNextExamSummaryText();
+  }
+
+  function renderPortalView(introScatter) {
+    const el = document.getElementById('portal-view');
+    if (!el) return;
+    const hrbust = isHrbustMode();
+    const spaceName = getCampusSpaceTitle();
+    const isCamPinned = rt.prefs.startupSpace === 'campus';
+    const isStuPinned = rt.prefs.startupSpace === 'study';
+    const isDark = rt.prefs.theme === 'dark';
+    const visibleCourses = getVisibleCourses();
+    const totalQ = getTotalCourseQuestionCount();
+    const dueCount = (rt.idx && rt.progress && typeof engine.getDueReviewIds === 'function')
+      ? engine.getDueReviewIds(rt.idx, rt.progress).length
+      : 0;
+    const dailyTgt = rt.course ? computeDailyStudyTarget(rt.course.courseMeta.courseId, rt.course, rt.progress) : null;
+    const statusCls = !hrbust ? 'indigo' : (rt.campusTask ? 'amber' : (rt.campus.loggedIn ? 'green' : ''));
+    const statusTxt = !hrbust
+      ? `${(rt.prefs.schoolName || '').trim() || '通用高校'} · 离线就绪`
+      : (!campus.isSupported()
+        ? '离线工作台 · 浏览器模式'
+        : (rt.campus.loggedIn ? `第 ${rt.campus.currentWeek || 17} 周 · 教务在线` : `第 ${rt.campus.currentWeek || 17} 周 · 待登录`));
+    const p = parsePortalIntent(rt.portalQuery);
+    const hasQuery = rt.portalQuery.trim().length > 0;
+    rt.portalActiveIdx = Math.min(rt.portalActiveIdx || 0, Math.max(0, p.items.length - 1));
+
+    const firstCourse = visibleCourses[0];
+    const shortCourseLbl = firstCourse
+      ? (firstCourse.title.includes('高电压') ? '高压' : (firstCourse.title.length <= 4 ? firstCourse.title : firstCourse.title.slice(0, 4)))
+      : '';
+    const intentPills = hrbust
+      ? [
+          `<button class="intent-pill" data-act="portal-demo-prompt" data-val="查东区空教室">${ic('door', 'ic-sm')}查东区空教室</button>`,
+          `<button class="intent-pill" data-act="portal-demo-prompt" data-val="看排考倒计时">${ic('clock', 'ic-sm')}看排考倒计时</button>`,
+          firstCourse
+            ? `<button class="intent-pill" data-act="portal-demo-prompt" data-val="进入${esc(firstCourse.title)}题库">${ic('book', 'ic-sm')}进入${esc(shortCourseLbl)}题库</button>`
+            : `<button class="intent-pill" data-act="open-bookshelf-prompt">${ic('sparkles', 'ic-sm')}AI 导入题库</button>`
+        ].join('')
+      : [
+          `<button class="intent-pill" data-act="portal-demo-prompt" data-val="看考试日程与复习计划">${ic('clock', 'ic-sm')}看考试日程</button>`,
+          `<button class="intent-pill" data-act="portal-demo-prompt" data-val="打开周课表">${ic('calendar', 'ic-sm')}周课表与 .ics</button>`,
+          firstCourse
+            ? `<button class="intent-pill" data-act="portal-demo-prompt" data-val="进入${esc(firstCourse.title)}题库">${ic('book', 'ic-sm')}进入${esc(shortCourseLbl)}题库</button>`
+            : `<button class="intent-pill" data-act="open-bookshelf-prompt">${ic('sparkles', 'ic-sm')}AI 导入题库</button>`
+        ].join('');
+
+    const ephWarn = isEphemeralWebEnv() ? `<div class="ephemeral-warn-bar">
+      <span>当前为临时预览环境，刷题记录可能随关闭丢失；建议安装 APK 或添加到 iPhone 主屏以持久保存。</span>
+      <button class="ephemeral-warn-close" data-act="dismiss-ephemeral-warn" aria-label="忽略提示">✕</button>
+    </div>` : '';
+
+    const stageTitle = hrbust ? '哈尔滨理工大学 · 新主楼' : 'Serenty · 精密天球星仪';
+    const camLabels = hrbust ? ['斜仰视', '正立面', '鸟瞰'] : ['斜仰视', '赤道正视', '极轴俯视'];
+    const stageBadge = hrbust ? '测绘级激光点云 · 双击或按 Esc 收起全屏赏析' : '精密天球星仪点云 · 双击或按 Esc 收起全屏赏析';
+
+    el.innerHTML = `<div class="portal-upper">
+      <div class="portal-topbar">
+        <div class="portal-brand">
+          <div class="brand-tear-wrap" id="portal-brand-tear" data-jelly-logo="1" title="悬停或轻划体验相位撕裂 · 点击脉冲重组">
+            <canvas class="brand-tear-canvas" aria-label="Serenty"></canvas>
+          </div>
+        </div>
+        <div class="portal-tools">
+          <span id="portal-campus-chip" class="v2-chip portal-status-chip ${statusCls}" style="cursor:pointer;" data-open="settings-modal" title="点击切换哈理工/通用高校模式"><span class="live-dot" style="background:${!hrbust ? 'var(--indigo)' : (rt.campus.loggedIn ? 'var(--green)' : (rt.campusTask ? 'var(--amber)' : 'var(--ink3)'))};"></span>${esc(statusTxt)}</span>
+          <button class="v2-btn" id="portal-theme-btn" data-act="toggle-theme" title="切换日间/夜间主题">${ic(isDark ? 'sun' : 'moon', 'ic-sm')}<span class="tool-lbl">${isDark ? '日间' : '夜间'}</span></button>
+          <button class="v2-btn" data-act="open-focus" title="打开专注星仪番茄钟屏保">${ic('focus', 'ic-sm')}<span class="tool-lbl">专注</span></button>
+          <button class="v2-btn icon-only" data-open="settings-modal" title="设置与数据中心">${ic('settings', 'ic-sm')}</button>
+        </div>
+      </div>
+
+      <h1 class="portal-greeting">${esc(getPortalGreeting())}</h1>
+
+      ${ephWarn}
+
+      <div class="cmd-anchor">
+        <div class="cmd-capsule ${rt.portalExpanded ? 'is-expanded' : ''}" id="portal-capsule">
+          <form id="portal-cmd-form" class="cmd-row" novalidate>
+            <div class="cmd-orb">${astrolabeSvg(24, rt.portalExpanded ? 'spin-med' : '')}</div>
+            <input id="portal-cmd-input" class="cmd-input" type="search" enterkeyhint="go" value="${esc(rt.portalQuery)}" placeholder="${hrbust ? '查空教室、排考，或搜题跨课直达…' : '查考试日程、课表，或搜题跨课直达…'}" autocomplete="off" />
+            <button type="submit" class="cmd-go-btn" id="portal-cmd-go" ${hasQuery ? '' : 'hidden'}>前往 ↵</button>
+            <span class="cmd-kbd" id="portal-cmd-kbd" ${hasQuery ? 'hidden' : ''}>⌘K</span>
+          </form>
+          <div class="cmd-dropdown" id="portal-dropdown">
+            ${p.tags.length ? `<div class="cmd-tags-bar">${p.tags.map(t => `<span class="cmd-tag-pop">${esc(t)}</span>`).join('')}</div>` : ''}
+            <div class="cmd-result-list">${renderPortalResultItems(p.items)}</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="intent-row">${intentPills}</div>
+
+      <div class="portal-doors">
+        <div class="door-card ${isCamPinned ? 'is-default-pinned' : ''}" role="button" tabindex="0" data-act="enter-space" data-val="campus">
+          <div>
+            <div class="door-hd">
+              <div class="door-hd-left">
+                <div class="door-ico">${ic('campus', 'ic-lg')}</div>
+                <h2 class="door-title">${esc(spaceName)}</h2>
+              </div>
+              <button class="door-pin-btn ${isCamPinned ? 'pinned' : ''}" data-act="toggle-pin-space" data-val="campus" title="将${esc(spaceName)}设为打开软件的默认启动页">
+                ${ic('pin', 'ic-sm')}${isCamPinned ? '已固定启动' : '设为启动页'}
+              </button>
+            </div>
+            <p class="door-desc">${hrbust
+              ? '周课表、单双周过滤、排考倒计时、零缓存空教室雷达与评教（每科默认拟评「优」，科内 11 优 2 良防全优）。'
+              : '考试日程与复习计划、通用周课表（支持导入 .ics 或手动添加），全程离线保存不依赖特定学校。'}</p>
+          </div>
+          <div class="door-ft">
+            <span id="portal-campus-meta">${esc(getNextExamSummaryText())}</span>
+            <span class="door-enter">${hrbust ? '进入教务' : '进入控制台'} ${ic('arrowRight', 'ic-sm')}</span>
+          </div>
+        </div>
+
+        <div class="door-card is-study ${isStuPinned ? 'is-default-pinned' : ''}" role="button" tabindex="0" data-act="enter-space" data-val="study">
+          <div>
+            <div class="door-hd">
+              <div class="door-hd-left">
+                <div class="door-ico is-study">${ic('book', 'ic-lg')}</div>
+                <h2 class="door-title">专业刷题空间</h2>
+              </div>
+              <button class="door-pin-btn ${isStuPinned ? 'pinned' : ''}" data-act="toggle-pin-space" data-val="study" title="将专业刷题设为打开软件的默认启动页">
+                ${ic('pin', 'ic-sm')}${isStuPinned ? '已固定启动' : '设为启动页'}
+              </button>
+            </div>
+            <p class="door-desc">独立沉浸题库空间，课程严格隔离，含傻瓜三段式解析、模考、错题重测、热力图与双门槛彩蛋。</p>
+          </div>
+          <div class="door-ft">
+            <span>${visibleCourses.length} 门课程 · 共 ${totalQ} 题${dueCount > 0 ? ` · 到期 ${dueCount} 题` : (dailyTgt && dailyTgt.remaining > 0 ? ` · ${esc(dailyTgt.label)}` : '')}</span>
+            <span class="door-enter">进入刷题 ${ic('arrowRight', 'ic-sm')}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="hrbust-stage ${rt.portalStageFullscreen ? 'is-fullscreen' : ''}" id="hrbust-stage">
+      <div class="fs-top-badge">${esc(stageBadge)}</div>
+      <div class="hrbust-canvas-box">
+        <canvas id="hrbust-canvas" aria-label="${esc(stageTitle)}可交互3D粒子模型"></canvas>
+      </div>
+      <div class="stage-footer">
+        <div class="stage-hud-left">
+          <span class="hud-name">${esc(stageTitle)}</span>
+          <span class="hud-hint">拖拽 360° 旋转 · 滚轮缩放 · 双击全屏 · 点击波纹</span>
+        </div>
+        <div class="stage-hud-right" role="toolbar" aria-label="3D模型视角控制">
+          <button class="cam-btn ${rt.portalCamPreset === 'hero' ? 'active' : ''}" data-act="portal-cam" data-val="hero">${camLabels[0]}</button>
+          <button class="cam-btn ${rt.portalCamPreset === 'front' ? 'active' : ''}" data-act="portal-cam" data-val="front">${camLabels[1]}</button>
+          <button class="cam-btn ${rt.portalCamPreset === 'aerial' ? 'active' : ''}" data-act="portal-cam" data-val="aerial">${camLabels[2]}</button>
+          <span class="cam-sep"></span>
+          <button class="cam-btn ${rt.prefs.modelWireframe !== false ? 'active' : ''}" data-act="portal-wire">线框</button>
+          <button class="cam-btn" data-act="portal-reassemble">星尘重组</button>
+          <button class="cam-btn ${rt.portalStageFullscreen ? 'active' : ''}" data-act="portal-fullscreen">${rt.portalStageFullscreen ? '收起' : '全屏赏析'}</button>
+        </div>
+      </div>
+    </div>`;
+
+    const cmdInput = document.getElementById('portal-cmd-input');
+    if (cmdInput && UQ.typingTrail) UQ.typingTrail.attach(cmdInput);
+
+    if (portalBrandTear) { portalBrandTear.destroy(); portalBrandTear = null; }
+    const tearWrap = document.getElementById('portal-brand-tear');
+    if (tearWrap && UQ.particles && typeof UQ.particles.mountBrandTear === 'function') {
+      portalBrandTear = UQ.particles.mountBrandTear(tearWrap, { isHero: false, onTap: () => triggerHaptic('jelly') });
+    }
+
+    const cvEl = document.getElementById('hrbust-canvas');
+    if (cvEl && UQ.hrbustModel) {
+      UQ.hrbustModel.mount(cvEl, {
+        mode: hrbust ? 'hrbust' : 'astrolabe',
+        introScatter: !!introScatter,
+        isMobile: (window.innerWidth || 1024) < 768,
+        wireframe: rt.prefs.modelWireframe !== false,
+        fullscreen: rt.portalStageFullscreen,
+        preset: rt.portalCamPreset,
+        onToggleFullscreen: () => toggleStageFullscreen()
+      });
+    }
+  }
+
+  function renderPortalResultItems(items) {
+    const active = rt.portalActiveIdx || 0;
+    return (items || []).map((it, idx) => `<button class="cmd-res-item ${idx === active ? 'is-active' : ''}" data-act="portal-cmd-nav" data-idx="${idx}">
+      <div class="cmd-res-left">
+        <span class="cmd-res-ico">${ic(it.ico, 'ic-sm')}</span>
+        <div style="min-width:0;">
+          <div class="cmd-res-title">${esc(it.title)}</div>
+          <div class="cmd-res-sub">${esc(it.sub)}</div>
+        </div>
+      </div>
+      <span class="cmd-res-tag">${esc(it.tag)}</span>
+    </button>`).join('');
+  }
+
+  function updatePortalDropdown() {
+    const cap = document.getElementById('portal-capsule');
+    const dd = document.getElementById('portal-dropdown');
+    const goBtn = document.getElementById('portal-cmd-go');
+    const kbdEl = document.getElementById('portal-cmd-kbd');
+    const hasQuery = rt.portalQuery.trim().length > 0;
+    if (goBtn) goBtn.hidden = !hasQuery;
+    if (kbdEl) kbdEl.hidden = hasQuery;
+    if (!cap || !dd) return;
+    const p = parsePortalIntent(rt.portalQuery);
+    rt.portalActiveIdx = Math.max(0, Math.min(rt.portalActiveIdx || 0, Math.max(0, p.items.length - 1)));
+    cap.classList.toggle('is-expanded', rt.portalExpanded);
+    dd.innerHTML = `${p.tags.length ? `<div class="cmd-tags-bar">${p.tags.map(t => `<span class="cmd-tag-pop">${esc(t)}</span>`).join('')}</div>` : ''}
+      <div class="cmd-result-list">${renderPortalResultItems(p.items)}</div>`;
+  }
+
+  function runPortalTyping(txt) {
+    clearInterval(portalTypingTimer);
+    const inp = document.getElementById('portal-cmd-input');
+    rt.portalQuery = '';
+    rt.portalExpanded = false;
+    if (inp) inp.value = '';
+    updatePortalDropdown();
+    let i = 0;
+    portalTypingTimer = setInterval(() => {
+      const prev = rt.portalQuery;
+      i++;
+      rt.portalQuery = txt.slice(0, i);
+      const curInp = document.getElementById('portal-cmd-input');
+      if (curInp) {
+        curInp.value = rt.portalQuery;
+        if (UQ.typingTrail) UQ.typingTrail.pulse(curInp, prev, rt.portalQuery);
+      }
+      if (i >= txt.length) {
+        clearInterval(portalTypingTimer);
+        portalTypingTimer = null;
+        rt.portalExpanded = true;
+        updatePortalDropdown();
+      }
+    }, 46);
+  }
+
+  function toggleStageFullscreen(forceVal) {
+    const next = typeof forceVal === 'boolean' ? forceVal : !rt.portalStageFullscreen;
+    rt.portalStageFullscreen = next;
+    const stage = document.getElementById('hrbust-stage');
+    if (stage) stage.classList.toggle('is-fullscreen', next);
+    const fsBtn = document.querySelector('[data-act="portal-fullscreen"]');
+    if (fsBtn) { fsBtn.classList.toggle('active', next); fsBtn.textContent = next ? '收起' : '全屏赏析'; }
+    if (UQ.hrbustModel) UQ.hrbustModel.setFullscreen(next);
+  }
+
+  function renderGenericTabTimetable() {
+    const wk = rt.campus.ttWeek || 1;
+    const view = rt.campus.ttView || (window.innerWidth < 680 ? 'day' : 'grid');
+    const todayIdx = (new Date().getDay() + 6) % 7;
+    const entries = Array.isArray(rt.prefs.customTimetable) ? rt.prefs.customTimetable : [];
+    const activeEntries = entries.filter(en => campus.isActiveInWeek(en.weeks || en.weekSpec || '1-16周', wk));
+
+    const toolbar = `<div class="campus-toolbar">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="-1">‹</button>
+        <strong style="font-size:12.5px;min-width:68px;text-align:center;display:inline-flex;align-items:center;justify-content:center;gap:2px;">第 ${renderOdometer(wk, 2)} 周</strong>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="1">›</button>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 9px;" data-act="tt-week-now">第1周</button>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <div class="tier-seg">
+          <button class="${view === 'grid' ? 'on' : ''}" data-act="tt-set-view" data-val="grid">周网格</button>
+          <button class="${view === 'day' ? 'on' : ''}" data-act="tt-set-view" data-val="day">按天</button>
+          <button class="${view === 'list' ? 'on' : ''}" data-act="tt-set-view" data-val="list">清单</button>
+        </div>
+        <button class="btn-soft" style="height:30px;font-size:12px;" data-act="trigger-import-ics">${ic('upload', 'ic-sm')}导入 .ics</button>
+        <button class="btn-primary" style="height:30px;font-size:12px;padding:0 11px;" data-act="toggle-add-course-form">${ic('plus', 'ic-sm')}${rt.campusAddCourseOpen ? '收起' : '添加课程'}</button>
+      </div>
+    </div>`;
+
+    const addForm = rt.campusAddCourseOpen ? `<div class="generic-form-card">
+      <div class="generic-form-grid">
+        <div><label class="filter-dim-label" style="margin-top:0;">课程名称</label><input id="gen-tt-name" class="bs-input" type="text" placeholder="如：高等数学" /></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">教室地点（选填）</label><input id="gen-tt-loc" class="bs-input" type="text" placeholder="如：教三-201" /></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">星期</label><select id="gen-tt-day" class="bs-input">${campus.WEEKDAYS.map((l, i) => `<option value="${i}">${l}</option>`).join('')}</select></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">节次</label><select id="gen-tt-period" class="bs-input">${campus.PERIOD_SLOTS.map((s, i) => `<option value="${i}">${s.label} (${s.start})</option>`).join('')}</select></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">任课教师（选填）</label><input id="gen-tt-teacher" class="bs-input" type="text" placeholder="如：李老师" /></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">周次范围</label><input id="gen-tt-weeks" class="bs-input" type="text" value="1-16周" placeholder="如：1-16周 / 1-15单周" /></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+        <button class="btn-soft" style="height:32px;font-size:12px;" data-act="toggle-add-course-form">取消</button>
+        <button class="btn-primary" style="height:32px;font-size:12px;padding:0 14px;" data-act="save-custom-course">保存课程</button>
+      </div>
+    </div>` : '';
+
+    if (entries.length === 0) {
+      return toolbar + addForm + `<div class="campus-notice"><b>暂未添加个人课表</b>支持直接导入 WakeUp 课程表 / 苹果日历导出的标准 <code>.ics</code> 文件，或点击右上角「添加课程」手动录入，全部数据仅保存在本地。</div>`;
+    }
+
+    let bodyHtml = '';
+    if (view === 'list') {
+      bodyHtml = entries.map((en, idx) => `<div class="campus-exam-row">
+        <div style="min-width:0;">
+          <div style="font-weight:650;font-size:13.5px;color:var(--ink);">${esc(en.courseName || en.title)}</div>
+          <div style="font-size:12px;color:var(--ink2);margin-top:2px;">${esc([campus.WEEKDAYS[en.weekday] || '', (campus.PERIOD_SLOTS[en.periodIdx] || {}).label || '', en.location, en.teacher, en.weeks || '1-16周'].filter(Boolean).join(' · '))}</div>
+        </div>
+        <button class="btn-soft" style="height:26px;font-size:11.5px;color:var(--red);border-color:var(--red-line);" data-act="delete-custom-course" data-idx="${idx}">删除</button>
+      </div>`).join('');
+    } else if (view === 'day') {
+      const dIdx = rt.campus.ttDayIdx !== undefined ? rt.campus.ttDayIdx : todayIdx;
+      const dayTabs = `<div class="chip-row">${campus.WEEKDAYS.map((lbl, i) => `<button class="chip ${i === dIdx ? 'on' : ''}" style="height:28px;font-size:12px;padding:0 10px;" data-act="tt-set-day" data-val="${i}">${lbl}</button>`).join('')}</div>`;
+      const dayItems = activeEntries.filter(en => (en.weekday !== undefined ? en.weekday : en.dayIdx) === dIdx).sort((a, b) => a.periodIdx - b.periodIdx);
+      bodyHtml = dayTabs + (dayItems.length > 0
+        ? dayItems.map(en => {
+            const p = campus.PERIOD_SLOTS[en.periodIdx] || { label: '', start: '' };
+            const oi = entries.indexOf(en);
+            return `<div class="tt-day-card"><div class="tt-day-time">${esc(p.label)}<div style="color:var(--ink3);font-weight:500;">${esc(p.start)}</div></div><div style="flex:1;min-width:0;"><div style="font-weight:700;font-size:13.5px;color:var(--ink);">${esc(en.courseName || en.title)}</div><div style="font-size:12px;color:var(--ink2);margin-top:2px;">${esc([en.location, en.teacher, en.weeks || '1-16周'].filter(Boolean).join(' · '))}</div></div><button class="btn-soft" style="height:26px;font-size:11.5px;color:var(--red);border-color:var(--red-line);flex-shrink:0;" data-act="delete-custom-course" data-idx="${oi}">删</button></div>`;
+          }).join('')
+        : `<div class="campus-notice">第 ${wk} 周 ${campus.WEEKDAYS[dIdx]} 暂无排课</div>`);
+    } else {
+      const headRow = `<tr><th class="tt-period-col">节次</th>${campus.WEEKDAYS.map((lbl, i) => `<th class="${i === todayIdx ? 'is-today' : ''}">${lbl}</th>`).join('')}</tr>`;
+      const bodyRows = campus.PERIOD_SLOTS.map(slot => {
+        const tds = campus.WEEKDAYS.map((_, d) => {
+          const cellItems = activeEntries.filter(en => (en.weekday !== undefined ? en.weekday : en.dayIdx) === d && en.periodIdx === slot.idx);
+          const cards = cellItems.map(en => {
+            const ei = entries.indexOf(en);
+            const nm = en.courseName || en.title;
+            return `<button class="tt-cell-card tt-tone-${courseToneIdx(nm)}" data-act="tt-pick-custom-entry" data-val="${ei}"><b>${esc(nm)}</b><div>${esc(en.location || '')}</div><div style="opacity:.82;">${esc(en.teacher || '')}</div></button>`;
+          }).join('');
+          return `<td>${cards}</td>`;
+        }).join('');
+        return `<tr><td class="tt-period-col"><strong>${esc(slot.label)}</strong><small>${esc(slot.start)}</small></td>${tds}</tr>`;
+      }).join('');
+      bodyHtml = `<div class="tt-scroll"><table class="tt-grid"><thead>${headRow}</thead><tbody>${bodyRows}</tbody></table></div>`;
+    }
+
+    const sel = rt.campus.ttSelectedEntry;
+    const selIdx = sel && sel._custom ? sel._idx : -1;
+    const detailHtml = (sel && sel._custom) ? `<div class="tt-detail-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;"><strong style="color:var(--ink);font-size:13.5px;">${esc(sel.title)}</strong><div style="display:flex;gap:6px;"><button class="btn-soft" style="height:24px;font-size:11px;color:var(--red);border-color:var(--red-line);" data-act="delete-custom-course" data-idx="${selIdx}">删除</button><button class="modal-close" style="width:24px;height:24px;" data-act="tt-close-detail">✕</button></div></div>
+      <div>地点：${esc(sel.location || '待定')} · 教师：${esc(sel.teacher || '未知')} · 周次：${esc(sel.weekSpec || '1-16周')}</div>
+    </div>` : '';
+
+    return toolbar + addForm + bodyHtml + detailHtml + `<div style="font-size:11.5px;color:var(--ink3);display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;"><span>离线课表共 ${entries.length} 条 · 第 ${wk} 周活跃 ${activeEntries.length} 节</span><button style="color:var(--red);font-size:11.5px;" data-act="clear-custom-timetable">清空课表</button></div>`;
+  }
+
+  function renderGenericTabExams() {
+    const visibleCourses = getVisibleCourses();
+    const courseRows = visibleCourses.map(c => {
+      const info = getCourseExamInfo(c.courseId);
+      const disp = formatExamDisplay(info);
+      return {
+        isCourse: true,
+        courseId: c.courseId,
+        title: c.title,
+        info,
+        disp
+      };
+    }).filter(x => x.disp);
+
+    const customRows = (rt.prefs.customExams || []).map((ex, idx) => ({
+      isCourse: false,
+      customIdx: idx,
+      title: ex.title,
+      info: ex,
+      disp: formatExamDisplay(ex)
+    })).filter(x => x.disp);
+
+    const allRows = courseRows.concat(customRows).sort((a, b) => a.disp.daysLeft - b.disp.daysLeft);
+
+    const toolbar = `<div class="campus-toolbar">
+      <span>汇总题库排考与自定义考试日程（全程离线保存）</span>
+      <button class="btn-primary" style="height:30px;font-size:12px;padding:0 11px;" data-act="toggle-add-exam-form">${ic('plus', 'ic-sm')}${rt.campusAddExamOpen ? '收起' : '添加考试'}</button>
+    </div>`;
+
+    const addForm = rt.campusAddExamOpen ? `<div class="generic-form-card">
+      <div class="generic-form-grid">
+        <div><label class="filter-dim-label" style="margin-top:0;">考试科目</label><input id="gen-ex-title" class="bs-input" type="text" placeholder="如：概率论与数理统计" /></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">考场地点（选填）</label><input id="gen-ex-loc" class="bs-input" type="text" placeholder="如：一教-302" /></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">考试日期</label><input id="gen-ex-date" class="bs-input" type="date" /></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">开考时间（选填）</label><input id="gen-ex-time" class="bs-input" type="time" /></div>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+        <button class="btn-soft" style="height:32px;font-size:12px;" data-act="toggle-add-exam-form">取消</button>
+        <button class="btn-primary" style="height:32px;font-size:12px;padding:0 14px;" data-act="save-custom-exam">保存考试</button>
+      </div>
+    </div>` : '';
+
+    const listHtml = allRows.length > 0 ? allRows.map(x => {
+      const daily = (x.isCourse && rt.course && rt.course.courseMeta.courseId === x.courseId)
+        ? computeDailyStudyTarget(x.courseId, rt.course, rt.progress)
+        : null;
+      const dailyStr = (daily && daily.remaining > 0) ? ` · ${daily.label}` : '';
+      return `<div class="campus-exam-row ${x.disp.daysLeft < 0 ? 'is-past' : ''}">
+      <div style="min-width:0;">
+        <div style="font-weight:650;color:var(--ink);font-size:13.5px;">${esc(x.title)}${x.isCourse ? ' <span class="badge b-diel" style="font-size:10.5px;">题库</span>' : ''}</div>
+        <div style="font-size:12px;color:var(--ink2);margin-top:2px;">${esc(x.disp.rangeLabel)}${x.disp.locStr ? ' · ' + esc(x.disp.locStr) : ''}${esc(dailyStr)}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">
+        <span class="badge ${x.disp.daysLeft < 0 ? 'b-kind' : (x.disp.isSoon ? 'b-hot' : 'b-topic')}">${esc(x.disp.countdownText)}</span>
+        ${x.isCourse
+          ? `<button class="btn-soft" style="height:26px;font-size:11.5px;" data-act="switch-course-go-study" data-val="${esc(x.courseId)}">刷题</button>`
+          : `<button class="btn-soft" style="height:26px;font-size:11.5px;color:var(--red);border-color:var(--red-line);" data-act="delete-custom-exam" data-idx="${x.customIdx}">删</button>`}
+      </div>
+    </div>`;
+    }).join('') : `<div class="campus-notice"><b>暂未添加考试日程</b>点击「添加考试」录入任意科目的考试时间与地点，即可获得倒计时提醒。</div>`;
+
+    return toolbar + addForm + listHtml;
+  }
+
+  function renderCampusView() {
+    const host = document.getElementById('campus-view');
+    if (!host) return;
+    const hrbust = isHrbustMode();
+    const spaceName = getCampusSpaceTitle();
+    const supported = campus.isSupported();
+    const isCamPinned = rt.prefs.startupSpace === 'campus';
+
+    if (!hrbust) {
+      const gTabs = [
+        ['timetable', '周课表', 'calendar'],
+        ['exams', '考试安排', 'clock']
+      ];
+      let activeTab = rt.campus.activeTab;
+      if (activeTab !== 'timetable' && activeTab !== 'exams') {
+        activeTab = 'exams';
+        rt.campus.activeTab = 'exams';
+      }
+      const panelHtml = activeTab === 'timetable' ? renderGenericTabTimetable() : renderGenericTabExams();
+      host.innerHTML = `<header class="campus-topbar">
+        <div class="campus-tl">
+          <button class="v2-btn" style="height:29px;padding:0 9px;" data-act="enter-space" data-val="portal">${ic('arrowLeft', 'ic-sm')}门户</button>
+          <span class="campus-space-name">${esc(spaceName)}</span>
+        </div>
+        <div class="campus-nav-tabs" role="tablist" aria-label="教务控制台切换">
+          ${gTabs.map(([tid, lbl]) => `<button class="campus-nav-tab ${activeTab === tid ? 'active' : ''}" data-act="campus-set-tab" data-val="${tid}">${lbl}</button>`).join('')}
+        </div>
+        <div class="campus-tr">
+          <button class="v2-btn ${isCamPinned ? 'is-pinned' : ''}" style="height:29px;padding:0 9px;" data-act="toggle-pin-space" data-val="campus" title="${isCamPinned ? '已固定启动进入教务控制台（点击取消）' : '固定下次打开直接进入教务控制台'}">${ic('pin', 'ic-sm')}<span class="pin-text-desk">${isCamPinned ? '已固定启动' : '设为启动页'}</span></button>
+          <button class="v2-btn" style="height:29px;padding:0 9px;" data-act="enter-space" data-val="study" title="切换至专业刷题空间">${ic('swap', 'ic-sm')}刷题</button>
+        </div>
+      </header>
+      <div class="campus-scroll">
+        <div class="campus-inner v2-enter">
+          <div class="campus-status-bar">
+            <div class="campus-status-pill"><span class="live-dot" style="background:var(--indigo);"></span><span>${esc((rt.prefs.schoolName || '').trim() || '通用高校模式')} · 本地离线运行</span></div>
+            <button class="btn-soft" style="height:28px;font-size:12px;" data-open="settings-modal">切换模式</button>
+          </div>
+          ${panelHtml}
+        </div>
+      </div>
+      <nav class="campus-mob-dock" aria-label="日程导航">
+        ${gTabs.map(([tid, lbl, icon]) => `<button class="campus-mob-btn ${activeTab === tid ? 'active' : ''}" data-act="campus-set-tab" data-val="${tid}">${ic(icon, 'ic-sm')}<span>${lbl}</span></button>`).join('')}
+      </nav>`;
+      return;
+    }
+
+    const dotCls = rt.campusTask ? 'is-busy' : (rt.campus.loggedIn ? 'is-online' : '');
+    const statusTxt = !supported
+      ? '浏览器/PWA 模式（需原生客户端直连）'
+      : (rt.campus.loggedIn ? `已连接 · ${rt.campus.termLabel || ''} ${rt.campus.currentWeek ? '第' + rt.campus.currentWeek + '周' : ''}`.trim() : '未登录教务在线');
+
+    const tabs = [
+      ['timetable', '周课表', 'calendar'],
+      ['exams', '考试安排', 'clock'],
+      ['rooms', '空教室', 'door'],
+      ['eva', '教学评价', 'shield']
+    ];
+    const activeTab = rt.campus.activeTab || 'timetable';
+
+    let panelHtml = '';
+    if (!supported) {
+      panelHtml = `<div class="campus-notice"><b>当前为浏览器 / iPhone PWA 静态离线模式</b>受浏览器跨域安全策略（CORS）限制，静态网页无法直接连接 <code>jwzx.hrbust.edu.cn</code>。请在 <strong>Windows 独立版 (.exe)</strong> 或 <strong>Android 客户端 (.apk)</strong> 中使用实时教务直连功能。<br><br>你仍可回到刷题空间维护考试日程与倒计时，或在设置中切换为「通用高校模式」以使用本地 .ics 课表导入。</div>`;
+    } else if (activeTab === 'timetable') panelHtml = renderCampusTabTimetable();
+    else if (activeTab === 'rooms') panelHtml = renderCampusTabRooms();
+    else if (activeTab === 'eva') panelHtml = renderCampusTabEva();
+    else panelHtml = renderCampusTabExams();
+
+    host.innerHTML = `<header class="campus-topbar">
+      <div class="campus-tl">
+        <button class="v2-btn" style="height:29px;padding:0 9px;" data-act="enter-space" data-val="portal">${ic('arrowLeft', 'ic-sm')}门户</button>
+        <span class="campus-space-name">${esc(spaceName)}</span>
+      </div>
+      <div class="campus-nav-tabs" role="tablist" aria-label="教务功能切换">
+        ${tabs.map(([tid, lbl]) => `<button class="campus-nav-tab ${activeTab === tid ? 'active' : ''}" data-act="campus-set-tab" data-val="${tid}">${lbl}</button>`).join('')}
+      </div>
+      <div class="campus-tr">
+        <button class="v2-btn ${isCamPinned ? 'is-pinned' : ''}" style="height:29px;padding:0 9px;" data-act="toggle-pin-space" data-val="campus" title="${isCamPinned ? '已固定启动进入教务（点击取消）' : '固定下次打开直接进入教务'}">${ic('pin', 'ic-sm')}<span class="pin-text-desk">${isCamPinned ? '已固定启动' : '设为启动页'}</span></button>
+        <button class="v2-btn" style="height:29px;padding:0 9px;" data-act="enter-space" data-val="study" title="切换至专业刷题空间">${ic('swap', 'ic-sm')}刷题</button>
+      </div>
+    </header>
+    <div class="campus-scroll">
+      <div class="campus-inner v2-enter">
+        <div class="campus-status-bar">
+          <div class="campus-status-pill"><span class="campus-dot ${dotCls}"></span><span>${esc(statusTxt)}</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;">
+            ${supported ? `<button class="btn-soft" style="height:28px;font-size:12px;" data-act="campus-open-login">${rt.campus.loggedIn ? '切换/重登' : '登录教务'}</button>` : ''}
+            ${supported && rt.campus.loggedIn ? `<button class="btn-soft" style="height:28px;font-size:12px;color:var(--red);border-color:var(--red-line);" data-act="campus-logout">退出登录</button>` : ''}
+          </div>
+        </div>
+        ${panelHtml}
+      </div>
+    </div>
+    <nav class="campus-mob-dock" aria-label="教务导航">
+      ${tabs.map(([tid, lbl, icon]) => `<button class="campus-mob-btn ${activeTab === tid ? 'active' : ''}" data-act="campus-set-tab" data-val="${tid}">${ic(icon, 'ic-sm')}<span>${lbl}</span></button>`).join('')}
+    </nav>`;
+    requestAnimationFrame(() => syncAllSegThumbs(host, false));
+  }
+
+  function renderCampusModal() {
+    renderCampusView();
+  }
+
+  function enterSpace(targetSpace, opts) {
+    const sp = (targetSpace === 'campus' || targetSpace === 'study') ? targetSpace : 'portal';
+    const o = opts || {};
+    clearAutoNext();
+    clearInterval(portalTypingTimer);
+    portalTypingTimer = null;
+    if (sp !== 'portal' && UQ.hrbustModel) UQ.hrbustModel.stop();
+    if (sp !== 'portal') rt.portalStageFullscreen = false;
+
+    rt.space = sp;
+    rt.portalExpanded = false;
+    document.body.setAttribute('data-space', sp);
+    syncDocumentTitle();
+
+    if (sp === 'campus') {
+      if (o.tab) rt.campus.activeTab = o.tab;
+      renderCampusView();
+      if (isHrbustMode()) {
+        if (campus.isSupported() && !rt.campus.loggedIn && !rt.campusTask) {
+          ensureCampusSessionQuiet();
+        }
+        if (rt.campus.activeTab === 'rooms' && !rt.campus.roomFormMeta && rt.campus.loggedIn) initRoomQueryForm();
+        if (rt.campus.activeTab === 'eva' && rt.campus.evaPlan.length === 0 && rt.campus.loggedIn) syncCampusEvaList();
+        if (rt.campus.activeTab === 'timetable' && !rt.campus.timetable && rt.campus.loggedIn) syncCampusTimetable();
+      }
+    } else if (sp === 'study') {
+      renderAll();
+    } else {
+      renderPortalView(!!o.introScatter);
+    }
+    const targetEl = sp === 'campus' ? document.getElementById('campus-view') : (sp === 'study' ? document.getElementById('layout') : document.getElementById('portal-view'));
+    if (targetEl && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
+      targetEl.classList.remove('space-entering');
+      void targetEl.offsetWidth;
+      targetEl.classList.add('space-entering');
+      setTimeout(() => targetEl.classList.remove('space-entering'), 260);
+    }
+  }
+
+  async function setCampusMode(mode, notify) {
+    const next = mode === 'generic' ? 'generic' : 'hrbust';
+    rt.prefs.campusMode = next;
+    await store.saveGlobalPrefs(rt.prefs);
+    syncDocumentTitle();
+    if (rt.space === 'portal') renderPortalView(false);
+    else if (rt.space === 'campus') renderCampusView();
+    else renderAll();
+    if (document.getElementById('settings-modal').classList.contains('open')) syncSettingsControlsInPlace(true);
+    if (notify !== false) {
+      showToast(next === 'generic'
+        ? '已切换并固定为「通用高校模式」（教务控制台 + 天球星仪）'
+        : '已切换并固定为「哈理工专属模式」（教务直连 + 新主楼）');
+    }
+  }
+
+  async function setStartupSpace(mode, notify) {
+    const next = (mode === 'campus' || mode === 'study') ? mode : 'portal';
+    rt.prefs.startupSpace = next;
+    await store.saveGlobalPrefs(rt.prefs);
+    if (rt.space === 'portal') renderPortalView(false);
+    else if (rt.space === 'campus') renderCampusView();
+    else renderTopbar();
+    if (document.getElementById('settings-modal').classList.contains('open')) syncSettingsControlsInPlace(true);
+    if (notify !== false) {
+      showToast(next === 'portal'
+        ? '已恢复默认：打开软件进入星仪门户'
+        : `已固定启动页：下次打开直达「${next === 'study' ? '专业刷题空间' : '校园教务空间'}」`);
+    }
+  }
+
+  // ===== Focus Astrolabe Screensaver =====
+  function updateFocusTimerDom() {
+    const el = document.getElementById('focus-timer');
+    if (el) el.textContent = `${String(Math.floor(rt.focusSec / 60)).padStart(2, '0')}:${String(rt.focusSec % 60).padStart(2, '0')}`;
+  }
+
+  function openFocusMode() {
+    const ov = document.getElementById('focus-overlay');
+    if (!ov) return;
+    if (UQ.hrbustModel) UQ.hrbustModel.stop();
+    const slot = document.getElementById('focus-astrolabe-slot');
+    if (slot && !slot.firstChild) slot.innerHTML = astrolabeSvg(110, 'spin-slow');
+    const scene = document.getElementById('orbit-scene');
+    const syms = isHrbustMode()
+      ? ['εᵣ', 'tanδ', 'E_b', '∇·D = ρ', 'U_N', 'Z = R+jX', 'I = U/Z']
+      : ['∑', '∫', '∞', 'Δ', 'π', 'α', 'λ'];
+    if (scene) {
+      if (focusSymEls.length !== syms.length) {
+        focusSymEls.forEach(s => s.remove());
+        focusSymEls = syms.map(txt => {
+          const s = document.createElement('span');
+          s.className = 'orbit-sym';
+          s.textContent = txt;
+          scene.appendChild(s);
+          return s;
+        });
+      } else {
+        focusSymEls.forEach((s, i) => { s.textContent = syms[i]; });
+      }
+    }
+    const subEl = ov.querySelector('.focus-stage > div[style]');
+    if (subEl) subEl.textContent = isHrbustMode() ? '专注星仪 · 电工公式轨道屏保' : '专注星仪 · 学术符号轨道屏保';
+    updateFocusTimerDom();
+    rt.focusOpen = true;
+    ov.classList.add('open');
+    const cv = document.getElementById('focus-dust-canvas');
+    const ctx = cv ? cv.getContext('2d') : null;
+    const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const step = (t) => {
+      if (!rt.focusOpen) return;
+      focusSymEls.forEach((s, i) => {
+        const ang = (i / focusSymEls.length) * Math.PI * 2 + (reduced ? 0 : t * 0.00028);
+        s.style.transform = `translate(${(Math.cos(ang) * (i % 2 ? 106 : 124)).toFixed(1)}px, ${(Math.sin(ang) * (i % 2 ? 70 : 50)).toFixed(1)}px)`;
+      });
+      if (cv && ctx) {
+        const w = cv.clientWidth || window.innerWidth, h = cv.clientHeight || window.innerHeight;
+        if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; }
+        ctx.clearRect(0, 0, w, h);
+      }
+      if (!reduced) focusDustRaf = requestAnimationFrame(step);
+    };
+    cancelAnimationFrame(focusDustRaf);
+    step(0);
+  }
+
+  function closeFocusMode() {
+    const ov = document.getElementById('focus-overlay');
+    if (!ov) return;
+    rt.focusOpen = false;
+    ov.classList.remove('open');
+    cancelAnimationFrame(focusDustRaf);
+    if (focusInterval) { clearInterval(focusInterval); focusInterval = null; rt.focusRunning = false; }
+    const tb = document.getElementById('focus-toggle-btn');
+    if (tb) tb.textContent = '开始专注';
+    if (rt.space === 'portal') renderPortalView(false);
+  }
+
   function closeModal(id) {
+    if (id === 'delete-course-modal') { clearDeleteCountdown(); rt.pendingDeleteCourse = null; }
     const el = document.getElementById(id);
     if (el) el.classList.remove('open');
     syncBodyLock();
   }
   function closeAllModals() {
+    clearDeleteCountdown();
+    rt.pendingDeleteCourse = null;
+    if (rt.campusTask && !rt.campusTask.minimized) {
+      rt.campusTask.minimized = true;
+      updateCampusProgressUi();
+    }
     document.querySelectorAll('.modal-mask.open').forEach(el => el.classList.remove('open'));
+    if (aboutBrandTear) { aboutBrandTear.destroy(); aboutBrandTear = null; }
     closeLightbox();
     syncBodyLock();
   }
@@ -1667,13 +4453,16 @@
       cooldownSec: rt.prefs.cooldownSec,
       streakEnabled: rt.prefs.streakEnabled,
       streakTarget: rt.prefs.streakTarget,
-      inRetestRound: inRetest
+      inRetestRound: inRetest,
+      daysToExam: getDaysToExam()
     });
     rt.progress.records[q.id] = record;
     rt.feedbackById[q.id] = feedback;
     rt.justPickedId = q.id;
+    recordDailyActivity();
     if (isOk) rt.sessionStreak = (rt.sessionStreak || 0) + 1;
     else rt.sessionStreak = 0;
+    triggerHaptic(isOk ? 'ok' : 'bad');
     playFeedbackSound(isOk);
     if (inRetest) rt.retestDoneIds.add(q.id);
     if (rt.onlyUnseen || feedback.movedOut) rt.pinnedKeepIds.add(q.id);
@@ -1699,8 +4488,9 @@
       showToast('短时重做不计入连对（防假会）');
     }
 
-    // Check "all choice questions completed" easter egg
-    const triggeredEgg = checkChoiceEasterEgg(false);
+    // Check dual easter egg (>90% 做题王 / <60% 做题蛆) for this question's category tab
+    const eggTabId = rt.idx.kindToTab.get(q.kind) || rt.tab;
+    const triggeredEgg = checkTabEasterEgg(eggTabId, null);
 
     if (!triggeredEgg && isOk && rt.prefs.viewMode === 'focus' && rt.prefs.autoNext) {
       clearAutoNext();
@@ -1817,9 +4607,10 @@
       else {
         if (!ansRec) rt.mock.answers[it.id] = { choice: null, ok: false };
         const prevRec = rt.progress.records[q.id];
-        const ev = engine.evaluateAnswer(rt.idx, q, prevRec, false, ansRec ? ansRec.choice : null, { now });
+        const ev = engine.evaluateAnswer(rt.idx, q, prevRec, false, ansRec ? ansRec.choice : null, { now, daysToExam: getDaysToExam() });
         rt.progress.records[q.id] = ev.record;
       }
+      recordDailyActivity();
       const tObj = rt.idx.topicMap.get(q.topicId);
       const tKey = q.topicId || 'other';
       const curT = topicAgg.get(tKey) || { name: tObj ? (tObj.shortName || tObj.name) : '综合', ok: 0, total: 0 };
@@ -1849,36 +4640,61 @@
     renderAll();
     window.scrollTo({ top: 0, behavior: 'smooth' });
     showToast(autoTimeUp ? '时间到，已自动交卷！' : `交卷完成：${score} / ${rt.mock.maxScore} 分`);
-    checkChoiceEasterEgg(false);
+    (rt.idx.tabs || []).some(t => checkTabEasterEgg(t.id, null));
   }
 
   // ===== Course Pack & Progress Import Helpers =====
-  async function importCoursePackObject(pack) {
+  async function importCoursePackObject(pack, opts) {
     const report = validator.validateCoursePack(pack);
     if (!report.ok) {
+      rt.pendingConflictPack = null;
       rt.importReport = { ok: false, message: `发现 ${report.errors.length} 个错误，已拒绝导入`, errors: report.errors, warnings: report.warnings };
-      renderBookshelfModal();
+      if (document.getElementById('bookshelf-modal').classList.contains('open')) renderBookshelfModal();
       return rt.importReport;
     }
-    await store.saveCourse(pack, false);
+    const o = opts || {};
+    const cid = pack.courseMeta.courseId;
+    const existingList = await store.listCourses();
+    const exists = existingList.some(c => c.courseId === cid);
+    if (exists && !o.forceOverwrite && !o.asNewCopy) {
+      rt.pendingConflictPack = pack;
+      rt.importReport = null;
+      if (document.getElementById('bookshelf-modal').classList.contains('open')) renderBookshelfModal();
+      return { ok: false, conflict: true, courseId: cid, message: '检测到同 ID 课程，请在书架中选择更新或另存为新课程' };
+    }
+    let finalPack = pack;
+    if (o.asNewCopy) {
+      finalPack = JSON.parse(JSON.stringify(pack));
+      const suffix = '-' + Math.random().toString(36).slice(2, 6);
+      finalPack.courseMeta.courseId = (cid.slice(0, 42) + suffix).replace(/[^a-z0-9_-]/g, '-');
+      finalPack.courseMeta.title = finalPack.courseMeta.title + '（副本）';
+    }
+    rt.pendingConflictPack = null;
+    await store.saveCourse(finalPack, false);
+    rt.courseSearchCache.set(finalPack.courseMeta.courseId, {
+      title: finalPack.courseMeta.title || finalPack.courseMeta.courseId,
+      idx: engine.indexCourse(finalPack)
+    });
     rt.coursesList = await store.listCourses();
     rt.importReport = {
       ok: true,
-      message: `已成功导入《${pack.courseMeta.title}》（${report.stats.total} 题）`,
+      message: `已成功导入《${finalPack.courseMeta.title}》（${report.stats.total} 题）`,
       errors: [],
       warnings: report.warnings
     };
-    showToast(`已导入《${pack.courseMeta.title}》`);
-    await activateCourse(pack.courseMeta.courseId, false);
+    showToast(`已导入《${finalPack.courseMeta.title}》`);
+    await activateCourse(finalPack.courseMeta.courseId, false);
     if (document.getElementById('bookshelf-modal').classList.contains('open')) renderBookshelfModal();
     return rt.importReport;
   }
 
-  async function importCourseJsonText(text) {
+  async function importCourseJsonText(text, opts) {
     try {
-      const obj = JSON.parse(text);
-      return await importCoursePackObject(obj);
+      const cleaned = stripJsonFences(text);
+      const obj = JSON.parse(cleaned);
+      return await importCoursePackObject(obj, opts);
     } catch (e) {
+      rt.pendingConflictPack = null;
       rt.importReport = { ok: false, message: 'JSON 语法解析失败：' + e.message, errors: [{ code: 'E01', ref: 'JSON', msg: e.message }], warnings: [] };
       if (document.getElementById('bookshelf-modal').classList.contains('open')) renderBookshelfModal();
       showToast('课程包 JSON 语法错误');
@@ -1963,18 +4779,565 @@
 
     if (act === 'delete-course') {
       e.stopPropagation();
+      openDeleteCourseModal(val);
+      return;
+    }
+    if (act === 'export-course-pack') {
+      e.stopPropagation();
+      await exportCoursePack(val);
+      return;
+    }
+    if (act === 'unmark-deleted-builtin') {
+      e.stopPropagation();
+      rt.prefs.deletedBuiltinIds = (rt.prefs.deletedBuiltinIds || []).filter(x => x !== val);
+      await store.saveGlobalPrefs(rt.prefs);
+      renderBookshelfModal();
+      showToast('已取消删除标记，重开软件后即可自动重新加载');
+      return;
+    }
+    if (act === 'open-bookshelf-import') {
+      rt.bookshelfTab = 'import';
+      openModal('bookshelf-modal');
+      return;
+    }
+    if (act === 'open-bookshelf-prompt') {
+      rt.bookshelfTab = 'prompt';
+      openModal('bookshelf-modal');
+      return;
+    }
+    if (act === 'open-about-serenty') {
+      openModal('about-serenty-modal');
+      return;
+    }
+    if (act === 'dismiss-ephemeral-warn') {
+      rt.ephemeralWarnDismissed = true;
+      const bar = document.querySelector('.ephemeral-warn-bar');
+      if (bar) bar.remove();
+      return;
+    }
+    if (act === 'set-campus-mode') {
+      triggerHaptic('toggle');
+      await setCampusMode(val, true);
+      return;
+    }
+    if (act === 'toggle-ambient-bg') {
+      triggerHaptic('toggle');
+      rt.prefs.ambientBgEnabled = !(rt.prefs.ambientBgEnabled !== false);
+      el.setAttribute('aria-pressed', String(rt.prefs.ambientBgEnabled));
+      pulseToggleStretch(el);
+      applyAmbientBgPref();
+      await store.saveGlobalPrefs(rt.prefs);
+      return;
+    }
+    if (act === 'toggle-haptic') {
+      rt.prefs.hapticEnabled = !(rt.prefs.hapticEnabled !== false);
+      el.setAttribute('aria-pressed', String(rt.prefs.hapticEnabled));
+      pulseToggleStretch(el);
+      if (rt.prefs.hapticEnabled) triggerHaptic('toggle');
+      await store.saveGlobalPrefs(rt.prefs);
+      return;
+    }
+    if (act === 'toggle-filter-scope') {
+      rt.filterScopeOpen = !rt.filterScopeOpen;
+      const fc = document.getElementById('filter-scope-card');
+      if (fc) {
+        fc.classList.toggle('is-open', rt.filterScopeOpen);
+        const hd = fc.querySelector('.filter-fold-hd');
+        if (hd) hd.setAttribute('aria-expanded', String(rt.filterScopeOpen));
+      } else {
+        renderFilterModal();
+      }
+      return;
+    }
+    if (act === 'confirm-delete-course') {
+      const p = rt.pendingDeleteCourse;
+      if (!p) return;
+      const inp = document.getElementById('delete-confirm-input');
+      if (!inp || inp.value.trim() !== p.title || Date.now() < p.unlockAt) { updateDeleteModalState(); return; }
       try {
-        await store.deleteCourse(val);
-        showToast('已删除课程');
-        if (rt.course.courseMeta.courseId === val) {
-          const left = await store.listCourses();
-          if (left[0]) await activateCourse(left[0].courseId, false);
+        const snapPack = await store.loadCourse(p.courseId);
+        const snapProg = await store.loadProgress(p.courseId);
+        await store.deleteCourse(p.courseId);
+        rt.courseSearchCache.delete(p.courseId);
+        if (p.isBuiltin) {
+          const dset = new Set(Array.isArray(rt.prefs.deletedBuiltinIds) ? rt.prefs.deletedBuiltinIds : []);
+          dset.add(p.courseId);
+          rt.prefs.deletedBuiltinIds = Array.from(dset);
+          if (!rt.purgedBuiltinMetas.some(m => m.courseId === p.courseId)) {
+            rt.purgedBuiltinMetas.push({ courseId: p.courseId, title: p.title, subtitle: p.subtitle || '', questionCount: p.questionCount });
+          }
+          await store.saveGlobalPrefs(rt.prefs);
         }
+        closeModal('delete-course-modal');
+        if (rt.deletedCourseUndo && rt.deletedCourseUndo.timer) clearTimeout(rt.deletedCourseUndo.timer);
+        if (snapPack) {
+          const timer = setTimeout(() => {
+            rt.deletedCourseUndo = null;
+            if (document.getElementById('bookshelf-modal').classList.contains('open')) renderBookshelfModal();
+          }, 12000);
+          rt.deletedCourseUndo = { pack: snapPack, progress: snapProg, isBuiltin: !!p.isBuiltin, timer };
+        }
+        rt.coursesList = await store.listCourses();
+        if (rt.course && rt.course.courseMeta.courseId === p.courseId) {
+          const next = getVisibleCourses()[0];
+          if (next) {
+            await activateCourse(next.courseId, false);
+          } else {
+            rt.course = null;
+            rt.idx = null;
+            rt.progress = null;
+            rt.validation = null;
+            rt.prefs.lastCourseId = '';
+            await store.saveGlobalPrefs(rt.prefs);
+            renderAll();
+          }
+        }
+        if (rt.space === 'portal') refreshPortalStatusOnly();
+        showToast(p.isBuiltin ? '已删除内置课程并释放内存，12 秒内可撤销' : '已删除课程，12 秒内可在书架撤销');
         renderBookshelfModal();
       } catch (err) { showToast(err.message); }
       return;
     }
+    if (act === 'export-course-prog') {
+      const p = await store.loadProgress(val);
+      const ok = await downloadFile(`${val}_progress.json`, JSON.stringify(p || merge.createEmptyProgress(val), null, 2));
+      if (ok) showToast('已导出该课程进度备份');
+      return;
+    }
+    if (act === 'undo-delete-course') {
+      await restoreDeletedCourse();
+      return;
+    }
+    if (act === 'toggle-bookshelf-manage') {
+      rt.bookshelfManageMode = !rt.bookshelfManageMode;
+      renderBookshelfModal();
+      return;
+    }
+    if (act === 'hide-builtin-course') {
+      e.stopPropagation();
+      const hidden = new Set(Array.isArray(rt.prefs.hiddenBuiltinIds) ? rt.prefs.hiddenBuiltinIds : []);
+      const all = await store.listCourses();
+      const visCount = all.filter(c => !(c.isBuiltin && hidden.has(c.courseId))).length;
+      if (visCount <= 1) { showToast('至少保留一门可见课程'); return; }
+      hidden.add(val);
+      rt.prefs.hiddenBuiltinIds = Array.from(hidden);
+      await store.saveGlobalPrefs(rt.prefs);
+      if (rt.course && rt.course.courseMeta.courseId === val) {
+        const next = all.find(c => !(c.isBuiltin && hidden.has(c.courseId)));
+        if (next) await activateCourse(next.courseId, false);
+      }
+      renderBookshelfModal();
+      showToast('已隐藏内置课程，可随时在底部恢复');
+      return;
+    }
+    if (act === 'restore-builtin-course') {
+      e.stopPropagation();
+      const hidden = new Set(Array.isArray(rt.prefs.hiddenBuiltinIds) ? rt.prefs.hiddenBuiltinIds : []);
+      hidden.delete(val);
+      rt.prefs.hiddenBuiltinIds = Array.from(hidden);
+      await store.saveGlobalPrefs(rt.prefs);
+      renderBookshelfModal();
+      showToast('已恢复内置课程显示');
+      return;
+    }
+    if (act === 'set-bookshelf-tab') {
+      rt.bookshelfTab = val === 'prompt' ? 'prompt' : 'import';
+      renderBookshelfModal();
+      return;
+    }
+    if (act === 'toggle-paste-json') {
+      rt.pasteJsonOpen = !rt.pasteJsonOpen;
+      renderBookshelfModal();
+      if (rt.pasteJsonOpen) setTimeout(() => { const ta = document.getElementById('paste-course-json'); if (ta) ta.focus(); }, 40);
+      return;
+    }
+    if (act === 'import-pasted-json') {
+      const ta = document.getElementById('paste-course-json');
+      const raw = ta ? ta.value : '';
+      if (!raw.trim()) { showToast('请先粘贴 JSON 内容'); return; }
+      await importCourseJsonText(raw);
+      return;
+    }
+    if (act === 'conflict-overwrite') {
+      if (!rt.pendingConflictPack) return;
+      const pk = rt.pendingConflictPack;
+      await importCoursePackObject(pk, { forceOverwrite: true });
+      return;
+    }
+    if (act === 'conflict-clone') {
+      if (!rt.pendingConflictPack) return;
+      const pk = rt.pendingConflictPack;
+      await importCoursePackObject(pk, { asNewCopy: true });
+      return;
+    }
+    if (act === 'conflict-cancel') {
+      rt.pendingConflictPack = null;
+      renderBookshelfModal();
+      return;
+    }
+    if (act === 'prompt-set-scenario') {
+      rt.promptDraft.scenario = val === 'photo' ? 'photo' : 'full';
+      renderBookshelfModal();
+      return;
+    }
+    if (act === 'prompt-toggle-kind') {
+      const arr = Array.isArray(rt.promptDraft.kinds) ? rt.promptDraft.kinds.slice() : [];
+      const i = arr.indexOf(val);
+      if (i >= 0) { if (arr.length > 1) arr.splice(i, 1); else { showToast('至少保留一种题型'); return; } }
+      else arr.push(val);
+      rt.promptDraft.kinds = arr;
+      renderBookshelfModal();
+      return;
+    }
+    if (act === 'prompt-toggle-flag') {
+      rt.promptDraft[val] = !rt.promptDraft[val];
+      renderBookshelfModal();
+      return;
+    }
+    if (act === 'copy-ai-prompt') {
+      copyTextSafely(buildAiCoursePrompt(rt.promptDraft), '已复制 AI 导课提示词，直接发给 AI 即可');
+      return;
+    }
+    if (act === 'ask-ai') {
+      const q = rt.idx.qMap.get(id);
+      if (q) copyTextSafely(buildAskAiText(q, engine.getOptOrder(q, rt.progress)), '已复制本题与解析，粘贴给 AI 深入追问');
+      return;
+    }
+    if (act === 'switch-course-from-exam') {
+      closeModal('exam-modal');
+      await activateCourse(val, false);
+      showToast(`已切换至《${rt.course.courseMeta.title}》`);
+      return;
+    }
+    if (act === 'save-exam-info') {
+      const cid = rt.course && rt.course.courseMeta.courseId;
+      const date = (document.getElementById('exam-edit-date').value || '').trim();
+      const time = (document.getElementById('exam-edit-time').value || '').trim();
+      const endTime = (document.getElementById('exam-edit-end').value || '').trim();
+      const location = (document.getElementById('exam-edit-loc').value || '').trim();
+      if (!date) { showToast('请选择考试日期'); return; }
+      rt.prefs.examSchedules = rt.prefs.examSchedules || {};
+      rt.prefs.examSchedules[cid] = { date, time, endTime, location };
+      await store.saveGlobalPrefs(rt.prefs);
+      renderTopbar();
+      renderMain(rt.lastRenderedIds);
+      renderExamModal();
+      showToast('考试日程已保存');
+      return;
+    }
+    if (act === 'clear-exam-info') {
+      const cid = rt.course && rt.course.courseMeta.courseId;
+      rt.prefs.examSchedules = rt.prefs.examSchedules || {};
+      rt.prefs.examSchedules[cid] = { cleared: true };
+      await store.saveGlobalPrefs(rt.prefs);
+      renderTopbar();
+      renderMain(rt.lastRenderedIds);
+      renderExamModal();
+      showToast('已清除当前课程考试时间显示');
+      return;
+    }
+    if (act === 'enter-space') { enterSpace(val); return; }
+    if (act === 'toggle-pin-space') {
+      e.stopPropagation();
+      const target = val === 'campus' || val === 'study' ? val : 'portal';
+      const next = rt.prefs.startupSpace === target ? 'portal' : target;
+      await setStartupSpace(next, true);
+      return;
+    }
+    if (act === 'set-startup-space') { await setStartupSpace(val, true); return; }
+    if (act === 'toggle-typing-trail') {
+      triggerHaptic('toggle');
+      rt.prefs.typingTrailEnabled = !(rt.prefs.typingTrailEnabled !== false);
+      el.setAttribute('aria-pressed', String(rt.prefs.typingTrailEnabled));
+      pulseToggleStretch(el);
+      applyTypingTrailPref();
+      await store.saveGlobalPrefs(rt.prefs);
+      return;
+    }
+    if (act === 'open-focus') { closeAllModals(); openFocusMode(); return; }
+    if (act === 'replay-splash') {
+      closeAllModals();
+      if (UQ.particles && typeof UQ.particles.playSplash === 'function') {
+        const lbl = rt.prefs.startupSpace === 'study' ? '已固定直达 · 专业刷题空间' : (rt.prefs.startupSpace === 'campus' ? `已固定直达 · ${getCampusSpaceTitle()}` : '正在唤醒 Serenty 光轨门户');
+        UQ.particles.playSplash({ force: true, durationMs: 2150, targetLabel: lbl, dotColor: rt.prefs.startupSpace === 'study' ? 'var(--indigo)' : 'var(--accent)' });
+      }
+      return;
+    }
+    if (act === 'portal-cam') {
+      rt.portalCamPreset = val;
+      if (UQ.hrbustModel) UQ.hrbustModel.setCamera(val);
+      document.querySelectorAll('[data-act="portal-cam"]').forEach(b => b.classList.toggle('active', b === el));
+      return;
+    }
+    if (act === 'portal-wire') {
+      rt.prefs.modelWireframe = !(rt.prefs.modelWireframe !== false);
+      el.classList.toggle('active', rt.prefs.modelWireframe);
+      if (UQ.hrbustModel) UQ.hrbustModel.setWireframe(rt.prefs.modelWireframe);
+      await store.saveGlobalPrefs(rt.prefs);
+      return;
+    }
+    if (act === 'portal-reassemble') { if (UQ.hrbustModel) UQ.hrbustModel.reassemble(); return; }
+    if (act === 'portal-fullscreen') { toggleStageFullscreen(); return; }
+    if (act === 'portal-demo-prompt') { runPortalTyping(val || ''); return; }
+    if (act === 'portal-cmd-nav') {
+      await executePortalCommand(Number(el.getAttribute('data-idx')));
+      return;
+    }
+    if (act === 'trigger-import-ics') {
+      document.getElementById('file-import-ics').click();
+      return;
+    }
+    if (act === 'toggle-add-course-form') {
+      rt.campusAddCourseOpen = !rt.campusAddCourseOpen;
+      renderCampusView();
+      return;
+    }
+    if (act === 'save-custom-course') {
+      const name = (document.getElementById('gen-tt-name')?.value || '').trim();
+      if (!name) { showToast('请输入课程名称'); return; }
+      const entry = {
+        id: 'manual_' + Date.now(),
+        courseName: name,
+        location: (document.getElementById('gen-tt-loc')?.value || '').trim(),
+        teacher: (document.getElementById('gen-tt-teacher')?.value || '').trim(),
+        weekday: parseInt(document.getElementById('gen-tt-day')?.value || '0', 10) || 0,
+        periodIdx: parseInt(document.getElementById('gen-tt-period')?.value || '0', 10) || 0,
+        weeks: (document.getElementById('gen-tt-weeks')?.value || '1-16周').trim() || '1-16周',
+        source: 'manual'
+      };
+      rt.prefs.customTimetable = (rt.prefs.customTimetable || []).concat([entry]);
+      await store.saveGlobalPrefs(rt.prefs);
+      rt.campusAddCourseOpen = false;
+      renderCampusView();
+      showToast(`已添加课程《${name}》`);
+      return;
+    }
+    if (act === 'delete-custom-course') {
+      const idx = parseInt(el.getAttribute('data-idx'), 10);
+      if (idx >= 0 && Array.isArray(rt.prefs.customTimetable)) {
+        rt.prefs.customTimetable.splice(idx, 1);
+        rt.campus.ttSelectedEntry = null;
+        await store.saveGlobalPrefs(rt.prefs);
+        renderCampusView();
+        showToast('已删除该课程');
+      }
+      return;
+    }
+    if (act === 'tt-pick-custom-entry') {
+      const ei = parseInt(val, 10);
+      const en = (rt.prefs.customTimetable || [])[ei];
+      if (en) {
+        rt.campus.ttSelectedEntry = { _custom: true, _idx: ei, title: en.courseName, location: en.location, teacher: en.teacher, weekSpec: en.weeks };
+        renderCampusView();
+      }
+      return;
+    }
+    if (act === 'clear-custom-timetable') {
+      if (!confirm('确定清空本地保存的通用课表吗？')) return;
+      rt.prefs.customTimetable = [];
+      rt.campus.ttSelectedEntry = null;
+      await store.saveGlobalPrefs(rt.prefs);
+      renderCampusView();
+      showToast('已清空课表');
+      return;
+    }
+    if (act === 'toggle-add-exam-form') {
+      rt.campusAddExamOpen = !rt.campusAddExamOpen;
+      renderCampusView();
+      return;
+    }
+    if (act === 'save-custom-exam') {
+      const title = (document.getElementById('gen-ex-title')?.value || '').trim();
+      const date = (document.getElementById('gen-ex-date')?.value || '').trim();
+      if (!title || !date) { showToast('请填写考试科目与日期'); return; }
+      const item = {
+        id: 'ex_' + Date.now(),
+        title,
+        date,
+        time: (document.getElementById('gen-ex-time')?.value || '').trim(),
+        location: (document.getElementById('gen-ex-loc')?.value || '').trim()
+      };
+      rt.prefs.customExams = (rt.prefs.customExams || []).concat([item]);
+      await store.saveGlobalPrefs(rt.prefs);
+      rt.campusAddExamOpen = false;
+      renderCampusView();
+      showToast(`已添加考试《${title}》`);
+      return;
+    }
+    if (act === 'delete-custom-exam') {
+      const idx = parseInt(el.getAttribute('data-idx'), 10);
+      if (idx >= 0 && Array.isArray(rt.prefs.customExams)) {
+        rt.prefs.customExams.splice(idx, 1);
+        await store.saveGlobalPrefs(rt.prefs);
+        renderCampusView();
+        showToast('已删除考试日程');
+      }
+      return;
+    }
+    if (act === 'switch-course-go-study') {
+      await activateCourse(val, false);
+      enterSpace('study');
+      return;
+    }
+    if (act === 'exam-modal-sync-campus') {
+      await syncCampusExams({ silent: false });
+      return;
+    }
+    if (act === 'campus-set-tab') {
+      rt.campus.activeTab = val;
+      renderCampusModal();
+      if (val === 'rooms' && !rt.campus.roomFormMeta && rt.campus.loggedIn) initRoomQueryForm();
+      if (val === 'eva' && rt.campus.evaPlan.length === 0 && rt.campus.loggedIn) syncCampusEvaList();
+      if (val === 'timetable' && !rt.campus.timetable && rt.campus.loggedIn) syncCampusTimetable();
+      return;
+    }
+    if (act === 'campus-open-login') {
+      await openCampusLoginModal();
+      return;
+    }
+    if (act === 'campus-refresh-captcha') {
+      await loadLoginCaptcha();
+      return;
+    }
+    if (act === 'campus-do-login') {
+      const u = (document.getElementById('campus-u')?.value || '').trim();
+      const p = document.getElementById('campus-p')?.value || '';
+      const c = (document.getElementById('campus-c')?.value || '').trim();
+      const remember = !!document.getElementById('campus-remember')?.checked;
+      rt.campus.loginUsername = u;
+      rt.campus.loginPassword = p;
+      rt.campus.loginRemember = remember;
+      const errEl = document.getElementById('campus-login-err');
+      if (errEl) errEl.textContent = '';
+      const btn = document.getElementById('btn-campus-do-login');
+      if (btn) { btn.disabled = true; btn.textContent = '正在验证登录…'; }
+      try {
+        const res = await campus.login(u, p, c);
+        if (!res.ok) {
+          if (errEl) errEl.textContent = res.message || '登录失败';
+          if (res.reason === 'captcha') await loadLoginCaptcha();
+          return;
+        }
+        if (remember) await campus.vaultSet({ username: u, password: p, remember: true });
+        else await campus.vaultClear();
+        await applySessionInfo(res.session);
+        closeModal('campus-login-modal');
+        showToast(`登录成功${rt.campus.currentWeek ? `（第 ${rt.campus.currentWeek} 周）` : ''}`);
+        const cb = rt.campus.loginAfterCallback;
+        rt.campus.loginAfterCallback = null;
+        if (rt.space === 'campus') renderCampusView();
+        else if (rt.space === 'portal') refreshPortalStatusOnly();
+        if (typeof cb === 'function') await cb();
+      } catch (err) {
+        if (errEl) errEl.textContent = err.message || '网络异常，请确认已连接校园网';
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = '登录教务在线'; }
+      }
+      return;
+    }
+    if (act === 'campus-logout') {
+      await campus.logout();
+      rt.campus.loggedIn = false;
+      rt.campus.menuUrls = {};
+      rt.campus.roomResult = null;
+      refreshExamChipDomOnly();
+      renderCampusModal();
+      showToast('已退出教务在线登录');
+      return;
+    }
+    if (act === 'campus-sync-exams') { await syncCampusExams({ silent: false }); return; }
+    if (act === 'campus-sync-tt') {
+      const y = document.getElementById('tt-year-sel')?.value || '';
+      const t = document.getElementById('tt-term-sel')?.value || '';
+      await syncCampusTimetable(y, t);
+      return;
+    }
+    if (act === 'tt-week-step') {
+      const delta = parseInt(val, 10) || 0;
+      rt.campus.ttWeek = Math.min(26, Math.max(1, (rt.campus.ttWeek || rt.campus.currentWeek || 17) + delta));
+      renderCampusModal();
+      return;
+    }
+    if (act === 'tt-week-now') {
+      rt.campus.ttWeek = rt.campus.currentWeek || 17;
+      renderCampusModal();
+      return;
+    }
+    if (act === 'tt-set-view') { rt.campus.ttView = val; renderCampusModal(); return; }
+    if (act === 'tt-set-day') { rt.campus.ttDayIdx = parseInt(val, 10) || 0; renderCampusModal(); return; }
+    if (act === 'tt-pick-entry') {
+      const ei = parseInt(val, 10);
+      const list = (rt.campus.timetable && rt.campus.timetable.entries) || [];
+      rt.campus.ttSelectedEntry = list[ei] || null;
+      renderCampusModal();
+      return;
+    }
+    if (act === 'tt-close-detail') { rt.campus.ttSelectedEntry = null; renderCampusModal(); return; }
+    if (act === 'campus-init-rooms') { await initRoomQueryForm(); return; }
+    if (act === 'campus-query-rooms') { await runLiveRoomQuery(); return; }
+    if (act === 'room-period-filter') { rt.campus.roomPeriodFilter = val; renderCampusModal(); return; }
+    if (act === 'campus-sync-eva') { await syncCampusEvaList(); return; }
+    if (act === 'eva-set-all-exc') {
+      (rt.campus.evaPlan || []).forEach(it => { if (it.status !== 'done') it.tier = 'excellent'; });
+      renderCampusView();
+      showToast('已将全部待评课程设为拟评「优」（科内 11 优 + 2 良非全优）');
+      return;
+    }
+    if (act === 'eva-auto-quota') {
+      rt.campus.evaPlan = campus.buildQuotaPlan(rt.campus.evaPlan);
+      renderCampusView();
+      showToast('已按 25%/50%/25% 参考比例重新分配（未提交）');
+      return;
+    }
+    if (act === 'eva-set-tier') {
+      const idx = parseInt(el.getAttribute('data-idx'), 10);
+      if (rt.campus.evaPlan[idx] && rt.campus.evaPlan[idx].status !== 'done') {
+        rt.campus.evaPlan[idx].tier = val;
+        renderCampusModal();
+      }
+      return;
+    }
+    if (act === 'eva-submit-one') {
+      const idx = parseInt(el.getAttribute('data-idx'), 10);
+      openEvaConfirmModal('single', idx);
+      return;
+    }
+    if (act === 'eva-submit-all') { openEvaConfirmModal('all', -1); return; }
+    if (act === 'campus-eva-confirm-exec') {
+      const idx = parseInt(el.getAttribute('data-idx'), 10);
+      await executeEvaSubmissions(val === 'single' ? 'single' : 'all', isNaN(idx) ? -1 : idx);
+      return;
+    }
+    if (act === 'campus-bg-minimize') {
+      if (rt.campusTask) {
+        rt.campusTask.minimized = true;
+        const pm = document.getElementById('campus-progress-modal');
+        if (pm) pm.classList.remove('open');
+        syncBodyLock();
+        updateCampusProgressUi();
+      }
+      return;
+    }
+    if (act === 'campus-bg-restore') {
+      if (rt.campusTask) {
+        rt.campusTask.minimized = false;
+        const pm = document.getElementById('campus-progress-modal');
+        if (pm) pm.classList.add('open');
+        syncBodyLock();
+        updateCampusProgressUi();
+      }
+      return;
+    }
+    if (act === 'campus-task-cancel') {
+      if (rt.campusTask) {
+        rt.campusTask.cancelled = true;
+        rt.campus.evaBatchAbort = true;
+        showToast('已请求取消当前教务同步');
+      }
+      return;
+    }
     if (act === 'switch-course') {
+      if (rt.bookshelfManageMode) return;
       closeModal('bookshelf-modal');
       await activateCourse(val, false);
       showToast(`已切换至《${rt.course.courseMeta.title}》`);
@@ -1989,6 +5352,7 @@
       }
       clearAutoNext();
       rt.tab = val; rt.sourceFilter = 'all'; rt.retestRoundIds = null;
+      rt.sessionBatchOffset = 0;
       rt.pinnedKeepIds.clear(); rt.listPage = 0;
       saveResume(''); saveProg(false);
       renderAll(); window.scrollTo(0, 0);
@@ -2070,18 +5434,56 @@
       checkChoiceEasterEgg(true);
       return;
     }
-    if (act === 'toggle-splash') {
-      rt.prefs.splashEnabled = !(rt.prefs.splashEnabled !== false);
+    if (act === 'replay-tab-egg') {
+      e.stopPropagation();
+      const variant = el.getAttribute('data-variant') === 'grub' ? 'grub' : 'king';
+      closeAllModals();
+      checkTabEasterEgg(val, variant);
+      return;
+    }
+    if (act === 'set-font-size') {
+      rt.prefs.fontSize = (val === 'compact' || val === 'large') ? val : 'normal';
+      const seg = el.closest('.tier-seg');
+      if (seg) setSegActiveInPlace(seg, rt.prefs.fontSize, true);
+      applyFontSize();
       await store.saveGlobalPrefs(rt.prefs);
-      renderSettingsModal();
+      return;
+    }
+    if (act === 'set-session-limit') {
+      rt.sessionLimit = parseInt(val, 10) === 20 ? 20 : 0;
+      rt.sessionBatchOffset = 0;
+      rt.focusIdx[rt.tab] = 0;
+      rt.listPage = 0;
+      if (document.getElementById('filter-modal').classList.contains('open')) renderFilterModal();
+      renderAll();
+      return;
+    }
+    if (act === 'next-session-batch') {
+      const all = getFilteredIdsFull();
+      const nextOff = rt.sessionBatchOffset + 20;
+      rt.sessionBatchOffset = nextOff < all.length ? nextOff : 0;
+      rt.focusIdx[rt.tab] = 0;
+      rt.listPage = 0;
+      renderAll();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (act === 'toggle-splash') {
+      triggerHaptic('toggle');
+      rt.prefs.splashEnabled = !(rt.prefs.splashEnabled !== false);
+      el.setAttribute('aria-pressed', String(rt.prefs.splashEnabled));
+      pulseToggleStretch(el);
+      await store.saveGlobalPrefs(rt.prefs);
       return;
     }
     if (act === 'toggle-particles') {
+      triggerHaptic('toggle');
       rt.prefs.particlesEnabled = !(rt.prefs.particlesEnabled !== false);
+      el.setAttribute('aria-pressed', String(rt.prefs.particlesEnabled));
+      pulseToggleStretch(el);
       applyParticlesPref();
       syncComboEmbers();
       await store.saveGlobalPrefs(rt.prefs);
-      renderSettingsModal();
       return;
     }
     if (act === 'set-exp-mode') {
@@ -2159,15 +5561,19 @@
       rec.status = nextMas ? 'mastered' : 'unseen';
       rec.updatedAt = now;
       if (nextMas) {
-        rec.inWrongBook = false; rec.wrongBookUpdatedAt = now;
+        rec.inWrongBook = false; rec.wrongBookUpdatedAt = now; rec.nextReviewAt = 0;
         rt.sessionStreak = (rt.sessionStreak || 0) + 1;
+        recordDailyActivity();
         playFeedbackSound(true);
         if (UQ.particles && rt.prefs.particlesEnabled !== false) UQ.particles.burstOption(el, { isOk: true });
       }
       rt.progress.records[id] = rec;
       if (nextMas && rt.onlyUnseen) rt.pinnedKeepIds.add(id);
       saveProg(true); patchCardInPlace(id);
-      if (nextMas && rt.prefs.viewMode === 'focus' && rt.prefs.autoNext) {
+      const qObj = rt.idx.qMap.get(id);
+      const eggTab = (qObj && rt.idx.kindToTab.get(qObj.kind)) || rt.tab;
+      const triggeredEgg = nextMas ? checkTabEasterEgg(eggTab, null) : false;
+      if (!triggeredEgg && nextMas && rt.prefs.viewMode === 'focus' && rt.prefs.autoNext) {
         clearAutoNext();
         rt.autoNextTimer = setTimeout(() => { if ((rt.focusIdx[rt.tab] || 0) < rt.lastRenderedIds.length - 1) stepFocus(1); }, 450);
       }
@@ -2179,10 +5585,25 @@
       const nextW = !rec.inWrongBook;
       rec.inWrongBook = nextW;
       rec.wrongBookUpdatedAt = now;
-      if (nextW) { rec.status = 'wrong'; rec.wrongCount = (rec.wrongCount || 0) + 1; rec.lastWrongAt = now; rec.streak = 0; rt.sessionStreak = 0; playFeedbackSound(false); }
-      else if (rec.status === 'wrong') rec.status = 'unseen';
+      if (nextW) {
+        rec.status = 'wrong';
+        rec.wrongCount = (rec.wrongCount || 0) + 1;
+        rec.lastWrongAt = now;
+        rec.nextReviewAt = now + (rt.prefs.cooldownSec || 600) * 1000;
+        rec.streak = 0;
+        rt.sessionStreak = 0;
+        recordDailyActivity();
+        playFeedbackSound(false);
+      } else if (rec.status === 'wrong') {
+        rec.status = 'unseen';
+        rec.nextReviewAt = 0;
+      }
       rt.progress.records[id] = rec;
       saveProg(true); patchCardInPlace(id);
+      if (nextW) {
+        const qObj = rt.idx.qMap.get(id);
+        checkTabEasterEgg((qObj && rt.idx.kindToTab.get(qObj.kind)) || rt.tab, null);
+      }
       return;
     }
     if (act === 'toggle-star') {
@@ -2240,37 +5661,69 @@
     if (act === 'toggle-zen') { rt.zenMode = !rt.zenMode; applyZen(); return; }
     if (act === 'toggle-wb') { rt.prefs.sidebarOpen = !rt.prefs.sidebarOpen; await store.saveGlobalPrefs(rt.prefs); renderWorkbench(rt.lastRenderedIds); return; }
     if (act === 'toggle-theme') {
+      triggerHaptic('toggle');
       rt.prefs.theme = rt.prefs.theme === 'dark' ? 'light' : 'dark';
-      applyTheme(); await store.saveGlobalPrefs(rt.prefs);
-      if (document.getElementById('settings-modal').classList.contains('open')) renderSettingsModal();
+      if (el.classList.contains('toggle-btn')) {
+        el.setAttribute('aria-pressed', String(rt.prefs.theme === 'dark'));
+        pulseToggleStretch(el);
+      }
+      applyTheme(e); await store.saveGlobalPrefs(rt.prefs);
       return;
     }
     if (act === 'set-font-style') {
       rt.prefs.fontStyle = val === 'sans' ? 'sans' : 'serif';
+      const seg = el.closest('.tier-seg');
+      if (seg) setSegActiveInPlace(seg, rt.prefs.fontStyle, true);
       applyFontStyle(); await store.saveGlobalPrefs(rt.prefs);
-      if (document.getElementById('settings-modal').classList.contains('open')) renderSettingsModal();
       return;
     }
     if (act === 'toggle-sound') {
+      triggerHaptic('toggle');
       rt.prefs.soundEnabled = !rt.prefs.soundEnabled;
+      el.setAttribute('aria-pressed', String(rt.prefs.soundEnabled));
+      pulseToggleStretch(el);
       await store.saveGlobalPrefs(rt.prefs);
       if (rt.prefs.soundEnabled) playFeedbackSound(true);
-      if (document.getElementById('settings-modal').classList.contains('open')) renderSettingsModal();
       return;
     }
     if (act === 'set-default-exp') {
       rt.prefs.defaultExpMode = val; rt.expModeOverride = {};
-      await store.saveGlobalPrefs(rt.prefs); renderSettingsModal(); renderAll(); return;
+      const seg = el.closest('.tier-seg');
+      if (seg) setSegActiveInPlace(seg, val, true);
+      await store.saveGlobalPrefs(rt.prefs); renderAll(); return;
     }
-    if (act === 'set-merge-mode') { rt.mergeMode = val; renderSettingsModal(); return; }
+    if (act === 'set-merge-mode') {
+      rt.mergeMode = val;
+      const seg = el.closest('.tier-seg');
+      if (seg) setSegActiveInPlace(seg, val, true);
+      return;
+    }
     if (act === 'set-group') { rt.groupFilter = val; rt.sourceFilter = 'all'; rt.focusIdx[rt.tab] = 0; rt.listPage = 0; renderFilterModal(); renderAll(); return; }
     if (act === 'set-source') { rt.sourceFilter = val; rt.focusIdx[rt.tab] = 0; rt.listPage = 0; renderFilterModal(); renderAll(); return; }
     if (act === 'set-topic') { rt.topicFilter = val; rt.focusIdx[rt.tab] = 0; rt.listPage = 0; renderFilterModal(); renderAll(); return; }
     if (act === 'set-wrong-filter') { rt.wrongFilter = val; rt.focusIdx.wrong = 0; renderFilterModal(); renderAll(); return; }
-    if (act === 'toggle-unseen') { rt.onlyUnseen = !rt.onlyUnseen; rt.pinnedKeepIds.clear(); rt.focusIdx[rt.tab] = 0; renderFilterModal(); renderAll(); return; }
-    if (act === 'toggle-starred-only') { rt.onlyStarred = !rt.onlyStarred; rt.focusIdx[rt.tab] = 0; renderFilterModal(); renderAll(); return; }
+    if (act === 'toggle-unseen') {
+      triggerHaptic('toggle');
+      rt.onlyUnseen = !rt.onlyUnseen;
+      el.setAttribute('aria-pressed', String(rt.onlyUnseen));
+      pulseToggleStretch(el);
+      rt.pinnedKeepIds.clear(); rt.focusIdx[rt.tab] = 0; renderAll(); return;
+    }
+    if (act === 'toggle-starred-only') {
+      triggerHaptic('toggle');
+      rt.onlyStarred = !rt.onlyStarred;
+      el.setAttribute('aria-pressed', String(rt.onlyStarred));
+      pulseToggleStretch(el);
+      rt.focusIdx[rt.tab] = 0; renderAll(); return;
+    }
     if (act === 'set-view-mode') { rt.prefs.viewMode = val; await store.saveGlobalPrefs(rt.prefs); renderFilterModal(); renderAll(); return; }
-    if (act === 'toggle-pref') { rt.prefs[val] = !rt.prefs[val]; await store.saveGlobalPrefs(rt.prefs); renderFilterModal(); renderAll(); return; }
+    if (act === 'toggle-pref') {
+      triggerHaptic('toggle');
+      rt.prefs[val] = !rt.prefs[val];
+      el.setAttribute('aria-pressed', String(!!rt.prefs[val]));
+      pulseToggleStretch(el);
+      await store.saveGlobalPrefs(rt.prefs); renderAll(); return;
+    }
     if (act === 'reset-filters') {
       rt.groupFilter = 'all'; rt.sourceFilter = 'all'; rt.topicFilter = 'all';
       rt.onlyUnseen = false; rt.onlyStarred = false; rt.focusIdx[rt.tab] = 0; rt.listPage = 0;
@@ -2437,6 +5890,7 @@
       return;
     }
     if (act === 'export-prog-json') {
+      if (!rt.course) return;
       const ok = await downloadFile(`${rt.course.courseMeta.courseId}_progress.json`, JSON.stringify(rt.progress, null, 2));
       if (!ok) { showToast('已取消保存'); return; }
       rt.prefs.unsyncedOps = 0; await store.saveGlobalPrefs(rt.prefs); renderTopbar();
@@ -2483,6 +5937,7 @@
     }
     if (act === 'print-wrongbook') { buildPrintWrongbook(); return; }
     if (act === 'reset-all-progress') {
+      if (!rt.course) return;
       if (!confirm(`确定清空《${rt.course.courseMeta.title}》全部进度并全面换序吗？`)) return;
       rt.progress = merge.createEmptyProgress(rt.course.courseMeta.courseId);
       ensureOrders();
@@ -2505,7 +5960,190 @@
     }
   });
 
+  document.addEventListener('click', function (e) {
+    if (rt.space === 'portal' && rt.portalExpanded && !e.target.closest('#portal-capsule')) {
+      rt.portalExpanded = false;
+      updatePortalDropdown();
+    }
+  });
+
+  // Focus Astrolabe button bindings
+  const focusToggleBtn = document.getElementById('focus-toggle-btn');
+  if (focusToggleBtn) focusToggleBtn.addEventListener('click', () => {
+    rt.focusRunning = !rt.focusRunning;
+    focusToggleBtn.textContent = rt.focusRunning ? '暂停' : '继续专注';
+    if (rt.focusRunning) {
+      focusInterval = setInterval(() => {
+        if (rt.focusSec > 0) { rt.focusSec--; updateFocusTimerDom(); }
+        else { clearInterval(focusInterval); focusInterval = null; rt.focusRunning = false; focusToggleBtn.textContent = '已完成'; }
+      }, 1000);
+    } else if (focusInterval) { clearInterval(focusInterval); focusInterval = null; }
+  });
+  const focusResetBtn = document.getElementById('focus-reset-btn');
+  if (focusResetBtn) focusResetBtn.addEventListener('click', () => {
+    if (focusInterval) { clearInterval(focusInterval); focusInterval = null; }
+    rt.focusRunning = false; rt.focusSec = 25 * 60; updateFocusTimerDom();
+    if (focusToggleBtn) focusToggleBtn.textContent = '开始专注';
+  });
+  const focusCloseBtn = document.getElementById('focus-close-btn');
+  if (focusCloseBtn) focusCloseBtn.addEventListener('click', closeFocusMode);
+
+  // Stop 3D canvas animation when tab is hidden
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { if (UQ.hrbustModel) UQ.hrbustModel.stop(); }
+    else if (rt.space === 'portal' && !rt.focusOpen) renderPortalView(false);
+  });
+
+  // Live input listeners for Safe Delete, AI Prompt Generator & Portal Command Capsule
+  document.addEventListener('input', function (e) {
+    const tid = e.target && e.target.id;
+    if (tid === 'portal-cmd-input') {
+      clearInterval(portalTypingTimer);
+      portalTypingTimer = null;
+      rt.portalQuery = e.target.value;
+      rt.portalActiveIdx = 0;
+      rt.portalExpanded = rt.portalQuery.trim().length > 0;
+      updatePortalDropdown();
+      return;
+    }
+    if (tid === 'pref-school-name') {
+      rt.prefs.schoolName = e.target.value.trim().slice(0, 40);
+      store.saveGlobalPrefs(rt.prefs);
+      refreshPortalStatusOnly();
+      return;
+    }
+    if (tid === 'delete-confirm-input') {
+      updateDeleteModalState();
+      return;
+    }
+    if (tid === 'prompt-title' || tid === 'prompt-exam-date' || tid === 'prompt-exam-time' || tid === 'prompt-exam-loc') {
+      const map = { 'prompt-title': 'title', 'prompt-exam-date': 'examDate', 'prompt-exam-time': 'examTime', 'prompt-exam-loc': 'examLoc' };
+      rt.promptDraft[map[tid]] = e.target.value;
+      const pre = document.getElementById('prompt-preview-pre');
+      if (pre) pre.textContent = buildAiCoursePrompt(rt.promptDraft);
+      return;
+    }
+    if (e.target && e.target.classList && e.target.classList.contains('eva-comment-ta')) {
+      const idx = parseInt(e.target.getAttribute('data-idx'), 10);
+      const ci = parseInt(e.target.getAttribute('data-ci'), 10);
+      if (rt.campus.evaPlan[idx] && ci >= 0 && ci < 4) {
+        if (!Array.isArray(rt.campus.evaPlan[idx].comments)) rt.campus.evaPlan[idx].comments = ['', '', '', ''];
+        rt.campus.evaPlan[idx].comments[ci] = e.target.value;
+      }
+    }
+  });
+
+  // Live change listeners for campus timetable & cascading classroom selects
+  document.addEventListener('change', function (e) {
+    const t = e.target;
+    if (!t) return;
+    if (t.classList && t.classList.contains('room-sel')) {
+      const name = t.getAttribute('data-name');
+      const role = t.getAttribute('data-role');
+      rt.campus.roomSelections[name] = t.value;
+      if (role === 'area' || role === 'building') {
+        cascadeRoomForm();
+      }
+      return;
+    }
+    if (t.id === 'tt-year-sel' || t.id === 'tt-term-sel') {
+      const y = document.getElementById('tt-year-sel')?.value || '';
+      const tm = document.getElementById('tt-term-sel')?.value || '';
+      syncCampusTimetable(y, tm);
+    }
+  });
+
   // File Inputs
+  document.getElementById('file-import-ics').addEventListener('change', async function (e) {
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    try {
+      const txt = await f.text();
+      const res = campus.parseIcsTimetable(txt);
+      if (!res.entries.length) throw new Error('未识别到可导入的课程条目');
+      rt.prefs.customTimetable = res.entries;
+      rt.campus.ttWeek = 1;
+      await store.saveGlobalPrefs(rt.prefs);
+      renderCampusView();
+      showToast(`已导入 ${res.entries.length} 条课表记录${res.skippedCount ? `（跳过 ${res.skippedCount} 条）` : ''}`);
+    } catch (err) {
+      showToast('导入 .ics 失败：' + (err.message || String(err)));
+    }
+    e.target.value = '';
+  });
+
+  // Portal Command Form submit + arrow/Enter navigation (IME-safe)
+  document.addEventListener('submit', function (e) {
+    const fid = e.target && e.target.id;
+    if (fid === 'portal-cmd-form') {
+      e.preventDefault();
+      if (imeComposing) return;
+      executePortalCommand(rt.portalActiveIdx || 0);
+      return;
+    }
+    if (fid === 'global-search-form') {
+      e.preventDefault();
+      if (imeComposing) return;
+      const inp = document.getElementById('global-search-input');
+      if (inp) {
+        if (searchDebounceTimer) { clearTimeout(searchDebounceTimer); searchDebounceTimer = null; }
+        rt.searchKw = inp.value;
+        renderSearchModal();
+      }
+      const firstHit = document.querySelector('#search-results .search-hit');
+      if (firstHit) firstHit.click();
+    }
+  });
+
+  document.addEventListener('keydown', function (e) {
+    const tid = e.target && e.target.id;
+    if (tid === 'portal-cmd-input') {
+      if (e.isComposing || imeComposing) return;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        const p = parsePortalIntent(rt.portalQuery);
+        if (!p.items.length) return;
+        e.preventDefault();
+        rt.portalExpanded = true;
+        rt.portalActiveIdx = ((rt.portalActiveIdx || 0) + (e.key === 'ArrowDown' ? 1 : -1) + p.items.length) % p.items.length;
+        updatePortalDropdown();
+        return;
+      }
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        executePortalCommand(rt.portalActiveIdx || 0);
+        return;
+      }
+    }
+    if (tid === 'global-search-input' && e.key === 'Enter') {
+      if (e.isComposing || imeComposing) return;
+      e.preventDefault();
+      if (searchDebounceTimer) { clearTimeout(searchDebounceTimer); searchDebounceTimer = null; }
+      rt.searchKw = e.target.value;
+      renderSearchModal();
+      const firstHit = document.querySelector('#search-results .search-hit');
+      if (firstHit) firstHit.click();
+    }
+  });
+
+  // Jelly brand logo hover & press bounce delegation (phase-tear lockup handles its own canvas FX)
+  document.addEventListener('pointerenter', function (e) {
+    if (e.pointerType !== 'mouse') return;
+    const j = e.target.closest && e.target.closest('[data-jelly-logo]');
+    if (j && !j.classList.contains('brand-tear-wrap')) playJellyBounce(j, true);
+  }, true);
+  document.addEventListener('pointerdown', function (e) {
+    const j = e.target.closest && e.target.closest('[data-jelly-logo]');
+    if (j && !j.classList.contains('brand-tear-wrap')) {
+      triggerHaptic('jelly');
+      playJellyBounce(j, false);
+    }
+  }, true);
+  window.addEventListener('resize', () => {
+    syncAllSegThumbs(document, false);
+    if (portalBrandTear) portalBrandTear.rebuild();
+    if (aboutBrandTear) aboutBrandTear.rebuild();
+  }, { passive: true });
+
   document.getElementById('file-import-course').addEventListener('change', async function (e) {
     const f = e.target.files && e.target.files[0];
     if (!f) return;
@@ -2595,15 +6233,40 @@
 
   // Conflict-free Keyboard Shortcuts (Spec 6.2)
   document.addEventListener('keydown', function (e) {
+    if (e.key === 'F11') {
+      e.preventDefault();
+      const br = store.getBridge && store.getBridge();
+      if (br && typeof br.toggleFullscreen === 'function') {
+        br.toggleFullscreen().catch(() => {});
+      } else if (document.documentElement.requestFullscreen) {
+        if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+        else document.exitFullscreen().catch(() => {});
+      }
+      return;
+    }
     if (e.key === 'Escape') {
-      if (rt.zenMode && !document.querySelector('.modal-mask.open, .lb-mask.open')) {
+      if (rt.portalStageFullscreen) { toggleStageFullscreen(false); return; }
+      if (rt.focusOpen) { closeFocusMode(); return; }
+      if (rt.zenMode && rt.space === 'study' && !document.querySelector('.modal-mask.open, .lb-mask.open')) {
         rt.zenMode = false; applyZen(); return;
       }
       closeAllModals(); return;
     }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      if (rt.space === 'portal') {
+        const inp = document.getElementById('portal-cmd-input');
+        if (inp) { inp.focus(); rt.portalExpanded = true; updatePortalDropdown(); }
+      } else {
+        openModal('search-modal');
+      }
+      return;
+    }
     const active = document.activeElement;
     if (active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.isContentEditable)) return;
     if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    if (rt.space !== 'study') return;
 
     if (e.key === '/') { e.preventDefault(); openModal('search-modal'); return; }
     if (e.key === '?') { e.preventDefault(); openModal('shortcut-modal'); return; }
@@ -2670,9 +6333,26 @@
       UQ.particles.closeActiveOverlay();
       return true;
     }
+    if (rt.portalStageFullscreen) { toggleStageFullscreen(false); return true; }
+    if (rt.focusOpen) { closeFocusMode(); return true; }
+    const progModal = document.getElementById('campus-progress-modal');
+    if (progModal && progModal.classList.contains('open') && rt.campusTask) {
+      rt.campusTask.minimized = true;
+      progModal.classList.remove('open');
+      syncBodyLock();
+      updateCampusProgressUi();
+      return true;
+    }
+    const loginModal = document.getElementById('campus-login-modal');
+    if (loginModal && loginModal.classList.contains('open')) { closeModal('campus-login-modal'); return true; }
+    const evaConfirm = document.getElementById('campus-eva-confirm-modal');
+    if (evaConfirm && evaConfirm.classList.contains('open')) { closeModal('campus-eva-confirm-modal'); return true; }
     const anyModal = document.querySelector('.modal-mask.open, .lb-mask.open');
     if (anyModal) { closeAllModals(); return true; }
-    if (rt.zenMode) { rt.zenMode = false; applyZen(); return true; }
+    if (rt.space === 'study' && rt.zenMode) { rt.zenMode = false; applyZen(); return true; }
+    if (rt.space === 'campus' || rt.space === 'study') {
+      if (rt.prefs.startupSpace !== rt.space) { enterSpace('portal'); return true; }
+    }
     return false;
   }
 
@@ -2690,36 +6370,128 @@
     flushSaveProgNow,
     applyTheme,
     applyFontStyle,
+    applyFontSize,
     handleBack,
     checkChoiceEasterEgg,
+    checkTabEasterEgg,
     replayEasterEgg: () => checkChoiceEasterEgg(true),
-    getChoiceProgressStats
+    getChoiceProgressStats,
+    getTabProgressStats,
+    getCourseExamInfo,
+    formatExamDisplay,
+    buildAiCoursePrompt,
+    buildAskAiText,
+    stripJsonFences,
+    openDeleteCourseModal,
+    restoreDeletedCourse,
+    recordDailyActivity,
+    enterSpace,
+    setStartupSpace,
+    setCampusMode,
+    executePortalCommand,
+    parsePortalIntent,
+    playJellyBounce,
+    computeDailyStudyTarget,
+    exportCoursePack,
+    openFocusMode,
+    closeFocusMode,
+    toggleStageFullscreen,
+    getModelStats: () => (UQ.hrbustModel ? UQ.hrbustModel.getStats() : null),
+    getTypingTrailStats: () => (UQ.typingTrail ? UQ.typingTrail.getStats() : null),
+    getSplashLayout: () => (UQ.particles && UQ.particles.getLastSplashLayout ? UQ.particles.getLastSplashLayout() : null),
+    getBrandTearState: () => (portalBrandTear ? portalBrandTear.getState() : null),
+    getAmbientState: () => (UQ.particles && UQ.particles.ambientBackdrop ? UQ.particles.ambientBackdrop.getState() : null),
+    syncAllSegThumbs,
+    openCampusModal: (tab) => { enterSpace('campus', { tab }); },
+    getCampusState: () => rt.campus,
+    refreshExamChipDomOnly,
+    syncCampusExams,
+    syncCampusTimetable,
+    initRoomQueryForm,
+    runLiveRoomQuery,
+    syncCampusEvaList
   };
 
-  // ===== Bootstrap (Supports single or multi embedded courses) =====
+  // ===== Bootstrap (Supports single or multi embedded courses + pinned startup space) =====
   async function boot() {
     await store.init();
     rt.prefs = await store.loadGlobalPrefs();
     applyTheme();
+    if (UQ.particles && UQ.particles.ambientBackdrop) UQ.particles.ambientBackdrop.init();
+    applyAmbientBgPref();
     applyFontStyle();
+    applyFontSize();
     applyParticlesPref();
+    applyTypingTrailPref();
+
+    const startSp = (rt.prefs.startupSpace === 'campus' || rt.prefs.startupSpace === 'study') ? rt.prefs.startupSpace : 'portal';
+    rt.space = startSp;
+    document.body.setAttribute('data-space', startSp);
+
     if (rt.prefs.splashEnabled !== false && UQ.particles && typeof UQ.particles.playSplash === 'function') {
-      UQ.particles.playSplash({ durationMs: 2650 });
+      const targetLabel = startSp === 'study'
+        ? '已固定直达 · 专业刷题空间'
+        : (startSp === 'campus' ? `已固定直达 · ${getCampusSpaceTitle()}` : '正在唤醒 Serenty 光轨门户');
+      UQ.particles.playSplash({
+        durationMs: 1850,
+        targetLabel,
+        dotColor: startSp === 'study' ? 'var(--indigo)' : 'var(--accent)'
+      });
     }
+
+    const deletedSet = new Set(Array.isArray(rt.prefs.deletedBuiltinIds) ? rt.prefs.deletedBuiltinIds : []);
+    rt.purgedBuiltinMetas = [];
     if (Array.isArray(window.__EMBEDDED_COURSES__)) {
       for (let i = 0; i < window.__EMBEDDED_COURSES__.length; i++) {
-        await store.saveCourse(window.__EMBEDDED_COURSES__[i], true);
+        const pack = window.__EMBEDDED_COURSES__[i];
+        if (!pack || !pack.courseMeta) continue;
+        const cid = pack.courseMeta.courseId;
+        if (deletedSet.has(cid)) {
+          // Strip heavy questions/assets & release reference so deleted builtin courses consume zero runtime memory
+          rt.purgedBuiltinMetas.push({
+            courseId: cid,
+            title: pack.courseMeta.title || cid,
+            subtitle: pack.courseMeta.subtitle || '',
+            questionCount: Array.isArray(pack.questions) ? pack.questions.length : 0
+          });
+          window.__EMBEDDED_COURSES__[i] = null;
+          await store.deleteCourse(cid);
+          continue;
+        }
+        await store.saveCourse(pack, true);
       }
     } else if (window.__EMBEDDED_COURSE__) {
-      await store.saveCourse(window.__EMBEDDED_COURSE__, true);
+      const cid = window.__EMBEDDED_COURSE__.courseMeta && window.__EMBEDDED_COURSE__.courseMeta.courseId;
+      if (cid && deletedSet.has(cid)) {
+        rt.purgedBuiltinMetas.push({
+          courseId: cid,
+          title: window.__EMBEDDED_COURSE__.courseMeta.title || cid,
+          subtitle: window.__EMBEDDED_COURSE__.courseMeta.subtitle || '',
+          questionCount: Array.isArray(window.__EMBEDDED_COURSE__.questions) ? window.__EMBEDDED_COURSE__.questions.length : 0
+        });
+        window.__EMBEDDED_COURSE__ = null;
+        await store.deleteCourse(cid);
+      } else {
+        await store.saveCourse(window.__EMBEDDED_COURSE__, true);
+      }
     }
     const list = await store.listCourses();
     rt.coursesList = list;
+    const visibleList = getVisibleCourses();
     let targetId = rt.prefs.lastCourseId;
-    if (!targetId || !list.some(c => c.courseId === targetId)) {
-      targetId = list[0] ? list[0].courseId : '';
+    if (!targetId || !visibleList.some(c => c.courseId === targetId)) {
+      targetId = visibleList[0] ? visibleList[0].courseId : '';
     }
     if (targetId) await activateCourse(targetId, true);
+    await rebuildCourseSearchCache();
+    await loadCampusCache();
+    enterSpace(startSp, { introScatter: startSp === 'portal' });
+    if (isHrbustMode() && campus.isSupported()) {
+      setTimeout(async () => {
+        const ok = await ensureCampusSessionQuiet();
+        if (ok) syncCampusExams({ silent: true });
+      }, 1200);
+    }
   }
 
   boot().catch(err => {

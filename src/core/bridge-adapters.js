@@ -23,7 +23,8 @@
       capabilities: {
         canPickNativeFile: true,
         canSaveNativeFile: true,
-        canChooseDataDir: true
+        canChooseDataDir: true,
+        canCampusProxy: true
       },
       async init() {
         const info = await invoke('get_storage_info');
@@ -75,6 +76,26 @@
       },
       setTheme(theme) {
         invoke('set_window_theme', { theme: theme === 'dark' ? 'dark' : 'light' }).catch(() => {});
+      },
+      async toggleFullscreen() {
+        return !!(await invoke('toggle_fullscreen'));
+      },
+      async campusHttp(req) {
+        return await invoke('campus_http', { req });
+      },
+      async campusClearCookies() {
+        await invoke('campus_clear_cookies');
+      },
+      async campusVaultGet() {
+        const res = await invoke('campus_vault_get');
+        if (!res) return null;
+        try { return JSON.parse(String(res)); } catch (e) { return null; }
+      },
+      async campusVaultSet(obj) {
+        await invoke('campus_vault_set', { payload: JSON.stringify(obj || {}) });
+      },
+      async campusVaultClear() {
+        await invoke('campus_vault_clear');
       }
     };
   }
@@ -115,7 +136,8 @@
       capabilities: {
         canPickNativeFile: typeof native.pickJsonFile === 'function',
         canSaveNativeFile: typeof native.saveTextFile === 'function',
-        canChooseDataDir: false
+        canChooseDataDir: false,
+        canCampusProxy: typeof native.campusHttp === 'function'
       },
       async init() {
         let dataDir = '';
@@ -171,6 +193,28 @@
         if (typeof native.setTheme === 'function') {
           try { native.setTheme(theme === 'dark' ? 'dark' : 'light'); } catch (e) {}
         }
+      },
+      async campusHttp(req) {
+        const raw = await callAsync((reqId) => native.campusHttp(reqId, JSON.stringify(req || {})));
+        if (typeof raw === 'string') return JSON.parse(raw);
+        return raw;
+      },
+      async campusClearCookies() {
+        await callAsync((reqId) => native.campusClearCookies(reqId));
+      },
+      async campusVaultGet() {
+        const raw = await callAsync((reqId) => native.campusVaultGet(reqId));
+        if (!raw) return null;
+        if (typeof raw === 'string') {
+          try { return JSON.parse(raw); } catch (e) { return null; }
+        }
+        return raw;
+      },
+      async campusVaultSet(obj) {
+        await callAsync((reqId) => native.campusVaultSet(reqId, JSON.stringify(obj || {})));
+      },
+      async campusVaultClear() {
+        await callAsync((reqId) => native.campusVaultClear(reqId));
       }
     };
   }

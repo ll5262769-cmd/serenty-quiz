@@ -1,7 +1,7 @@
 {
   "name": "Serenty",
   "short_name": "Serenty",
-  "description": "三合一专业课离线刷题应用（622 题全量三段式教学解析）",
+  "description": "Serenty 校园教务与三合一专业课离线工作台",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

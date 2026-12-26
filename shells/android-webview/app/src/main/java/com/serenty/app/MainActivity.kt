@@ -1,8 +1,11 @@
 package com.serenty.app
 
 import android.annotation.SuppressLint
+import android.content.Context
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.view.ViewGroup
@@ -10,11 +13,13 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.webkit.WebViewAssetLoader
@@ -25,7 +30,9 @@ import java.util.concurrent.Executors
 
 class MainActivity : AppCompatActivity() {
 
+    private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
+    private lateinit var campusProxy: CampusProxy
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private var pendingPickReqId: String? = null
@@ -85,24 +92,44 @@ class MainActivity : AppCompatActivity() {
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
 
-        webView = WebView(this).apply {
+        val prefs = getSharedPreferences("serenty_prefs", Context.MODE_PRIVATE)
+        val sysNight = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val initDark = if (prefs.contains("theme_dark")) prefs.getBoolean("theme_dark", sysNight) else sysNight
+        val initBg = Color.parseColor(if (initDark) "#1F1E1D" else "#F5F4EF")
+
+        rootContainer = FrameLayout(this).apply {
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            setBackgroundColor(Color.parseColor("#F5F4EF"))
+            setBackgroundColor(initBg)
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(initBg)
             overScrollMode = WebView.OVER_SCROLL_IF_CONTENT_SCROLLS
         }
-        setContentView(webView)
+        rootContainer.addView(webView)
+        setContentView(rootContainer)
 
-        // Apply safe-area padding for status & navigation bars across Android 10–15
-        ViewCompat.setOnApplyWindowInsetsListener(webView) { v, insets ->
-            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            v.setPadding(sys.left, sys.top, sys.right, sys.bottom)
-            insets
+        // Android WebView ignores its own View.setPadding(); apply insets on the parent FrameLayout
+        // so content stays clear of status bar, display cutout / capsule, navigation bar, and IME.
+        ViewCompat.setOnApplyWindowInsetsListener(rootContainer) { v, insets ->
+            val sys = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
+            )
+            val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+            v.setPadding(sys.left, sys.top, sys.right, maxOf(sys.bottom, ime.bottom))
+            WindowInsetsCompat.CONSUMED
         }
-        applySystemBars(false)
+        ViewCompat.requestApplyInsets(rootContainer)
+        applySystemBars(initDark)
 
         val assetLoader = WebViewAssetLoader.Builder()
             .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(this))
@@ -120,8 +147,11 @@ class MainActivity : AppCompatActivity() {
             textZoom = 100
         }
 
+        campusProxy = CampusProxy(this)
+
         val bridge = QuizBridge(
             context = this,
+            campusProxy = campusProxy,
             onPickJson = { reqId ->
                 runOnUiThread {
                     pendingPickReqId = reqId
@@ -138,7 +168,11 @@ class MainActivity : AppCompatActivity() {
                 }
             },
             onThemeChange = { isDark ->
+                prefs.edit().putBoolean("theme_dark", isDark).apply()
                 runOnUiThread { applySystemBars(isDark) }
+            },
+            onResolveAsync = { reqId, ok, literalPayload ->
+                resolveJs(reqId, ok, literalPayload)
             }
         )
 
@@ -175,11 +209,16 @@ class MainActivity : AppCompatActivity() {
     private fun applySystemBars(isDark: Boolean) {
         val bg = Color.parseColor(if (isDark) "#1F1E1D" else "#F5F4EF")
         @Suppress("DEPRECATION")
-        window.statusBarColor = bg
+        window.statusBarColor = Color.TRANSPARENT
         @Suppress("DEPRECATION")
-        window.navigationBarColor = bg
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        window.decorView.setBackgroundColor(bg)
+        rootContainer.setBackgroundColor(bg)
         webView.setBackgroundColor(bg)
-        val controller = WindowInsetsControllerCompat(window, webView)
+        val controller = WindowInsetsControllerCompat(window, rootContainer)
         controller.isAppearanceLightStatusBars = !isDark
         controller.isAppearanceLightNavigationBars = !isDark
     }
@@ -203,6 +242,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::campusProxy.isInitialized) campusProxy.shutdown()
         ioExecutor.shutdownNow()
         webView.destroy()
         super.onDestroy()

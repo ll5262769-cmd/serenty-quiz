@@ -6,9 +6,16 @@
   const DB_VER = 1;
   const LS_PREFIX = 'uq_v1_';
 
+  const DEFAULT_EXAM_SCHEDULES = {
+    'hvi-2026': { date: '2026-12-29', time: '18:00', endTime: '19:40', location: '西-新J407' },
+    'ps-2026': { date: '2026-12-28', time: '18:00', endTime: '19:40', location: '西-新J409' },
+    'em-2026': { date: '2027-01-05', time: '10:10', endTime: '11:50', location: '西-新H507' }
+  };
+
   const DEFAULT_PREFS = {
     theme: 'light',
     fontStyle: 'serif',          // 'serif' | 'sans'
+    fontSize: 'normal',          // 'compact' | 'normal' | 'large'
     soundEnabled: false,
     splashEnabled: true,
     particlesEnabled: true,
@@ -23,8 +30,42 @@
     clozeMode: true,             // true: 仅遮采分点; false: 整段遮罩
     lastCourseId: '',
     sidebarOpen: true,
-    unsyncedOps: 0
+    unsyncedOps: 0,
+    startupSpace: 'portal',      // 'portal' | 'campus' | 'study'
+    modelWireframe: true,
+    typingTrailEnabled: true,
+    campusMode: (global.__DEFAULT_CAMPUS_MODE__ === 'generic') ? 'generic' : 'hrbust', // 'hrbust' | 'generic'
+    schoolName: '',
+    ambientBgEnabled: true,
+    hapticEnabled: true,
+    hiddenBuiltinIds: [],
+    deletedBuiltinIds: [],
+    customTimetable: [],
+    customExams: [],
+    examSchedules: {},
+    dailyTotals: {}
   };
+
+  function clonePrefs(src) {
+    const defCampus = (global.__DEFAULT_CAMPUS_MODE__ === 'generic') ? 'generic' : 'hrbust';
+    const out = Object.assign({}, DEFAULT_PREFS, src || {});
+    out.startupSpace = (out.startupSpace === 'campus' || out.startupSpace === 'study') ? out.startupSpace : 'portal';
+    out.campusMode = (out.campusMode === 'generic' || out.campusMode === 'hrbust') ? out.campusMode : defCampus;
+    out.schoolName = typeof out.schoolName === 'string' ? out.schoolName.trim().slice(0, 40) : '';
+    out.modelWireframe = out.modelWireframe !== false;
+    out.typingTrailEnabled = out.typingTrailEnabled !== false;
+    out.ambientBgEnabled = out.ambientBgEnabled !== false;
+    out.hapticEnabled = out.hapticEnabled !== false;
+    out.hiddenBuiltinIds = Array.isArray(out.hiddenBuiltinIds) ? out.hiddenBuiltinIds.slice() : [];
+    out.deletedBuiltinIds = Array.isArray(out.deletedBuiltinIds) ? out.deletedBuiltinIds.slice() : [];
+    out.customTimetable = Array.isArray(out.customTimetable) ? out.customTimetable.slice() : [];
+    out.customExams = Array.isArray(out.customExams) ? out.customExams.slice() : [];
+    out.examSchedules = (out.examSchedules && typeof out.examSchedules === 'object' && !Array.isArray(out.examSchedules))
+      ? Object.assign({}, out.examSchedules) : {};
+    out.dailyTotals = (out.dailyTotals && typeof out.dailyTotals === 'object' && !Array.isArray(out.dailyTotals))
+      ? Object.assign({}, out.dailyTotals) : {};
+    return out;
+  }
 
   function probeLocalStorage() {
     try {
@@ -87,7 +128,7 @@
     let backend = 'memory';
     const memCourses = new Map();
     const memProgress = new Map();
-    let memPrefs = Object.assign({}, DEFAULT_PREFS);
+    let memPrefs = clonePrefs();
 
     async function init() {
       if (global.__QUIZ_BRIDGE__ && typeof global.__QUIZ_BRIDGE__.kvGet === 'function') {
@@ -125,7 +166,7 @@
         };
       }
       memProgress.clear();
-      memPrefs = Object.assign({}, DEFAULT_PREFS);
+      memPrefs = clonePrefs();
       // Keep only builtin courses in memory; custom courses reload from new dataDir
       Array.from(memCourses.entries()).forEach(([cid, entry]) => {
         if (!entry || !entry.isBuiltin) memCourses.delete(cid);
@@ -224,8 +265,6 @@
     }
 
     async function deleteCourse(courseId) {
-      const entry = memCourses.get(courseId);
-      if (entry && entry.isBuiltin) throw new Error('不能删除内置默认课程');
       memCourses.delete(courseId);
       memProgress.delete(courseId);
       if (bridge) {
@@ -312,13 +351,13 @@
         memPrefs.theme = 'dark';
       }
       if (saved && typeof saved === 'object') {
-        memPrefs = Object.assign({}, DEFAULT_PREFS, saved);
+        memPrefs = clonePrefs(saved);
       }
-      return Object.assign({}, memPrefs);
+      return clonePrefs(memPrefs);
     }
 
     async function saveGlobalPrefs(prefs) {
-      memPrefs = Object.assign({}, DEFAULT_PREFS, prefs);
+      memPrefs = clonePrefs(prefs);
       if (bridge) {
         try { await bridge.kvSet('meta/prefs', JSON.stringify(memPrefs)); } catch (e) {}
         return;
@@ -331,6 +370,43 @@
       }
     }
 
+    async function loadCampusState() {
+      if (bridge) {
+        try {
+          const raw = await bridge.kvGet('campus/state');
+          if (raw) return JSON.parse(raw);
+        } catch (e) {}
+        return null;
+      }
+      if (db) {
+        try {
+          const row = await idbOp(db, 'meta', 'readonly', os => os.get('campus_state'));
+          if (row && row.value) return row.value;
+        } catch (e) {}
+      }
+      if (lsOk) {
+        try {
+          const raw = global.localStorage.getItem(LS_PREFIX + 'campus_state');
+          if (raw) return JSON.parse(raw);
+        } catch (e) {}
+      }
+      return null;
+    }
+
+    async function saveCampusState(stateObj) {
+      if (!stateObj || typeof stateObj !== 'object') return;
+      if (bridge) {
+        try { await bridge.kvSet('campus/state', JSON.stringify(stateObj)); } catch (e) {}
+        return;
+      }
+      if (lsOk) {
+        try { global.localStorage.setItem(LS_PREFIX + 'campus_state', JSON.stringify(stateObj)); } catch (e) {}
+      }
+      if (db) {
+        try { await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'campus_state', value: stateObj })); } catch (e) {}
+      }
+    }
+
     function getBackendInfo() {
       return {
         backend,
@@ -340,7 +416,7 @@
         isCustomDir: !!bridgeInfo.isCustomDir,
         capabilities: bridge && bridge.capabilities
           ? Object.assign({}, bridge.capabilities)
-          : { canPickNativeFile: false, canSaveNativeFile: false, canChooseDataDir: false }
+          : { canPickNativeFile: false, canSaveNativeFile: false, canChooseDataDir: false, canCampusProxy: false }
       };
     }
 
@@ -359,11 +435,13 @@
       saveProgress,
       loadGlobalPrefs,
       saveGlobalPrefs,
+      loadCampusState,
+      saveCampusState,
       getBackendInfo,
       getBridge,
       DEFAULT_PREFS
     };
   }
 
-  UQ.storage = { createStorageAdapter, DEFAULT_PREFS };
+  UQ.storage = { createStorageAdapter, DEFAULT_PREFS, DEFAULT_EXAM_SCHEDULES };
 })(window);
