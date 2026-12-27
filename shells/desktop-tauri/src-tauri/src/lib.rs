@@ -1,11 +1,16 @@
 mod campus;
 
 use serde::{Deserialize, Serialize};
-use std::fs;
+use std::fs::{self, File};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
+use std::time::{Duration, SystemTime};
 use tauri::{image::Image, window::Color, AppHandle, LogicalSize, Manager, Size, Theme, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 const ICON_LIGHT_PNG: &[u8] = include_bytes!("../icons/icon-light-128.png");
 const ICON_DARK_PNG: &[u8] = include_bytes!("../icons/icon-dark-128.png");
@@ -188,12 +193,42 @@ fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("无法创建目录: {}", e))?;
     }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, content.as_bytes()).map_err(|e| format!("写入临时文件失败: {}", e))?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
+    // Low-frequency .json.bak rotation (at most once every 10 minutes) for progress/ files
+    let is_progress = path
+        .parent()
+        .and_then(|p| p.file_name())
+        .and_then(|n| n.to_str())
+        == Some("progress");
+    if is_progress && path.exists() {
+        let bak = path.with_extension("json.bak");
+        let should_bak = match fs::metadata(&bak).and_then(|m| m.modified()) {
+            Ok(mtime) => SystemTime::now()
+                .duration_since(mtime)
+                .map(|d| d >= Duration::from_secs(600))
+                .unwrap_or(true),
+            Err(_) => true,
+        };
+        if should_bak {
+            let _ = fs::copy(path, &bak);
+        }
     }
-    fs::rename(&tmp, path).map_err(|e| format!("提交文件失败: {}", e))?;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let fname = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("data.json");
+    let tmp = path.with_file_name(format!("{}.{}.{}.tmp", fname, std::process::id(), seq));
+    {
+        let mut f = File::create(&tmp).map_err(|e| format!("创建临时文件失败: {}", e))?;
+        if let Err(e) = f.write_all(content.as_bytes()).and_then(|_| f.sync_all()) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("写入临时文件失败: {}", e));
+        }
+    }
+    if let Err(e) = fs::rename(&tmp, path) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("提交文件失败: {}", e));
+    }
     Ok(())
 }
 
@@ -227,18 +262,44 @@ fn get_storage_info(app: AppHandle) -> Result<StorageInfo, String> {
 fn kv_get(app: AppHandle, key: String) -> Result<Option<String>, String> {
     let (root, _) = resolve_data_dir(&app)?;
     let path = key_to_path(&root, &key)?;
-    if !path.exists() {
-        return Ok(None);
+    if path.exists() {
+        if let Ok(txt) = fs::read_to_string(&path) {
+            if serde_json::from_str::<serde_json::Value>(&txt).is_ok() {
+                return Ok(Some(txt));
+            }
+        }
+        // Self-heal corrupted primary JSON from .json.bak when available
+        let bak = path.with_extension("json.bak");
+        if bak.exists() {
+            if let Ok(btxt) = fs::read_to_string(&bak) {
+                if serde_json::from_str::<serde_json::Value>(&btxt).is_ok() {
+                    let _ = atomic_write(&path, &btxt);
+                    return Ok(Some(btxt));
+                }
+            }
+        }
+        let txt = fs::read_to_string(&path).map_err(|e| format!("读取失败: {}", e))?;
+        return Ok(Some(txt));
     }
-    let txt = fs::read_to_string(&path).map_err(|e| format!("读取失败: {}", e))?;
-    Ok(Some(txt))
+    let bak = path.with_extension("json.bak");
+    if bak.exists() {
+        if let Ok(btxt) = fs::read_to_string(&bak) {
+            if serde_json::from_str::<serde_json::Value>(&btxt).is_ok() {
+                let _ = atomic_write(&path, &btxt);
+                return Ok(Some(btxt));
+            }
+        }
+    }
+    Ok(None)
 }
 
 #[tauri::command]
-fn kv_set(app: AppHandle, key: String, value: String) -> Result<(), String> {
+async fn kv_set(app: AppHandle, key: String, value: String) -> Result<(), String> {
     let (root, _) = resolve_data_dir(&app)?;
     let path = key_to_path(&root, &key)?;
-    atomic_write(&path, &value)
+    tauri::async_runtime::spawn_blocking(move || atomic_write(&path, &value))
+        .await
+        .map_err(|e| format!("异步写入失败: {}", e))?
 }
 
 #[tauri::command]
@@ -319,13 +380,17 @@ async fn save_text_file(app: AppHandle, filename: String, content: String) -> Re
         .and_then(|s| s.to_str())
         .unwrap_or("export.json")
         .to_string();
+    let lc_name = safe_name.to_ascii_lowercase();
     let picked = tauri::async_runtime::spawn_blocking(move || {
-        app_clone
-            .dialog()
-            .file()
-            .set_file_name(&safe_name)
-            .add_filter("JSON Files", &["json"])
-            .blocking_save_file()
+        let mut dlg = app_clone.dialog().file().set_file_name(&safe_name);
+        if lc_name.ends_with(".html") || lc_name.ends_with(".htm") {
+            dlg = dlg.add_filter("HTML Files", &["html", "htm"]);
+        } else if lc_name.ends_with(".md") {
+            dlg = dlg.add_filter("Markdown Files", &["md"]);
+        } else {
+            dlg = dlg.add_filter("JSON Files", &["json"]);
+        }
+        dlg.blocking_save_file()
     })
     .await
     .map_err(|e| format!("打开保存对话框失败: {}", e))?;
@@ -359,7 +424,7 @@ async fn choose_data_dir(app: AppHandle) -> Result<Option<StorageInfo>, String> 
     fs::create_dir_all(&new_dir).map_err(|e| format!("无法访问所选目录: {}", e))?;
 
     // Migrate missing data subdirectories cleanly without overwriting newer cloud data
-    for sub in ["progress", "courses", "meta"] {
+    for sub in ["progress", "courses", "meta", "campus"] {
         copy_dir_missing(&old_dir.join(sub), &new_dir.join(sub));
     }
 
@@ -461,6 +526,7 @@ pub fn run() {
             set_window_theme,
             toggle_fullscreen,
             campus::campus_http,
+            campus::campus_cancel_http,
             campus::campus_clear_cookies,
             campus::campus_vault_get,
             campus::campus_vault_set,

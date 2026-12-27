@@ -83,6 +83,9 @@
       async campusHttp(req) {
         return await invoke('campus_http', { req });
       },
+      campusCancelHttp(reqId) {
+        return invoke('campus_cancel_http', { reqId: String(reqId || '') }).catch(() => false);
+      },
       async campusClearCookies() {
         await invoke('campus_clear_cookies');
       },
@@ -198,6 +201,16 @@
         const raw = await callAsync((reqId) => native.campusHttp(reqId, JSON.stringify(req || {})));
         if (typeof raw === 'string') return JSON.parse(raw);
         return raw;
+      },
+      campusCancelHttp(reqId) {
+        if (typeof native.campusCancelHttp === 'function') {
+          try { native.campusCancelHttp(String(reqId || '')); } catch (e) {}
+        }
+      },
+      haptic(kind) {
+        if (typeof native.haptic === 'function') {
+          try { native.haptic(String(kind || 'toggle')); } catch (e) {}
+        }
       },
       async campusClearCookies() {
         await callAsync((reqId) => native.campusClearCookies(reqId));

@@ -136,6 +136,13 @@
     return false;
   }
 
+  function cancelActiveHttp(reqId) {
+    const tr = getTransport();
+    if (tr && typeof tr.campusCancelHttp === 'function') {
+      try { tr.campusCancelHttp(reqId || ''); } catch (e) {}
+    }
+  }
+
   async function requestRaw(req) {
     const tr = getTransport();
     if (!tr) throw new Error('当前环境为浏览器/PWA，受跨域安全策略限制，请在 Windows 客户端 (.exe) 或 Android 客户端 (.apk) 中使用教务直连。');
@@ -684,18 +691,31 @@
     if (key.includes('教学区') || key.includes('校区') || nm.includes('campus') || nm.includes('area') || nm.includes('aid')) return 'area';
     if (key.includes('教学楼') || key.includes('楼') || nm.includes('build') || nm.includes('bid')) return 'building';
     if (key.includes('教室') || nm.includes('room') || nm.includes('rid')) return 'room';
-    if (key.includes('周') && !key.includes('星期') && !key.includes('周几')) return 'week';
-    if (key.includes('星期') || nm.includes('day') || nm.includes('weekofday')) return 'weekday';
+    if (nm.includes('whichweek') || nm.includes('weekno') || nm.includes('weeknum') || (key.includes('周') && !key.includes('星期') && !key.includes('周几') && !key.includes('weekday') && !key.includes('dayofweek') && !key.includes('weekofday'))) return 'week';
+    if (key.includes('星期') || key.includes('周几') || nm.includes('weekday') || nm.includes('weekofday') || nm.includes('dayofweek') || nm.includes('day')) return 'weekday';
     if (doc && sel.options.length > 0) {
-      const sample = cleanText(sel.options[0].textContent);
-      if (sample.includes('周一') || sample.includes('星期一')) return 'weekday';
+      const sample = cleanText(Array.from(sel.options).slice(0, 3).map(o => o.textContent).join(' '));
+      if (sample.includes('周一') || sample.includes('星期一') || sample.includes('周日') || sample.includes('星期日')) return 'weekday';
+      if (/第?\s*\d{1,2}\s*周/.test(sample)) return 'week';
     }
     return nm.trim() || 'other';
   }
 
   function extractFormMeta(res) {
     const doc = res.doc;
-    const form = doc.querySelector('form[action], form') || null;
+    const allSelects = Array.from(doc.querySelectorAll('select[name], select[id]'));
+    // Prefer the form that actually wraps the room/week selects instead of blindly picking top nav form
+    let form = null;
+    for (let i = 0; i < allSelects.length; i++) {
+      const nm = ((allSelects[i].getAttribute('name') || '') + ' ' + (allSelects[i].getAttribute('id') || '')).toLowerCase();
+      if (/whichweek|room|build|area|campus|day/.test(nm)) {
+        const pf = allSelects[i].closest('form');
+        if (pf) { form = pf; break; }
+      }
+    }
+    if (!form) {
+      form = doc.querySelector('form[action], form') || null;
+    }
     const action = form ? resolveUrl(form.getAttribute('action') || res.finalUrl, res.finalUrl) : res.finalUrl;
     const method = form ? ((form.getAttribute('method') || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST') : 'POST';
     const hidden = [];
@@ -740,50 +760,199 @@
     return san(tableEl.outerHTML);
   }
 
+  function expandTableMatrix(tableEl) {
+    const trs = Array.from(tableEl.querySelectorAll('tr'));
+    const grid = [];
+    for (let r = 0; r < trs.length; r++) {
+      if (!grid[r]) grid[r] = [];
+      const cells = Array.from(trs[r].querySelectorAll('th,td'));
+      let c = 0;
+      for (let i = 0; i < cells.length; i++) {
+        while (grid[r][c] !== undefined) c++;
+        const cell = cells[i];
+        const rs = Math.min(20, Math.max(1, parseInt(cell.getAttribute('rowspan') || '1', 10) || 1));
+        const cs = Math.min(20, Math.max(1, parseInt(cell.getAttribute('colspan') || '1', 10) || 1));
+        const txt = cleanText(cell.textContent);
+        const bg = (cell.getAttribute('bgcolor') || cell.getAttribute('style') || '').toLowerCase();
+        const busyHint = bg.includes('red') || bg.includes('#f') || bg.includes('yellow') || bg.includes('orange') || bg.includes('occupied') || cell.classList.contains('occupied') || cell.classList.contains('busy');
+        const info = { text: txt, busyHint };
+        for (let dr = 0; dr < rs; dr++) {
+          if (!grid[r + dr]) grid[r + dr] = [];
+          for (let dc = 0; dc < cs; dc++) {
+            grid[r + dr][c + dc] = info;
+          }
+        }
+        c += cs;
+      }
+    }
+    return grid;
+  }
+
   function parseRoomOccupancyDoc(doc) {
     const tables = Array.from(doc.querySelectorAll('table'));
     let bestTable = null;
+    let bestHeaderRow = 0;
+    let bestScore = -1;
     for (let i = 0; i < tables.length; i++) {
       const t = tables[i];
-      if (t.querySelector('select')) continue;
+      // Skip pure query-filter tables that hold area/building/whichweek selects,
+      // but KEEP result tables that merely have a pagination <select> inside footer!
+      const selNames = Array.from(t.querySelectorAll('select')).map(s => ((s.getAttribute('name') || '') + ' ' + (s.getAttribute('id') || '')).toLowerCase()).join(' ');
+      if (/whichweek|room|build|area|campus|aid|bid|rid/.test(selNames)) continue;
       const trs = Array.from(t.querySelectorAll('tr'));
       if (trs.length < 2) continue;
-      const hd = cleanText(trs[0].textContent);
-      if ((hd.includes('教室') || hd.includes('房间') || hd.includes('大节') || hd.includes('节次')) && trs[0].querySelectorAll('th,td').length >= 3) {
-        bestTable = t;
-        break;
+      // Check first 4 rows for header (supports colspan title row at row 0!)
+      const scanLimit = Math.min(4, trs.length);
+      for (let hr = 0; hr < scanLimit; hr++) {
+        const cellCount = trs[hr].querySelectorAll('th,td').length;
+        if (cellCount < 3) continue;
+        const hd = cleanText(trs[hr].textContent);
+        const hits = (hd.includes('教室') || hd.includes('房间') ? 2 : 0) +
+          (hd.includes('大节') || hd.includes('节次') || hd.includes('1-2') || hd.includes('3-4') || hd.includes('5-6') ? 3 : 0);
+        if (hits >= 2 && hits * 10 + trs.length > bestScore) {
+          bestScore = hits * 10 + trs.length;
+          bestTable = t;
+          bestHeaderRow = hr;
+        }
       }
     }
     const rooms = [];
     if (bestTable) {
-      const trs = Array.from(bestTable.querySelectorAll('tr'));
-      const headerCells = Array.from(trs[0].querySelectorAll('th,td')).map(c => cleanText(c.textContent));
-      // Case A: rows = rooms, cols = periods (most common live occupancy matrix)
-      for (let r = 1; r < trs.length; r++) {
-        const cells = Array.from(trs[r].querySelectorAll('td,th'));
-        if (cells.length < 3) continue;
-        const rName = cleanText(cells[0].textContent);
-        if (!rName || rName === '教室' || rName === '房间号') continue;
-        const slots = [];
-        for (let c = 1; c < Math.min(cells.length, 7); c++) {
-          const td = cells[c];
-          const txt = cleanText(td.textContent);
-          const bg = (td.getAttribute('bgcolor') || td.getAttribute('style') || '').toLowerCase();
-          const hasBusyColor = bg.includes('red') || bg.includes('#f') || bg.includes('yellow') || bg.includes('orange') || bg.includes('occupied') || td.classList.contains('occupied') || td.classList.contains('busy');
-          const looksFree = !hasBusyColor && (!txt || txt === '空' || txt === '空闲' || txt === '-' || txt === '无');
-          slots.push({
-            periodIdx: c - 1,
-            period: headerCells[c] || PERIOD_SLOTS[c - 1]?.label || `第${c}节`,
-            free: looksFree,
-            detail: looksFree ? '空闲' : (txt || '占用')
+      const matrix = expandTableMatrix(bestTable);
+      const hdrRow = matrix[bestHeaderRow] || [];
+      const headerCells = hdrRow.map(x => (x && x.text) || '');
+      const hdrJoin = headerCells.join(' ');
+      const firstColIsPeriod = !hdrJoin.includes('1-2') && !hdrJoin.includes('3-4') && !hdrJoin.includes('第一大节') &&
+        matrix.slice(bestHeaderRow + 1, bestHeaderRow + 5).some(row => {
+          const t0 = (row && row[0] && row[0].text) || '';
+          return /1-2|3-4|5-6|第一大节|第二大节|第1节/.test(t0);
+        });
+
+      const isSlotFree = (cell) => {
+        if (!cell) return true;
+        const txt = cell.text || '';
+        return !cell.busyHint && (!txt || txt === '空' || txt === '空闲' || txt === '-' || txt === '无' || txt === '○');
+      };
+
+      if (firstColIsPeriod && headerCells.length >= 3) {
+        // Case B: transposed matrix (rows = periods, cols = rooms)
+        const periodRows = matrix.slice(bestHeaderRow + 1).filter(row => {
+          const p0 = (row && row[0] && row[0].text) || '';
+          return /节|上午|下午|晚上/.test(p0);
+        });
+        for (let c = 1; c < headerCells.length; c++) {
+          const rName = headerCells[c];
+          if (!rName || rName === '教室' || rName === '节次') continue;
+          const slots = periodRows.slice(0, 6).map((row, rIdx) => {
+            const cell = row[c] || { text: '', busyHint: false };
+            const free = isSlotFree(cell);
+            return {
+              periodIdx: rIdx,
+              period: (row[0] && row[0].text) || PERIOD_SLOTS[rIdx]?.label || `第${rIdx + 1}节`,
+              free,
+              detail: free ? '空闲' : (cell.text || '占用')
+            };
           });
+          if (slots.length > 0) rooms.push({ name: rName, slots, allFree: slots.every(s => s.free) });
         }
-        if (slots.length > 0) {
-          rooms.push({ name: rName, slots, allFree: slots.every(s => s.free) });
+      } else {
+        // Case A: rows = rooms, cols = periods
+        for (let r = bestHeaderRow + 1; r < matrix.length; r++) {
+          const row = matrix[r];
+          if (!row || row.length < 3) continue;
+          const rName = (row[0] && row[0].text) || '';
+          if (!rName || rName === '教室' || rName === '房间号' || /共\s*\d+\s*条|上一页|下一页/.test(rName)) continue;
+          const slots = [];
+          for (let c = 1; c < Math.min(row.length, 7); c++) {
+            const cell = row[c] || { text: '', busyHint: false };
+            const free = isSlotFree(cell);
+            slots.push({
+              periodIdx: c - 1,
+              period: headerCells[c] || PERIOD_SLOTS[c - 1]?.label || `第${c}节`,
+              free,
+              detail: free ? '空闲' : (cell.text || '占用')
+            });
+          }
+          if (slots.length > 0) {
+            rooms.push({ name: rName, slots, allFree: slots.every(s => s.free) });
+          }
         }
       }
     }
-    return { rooms, rawTableHtml: sanitizeRawTableHtml(bestTable) };
+    return {
+      rooms,
+      rawTableHtml: sanitizeRawTableHtml(bestTable),
+      diagMeta: {
+        tableCount: tables.length,
+        matchedHeaderRow: bestTable ? bestHeaderRow : -1,
+        headers: bestTable ? (expandTableMatrix(bestTable)[bestHeaderRow] || []).map(x => (x && x.text) || '').slice(0, 10) : [],
+        firstRowSample: bestTable ? (expandTableMatrix(bestTable)[bestHeaderRow + 1] || []).map(x => ((x && x.text) || '').slice(0, 6)).slice(0, 8) : []
+      }
+    };
+  }
+
+  function buildRoomDiagnosticSummary(res, formMeta) {
+    const safeFields = ((formMeta && formMeta.selects) || []).map(s => ({
+      name: s.name,
+      role: s.role,
+      optionCount: (s.options || []).length,
+      selectedIsPlaceholder: /请选择|全部/.test(String(((s.options || []).find(o => String(o.value) === String(s.value)) || {}).label || ''))
+    }));
+    const d = (res && res.diagMeta) || {};
+    return JSON.stringify({
+      status: res ? res.status : 0,
+      bytes: res ? res.byteLen : 0,
+      elapsedMs: res ? res.elapsedMs : 0,
+      charset: res ? res.charset : '',
+      tableCount: d.tableCount || 0,
+      matchedHeaderRow: d.matchedHeaderRow !== undefined ? d.matchedHeaderRow : -1,
+      headers: d.headers || [],
+      firstRowCols: (d.firstRowSample || []).length,
+      formMethod: formMeta ? formMeta.method : '',
+      fields: safeFields
+    }, null, 2);
+  }
+
+  function sanitizeRoomParamValue(sel, rawVal) {
+    const v = String(rawVal !== undefined && rawVal !== null ? rawVal : '');
+    const opt = (sel.options || []).find(o => String(o.value) === v);
+    const lbl = opt ? String(opt.label || '') : v;
+    if (/^[-—\s]*请选择[-—\s]*$/.test(v) || /^[-—\s]*请选择[-—\s]*$/.test(lbl)) {
+      return '';
+    }
+    return v;
+  }
+
+  function preselectCurrentWeekAndDay(formMeta, currentWeek) {
+    if (!formMeta || !Array.isArray(formMeta.selects)) return;
+    if (currentWeek) {
+      const wSel = formMeta.selects.find(s => s.role === 'week');
+      if (wSel) {
+        const hit = (wSel.options || []).find(o =>
+          String(o.value) === String(currentWeek) ||
+          new RegExp(`^第?\\s*${currentWeek}\\s*周?$`).test(String(o.label || '').trim())
+        );
+        if (hit) wSel.value = hit.value;
+      }
+    }
+    const todayIdx = (new Date().getDay() + 6) % 7; // 0=周一 .. 6=周日
+    const dayNum = todayIdx + 1;
+    const dayNames = ['一', '二', '三', '四', '五', '六', '日'];
+    const dSel = formMeta.selects.find(s => s.role === 'weekday');
+    if (dSel) {
+      const hit = (dSel.options || []).find(o => {
+        const lbl = String(o.label || '');
+        if (dayIdxMatch(lbl, dayNum, dayNames[todayIdx])) return true;
+        return String(o.value) === String(dayNum);
+      });
+      if (hit) dSel.value = hit.value;
+    }
+  }
+
+  function dayIdxMatch(lbl, dayNum, cnChar) {
+    if (lbl.includes('周' + cnChar) || lbl.includes('星期' + cnChar)) return true;
+    if (cnChar === '日' && (lbl.includes('周天') || lbl.includes('星期天'))) return true;
+    return false;
   }
 
   async function loadRoomQueryForm(menuUrls, currentWeek) {
@@ -800,13 +969,7 @@
         if (res.loginRequired) return { ok: false, loginRequired: true };
         const formMeta = extractFormMeta(res);
         if (formMeta.selects.length > 0) {
-          // Pre-select current week when available
-          if (currentWeek) {
-            const wSel = formMeta.selects.find(s => s.role === 'week');
-            if (wSel && wSel.options.some(o => o.value === String(currentWeek))) {
-              wSel.value = String(currentWeek);
-            }
-          }
+          preselectCurrentWeekAndDay(formMeta, currentWeek);
           return { ok: true, formMeta, fetchedAt: Date.now(), elapsedMs: res.elapsedMs };
         }
       } catch (e) {
@@ -819,8 +982,8 @@
   async function loadRoomCascade(formMeta, selectedValues) {
     const pairs = (formMeta.hidden || []).slice();
     (formMeta.selects || []).forEach(s => {
-      const val = (selectedValues && selectedValues[s.name] !== undefined) ? selectedValues[s.name] : s.value;
-      pairs.push([s.name, String(val || '')]);
+      const raw = (selectedValues && selectedValues[s.name] !== undefined) ? selectedValues[s.name] : s.value;
+      pairs.push([s.name, sanitizeRoomParamValue(s, raw)]);
     });
     const res = await requestHtml({
       method: formMeta.method || 'POST',
@@ -832,7 +995,6 @@
     });
     if (res.loginRequired) return { ok: false, loginRequired: true };
     const nextMeta = extractFormMeta(res);
-    // Preserve caller selections where still present
     nextMeta.selects.forEach(s => {
       if (selectedValues && selectedValues[s.name] !== undefined && s.options.some(o => o.value === String(selectedValues[s.name]))) {
         s.value = String(selectedValues[s.name]);
@@ -841,42 +1003,103 @@
     return { ok: true, formMeta: nextMeta, fetchedAt: Date.now(), elapsedMs: res.elapsedMs };
   }
 
-  async function queryRoomsLive(formMeta, selectedValues) {
+  async function queryRoomsLive(formMeta, selectedValues, opts) {
     const pairs = (formMeta.hidden || []).slice();
     (formMeta.selects || []).forEach(s => {
-      const val = (selectedValues && selectedValues[s.name] !== undefined) ? selectedValues[s.name] : s.value;
-      pairs.push([s.name, String(val || '')]);
+      const raw = (selectedValues && selectedValues[s.name] !== undefined) ? selectedValues[s.name] : s.value;
+      pairs.push([s.name, sanitizeRoomParamValue(s, raw)]);
     });
-    pairs.push(['_t', String(Date.now())]);
 
     let targetUrl = formMeta.action || formMeta.sourceUrl;
     let method = formMeta.method || 'POST';
     let form = pairs;
     if (method === 'GET') {
-      const qs = pairs.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+      const qs = pairs.concat([['_t', String(Date.now())]]).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
       targetUrl = targetUrl + (targetUrl.includes('?') ? '&' : '?') + qs;
       form = null;
     } else {
+      // Cache-buster goes in URL query ONLY — never pollute POST ActionForm body with _t!
       targetUrl = withCacheBuster(targetUrl);
     }
 
-    const res = await requestHtml({
+    const reqObj = {
       method,
       url: targetUrl,
       form,
       formCharset: formMeta.charset || 'utf-8',
       referer: formMeta.sourceUrl,
       noCache: true
-    });
+    };
+    if (opts && opts.reqId) reqObj.reqId = opts.reqId;
+    const res = await requestHtml(reqObj);
     if (res.loginRequired) return { ok: false, loginRequired: true };
     const parsed = parseRoomOccupancyDoc(res.doc);
+    const nextMeta = extractFormMeta(res);
     return {
       ok: true,
+      status: res.status,
+      byteLen: (res.html || '').length,
+      charset: res.charset || '',
       fetchedAt: Date.now(),
       elapsedMs: res.elapsedMs,
       rooms: parsed.rooms,
       rawTableHtml: parsed.rawTableHtml,
-      formMeta: extractFormMeta(res).selects.length > 0 ? extractFormMeta(res) : formMeta
+      diagMeta: parsed.diagMeta,
+      formMeta: nextMeta.selects.length > 0 ? nextMeta : formMeta
+    };
+  }
+
+  async function queryAllBuildingsRoomsLive(formMeta, selectedValues, opts) {
+    const o = opts || {};
+    const bSel = (formMeta.selects || []).find(s => s.role === 'building');
+    if (!bSel) return await queryRoomsLive(formMeta, selectedValues, o);
+    const buildings = (bSel.options || []).filter(opt => {
+      const clean = sanitizeRoomParamValue(bSel, opt.value);
+      return clean !== '' && !/全部|所有/.test(String(opt.label || ''));
+    });
+    if (buildings.length === 0) return await queryRoomsLive(formMeta, selectedValues, o);
+
+    const started = Date.now();
+    const groups = [];
+    const allRooms = [];
+    let cursor = 0;
+    const concurrency = Math.min(2, buildings.length);
+
+    async function worker() {
+      while (cursor < buildings.length) {
+        if (o.isCancelled && o.isCancelled()) return;
+        const b = buildings[cursor++];
+        const selCopy = Object.assign({}, selectedValues);
+        selCopy[bSel.name] = b.value;
+        try {
+          const r = await queryRoomsLive(formMeta, selCopy, { reqId: (o.reqIdPrefix || 'allb_') + b.value });
+          if (o.isCancelled && o.isCancelled()) return;
+          if (r.loginRequired) throw Object.assign(new Error('LOGIN_REQUIRED'), { loginRequired: true });
+          const tagged = (r.rooms || []).map(rm => Object.assign({}, rm, { building: b.label }));
+          groups.push({ building: b.label, rooms: tagged, count: tagged.length });
+          tagged.forEach(rm => allRooms.push(rm));
+          if (typeof o.onProgress === 'function') o.onProgress(b.label, groups.length, buildings.length, allRooms.slice(), groups.slice());
+        } catch (err) {
+          if (err && err.loginRequired) throw err;
+        }
+      }
+    }
+    try {
+      await Promise.all(Array.from({ length: concurrency }, () => worker()));
+    } catch (err) {
+      if (err && err.loginRequired) return { ok: false, loginRequired: true };
+      throw err;
+    }
+    return {
+      ok: true,
+      status: 200,
+      fetchedAt: Date.now(),
+      elapsedMs: Date.now() - started,
+      rooms: allRooms,
+      groups,
+      isAllBuildings: true,
+      rawTableHtml: '',
+      formMeta
     };
   }
 
@@ -1368,6 +1591,10 @@
     loadRoomQueryForm,
     loadRoomCascade,
     queryRoomsLive,
+    queryAllBuildingsRoomsLive,
+    parseRoomOccupancyDoc,
+    buildRoomDiagnosticSummary,
+    cancelActiveHttp,
     fetchEvaList,
     buildCompliantPlan,
     buildQuotaPlan,

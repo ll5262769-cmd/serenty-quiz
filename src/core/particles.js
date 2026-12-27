@@ -145,7 +145,9 @@
       fxCtx.restore();
     }
 
-    // Update & draw particles
+    // Update & draw particles batched by color + alpha bucket (minimal fill calls, zero per-frame GC)
+    const fxBuckets = tickFx._buckets || (tickFx._buckets = new Map());
+    fxBuckets.forEach(arr => { arr.length = 0; });
     for (let i = fxParticles.length - 1; i >= 0; i--) {
       const pt = fxParticles[i];
       pt.t += dt;
@@ -154,28 +156,45 @@
         continue;
       }
       const p = pt.t / pt.life;
-      // Optional curl drift for organic card dissolve
       if (pt.curl) {
         const wave = Math.sin(pt.y * 0.028 + pt.seed + pt.t * 4.5) * pt.curl;
         pt.vx += wave * dt;
       }
       pt.vy += pt.gy * dt;
-      pt.vx *= Math.pow(pt.drag, dt * 60);
-      pt.vy *= Math.pow(pt.drag, dt * 60);
+      const damp = Math.pow(pt.drag, dt * 60);
+      pt.vx *= damp;
+      pt.vy *= damp;
       pt.x += pt.vx * dt;
       pt.y += pt.vy * dt;
 
       let alpha = pt.alpha;
       if (p < pt.fadeIn) alpha *= (p / pt.fadeIn);
       else alpha *= Math.max(0, 1 - Math.pow((p - pt.fadeIn) / (1 - pt.fadeIn), pt.fadePow));
-      if (alpha <= 0.01) continue;
+      if (alpha <= 0.02) continue;
 
       const rad = Math.max(0.45, pt.size * (pt.shrink ? (1 - p * 0.52) : 1));
-      fxCtx.beginPath();
-      fxCtx.arc(pt.x, pt.y, rad, 0, Math.PI * 2);
-      fxCtx.fillStyle = rgbStr(pt.color, alpha);
-      fxCtx.fill();
+      const ab = Math.min(5, Math.max(1, Math.round(alpha * 5)));
+      const col = pt.color;
+      const key = (col[0] << 16) | (col[1] << 8) | col[2] | (ab << 24);
+      let list = fxBuckets.get(key);
+      if (!list) { list = []; fxBuckets.set(key, list); }
+      list.push(pt.x, pt.y, rad);
     }
+    fxBuckets.forEach((arr, key) => {
+      if (!arr.length) return;
+      const ab = (key >>> 24) & 0x0f;
+      const r = (key >>> 16) & 0xff;
+      const g = (key >>> 8) & 0xff;
+      const b = key & 0xff;
+      fxCtx.fillStyle = `rgba(${r},${g},${b},${(ab * 0.2).toFixed(2)})`;
+      fxCtx.beginPath();
+      for (let j = 0; j < arr.length; j += 3) {
+        const x = arr[j], y = arr[j + 1], rad = arr[j + 2];
+        fxCtx.moveTo(x + rad, y);
+        fxCtx.arc(x, y, rad, 0, Math.PI * 2);
+      }
+      fxCtx.fill();
+    });
 
     if (fxParticles.length > 0 || fxRings.length > 0) {
       fxRaf = requestAnimationFrame(tickFx);
@@ -409,7 +428,7 @@
     });
 
     const isMob = vw < 640;
-    const total = isMob ? 560 : 820;
+    const total = isMob ? 320 : 540;
 
     // Sample 70% along real content blocks + 30% along card frame/surface
     for (let i = 0; i < total; i++) {
@@ -463,26 +482,45 @@
       });
     }
 
-    // Subtle soft fade/lift on original card before swap
+    // Subtle GPU-only fade/lift on original card (zero blur filter) with cancellable token
     const origTransition = cardEl.style.transition;
     const origOpacity = cardEl.style.opacity;
     const origTransform = cardEl.style.transform;
-    cardEl.style.transition = 'opacity 0.22s ease, transform 0.26s ease, filter 0.24s ease';
+    const origWillChange = cardEl.style.willChange;
+    cardEl.style.willChange = 'opacity, transform';
+    cardEl.style.transition = 'opacity 175ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1)';
     cardEl.style.opacity = '0';
-    cardEl.style.transform = 'translateX(14px) scale(0.982)';
-    cardEl.style.filter = 'blur(1.5px)';
+    cardEl.style.transform = 'translate3d(14px, 0, 0) scale(0.984)';
 
-    setTimeout(() => {
-      if (onPeak) onPeak();
+    let cancelled = false;
+    let peaked = false;
+    const restoreCard = () => {
       cardEl.style.transition = origTransition;
       cardEl.style.opacity = origOpacity;
       cardEl.style.transform = origTransform;
-      cardEl.style.filter = '';
-    }, 210);
-
-    setTimeout(() => {
+      cardEl.style.willChange = origWillChange;
+    };
+    const peakTimer = setTimeout(() => {
+      if (cancelled) return;
+      peaked = true;
+      if (onPeak) onPeak();
+      restoreCard();
+    }, 175);
+    const doneTimer = setTimeout(() => {
+      if (cancelled) return;
       if (onDone) onDone();
-    }, 760);
+    }, 460);
+
+    return {
+      cancel() {
+        if (cancelled) return;
+        cancelled = true;
+        clearTimeout(peakTimer);
+        clearTimeout(doneTimer);
+        restoreCard();
+        if (!peaked && onPeak) onPeak();
+      }
+    };
   }
 
   // ===== Offscreen Sampler: Iconic "做题王" Glasses Portrait =====
@@ -1453,7 +1491,7 @@
     return api;
   }
 
-  // ===== 7b. Brand Lockup Electromagnetic Phase-Tear Widget (Scheme 3 signature) =====
+  // ===== 7b. Brand Lockup Electromagnetic Phase-Tear Widget (Dual-Theme Prebaked + PAD=24 Bleed + Touch Auto-Reset) =====
   function mountBrandTear(wrapEl, opts) {
     if (!wrapEl) return null;
     if (wrapEl.__brandTear && typeof wrapEl.__brandTear.destroy === 'function') {
@@ -1467,29 +1505,78 @@
     const ctx = cv.getContext('2d');
     const isHero = !!(opts && opts.isHero);
     const onTap = opts && opts.onTap;
+    const PAD = 24;
 
-    let cw = 178, ch = 44, dpr = 1;
+    let cw = 178, ch = 44, bufW = 226, bufH = 92, dpr = 1;
     let pts = [];
-    let crispCanvas = null, maskCanvas = null, maskCtx = null;
+    let crispLightCanvas = null, crispDarkCanvas = null, maskCanvas = null, maskCtx = null;
     let crispMeta = { iconSize: 30, iconX: 2, iconY: 7, fontSize: 21, wordX: 40, wordY: 22 };
-    let pointer = { x: -9999, y: -9999, active: false };
+    let pointer = { x: -9999, y: -9999, active: false, lastTs: 0, isTouch: false };
     let pulseT = -1, pulseX = 0, pulseY = 0;
     let maxDisp = 0;
     let raf = 0, lastTs = 0, idleSince = 0;
     let dead = false;
 
-    function rebuild() {
+    function getPalFor(darkFlag) {
+      if (darkFlag) {
+        return {
+          ink: [239, 236, 228],
+          accent: [224, 134, 102],
+          gold: [242, 198, 109]
+        };
+      }
+      return {
+        ink: [43, 41, 38],
+        accent: [201, 100, 66],
+        gold: [212, 152, 54]
+      };
+    }
+
+    function paintCrisp(targetDark) {
+      const cc = document.createElement('canvas');
+      cc.width = Math.round(bufW * dpr);
+      cc.height = Math.round(bufH * dpr);
+      const c2 = cc.getContext('2d');
+      c2.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const p2 = getPalFor(targetDark);
+      c2.save();
+      c2.translate(crispMeta.iconX + PAD, crispMeta.iconY + PAD);
+      drawBrandEmblemVector(c2, targetDark, crispMeta.iconSize);
+      c2.restore();
+      c2.font = `700 ${crispMeta.fontSize}px "Iowan Old Style", "New York", Georgia, "Songti SC", serif`;
+      c2.textBaseline = 'middle';
+      c2.textAlign = 'left';
+      c2.fillStyle = rgbStr(p2.ink, 1);
+      c2.fillText('Serenty', crispMeta.wordX + PAD, crispMeta.wordY + PAD);
+      return cc;
+    }
+
+    function activeCrisp() {
+      return isDark() ? crispDarkCanvas : crispLightCanvas;
+    }
+
+    function rebuild(force) {
       if (dead) return;
       const rect = wrapEl.getBoundingClientRect();
-      cw = Math.max(110, Math.round(rect.width || (isHero ? 250 : 178)));
-      ch = Math.max(32, Math.round(rect.height || (isHero ? 64 : 44)));
-      dpr = Math.min(global.devicePixelRatio || 1, MAX_DPR);
-      cv.width = Math.round(cw * dpr);
-      cv.height = Math.round(ch * dpr);
+      const nw = Math.max(110, Math.round(rect.width || (isHero ? 250 : 178)));
+      const nh = Math.max(32, Math.round(rect.height || (isHero ? 64 : 44)));
+      const ndpr = Math.min(global.devicePixelRatio || 1, MAX_DPR);
+      if (!force && crispLightCanvas && nw === cw && nh === ch && ndpr === dpr) {
+        drawCalm();
+        return;
+      }
+      cw = nw; ch = nh; dpr = ndpr;
+      bufW = cw + PAD * 2;
+      bufH = ch + PAD * 2;
+      cv.style.left = `-${PAD}px`;
+      cv.style.top = `-${PAD}px`;
+      cv.style.width = `${bufW}px`;
+      cv.style.height = `${bufH}px`;
+      cv.style.pointerEvents = 'none';
+      cv.width = Math.round(bufW * dpr);
+      cv.height = Math.round(bufH * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-      const dark = isDark();
-      const pal = getPalette();
       const bp = getBrandPaths();
       const iconSize = isHero ? Math.min(ch * 0.78, 50) : Math.min(ch * 0.72, 30);
       const iconX = isHero ? 6 : 2;
@@ -1499,24 +1586,13 @@
       const wordY = ch * 0.52;
       crispMeta = { iconSize, iconX, iconY, fontSize, wordX, wordY };
 
-      crispCanvas = document.createElement('canvas');
-      crispCanvas.width = Math.round(cw * dpr);
-      crispCanvas.height = Math.round(ch * dpr);
-      const c2 = crispCanvas.getContext('2d');
-      c2.setTransform(dpr, 0, 0, dpr, 0, 0);
-      c2.save();
-      c2.translate(iconX, iconY);
-      drawBrandEmblemVector(c2, dark, iconSize);
-      c2.restore();
-      c2.font = `700 ${fontSize}px "Iowan Old Style", "New York", Georgia, "Songti SC", serif`;
-      c2.textBaseline = 'middle';
-      c2.textAlign = 'left';
-      c2.fillStyle = rgbStr(pal.ink, 1);
-      c2.fillText('Serenty', wordX, wordY);
+      // Prebake BOTH light and dark crisp vector lockups once (0 getImageData on theme switch)
+      crispLightCanvas = paintCrisp(false);
+      crispDarkCanvas = paintCrisp(true);
 
       maskCanvas = document.createElement('canvas');
-      maskCanvas.width = crispCanvas.width;
-      maskCanvas.height = crispCanvas.height;
+      maskCanvas.width = crispLightCanvas.width;
+      maskCanvas.height = crispLightCanvas.height;
       maskCtx = maskCanvas.getContext('2d');
       maskCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
@@ -1579,7 +1655,7 @@
           else if (r > 200 && g < 60 && b < 60) role = 'outer';
           else if (g > 200 && r < 60 && b < 60) role = 'inner';
           else if (r > 80 && b > 200 && g < 60) role = 'sub';
-          sampled.push({ tx: px / scale, ty: py / scale, role });
+          sampled.push({ tx: px / scale + PAD, ty: py / scale + PAD, role });
         }
       }
       const maxPts = isHero ? 2100 : 1200;
@@ -1589,17 +1665,27 @@
         chosen = [];
         for (let i = 0; i < maxPts; i++) chosen.push(sampled[Math.floor(i * stride)]);
       }
-      const colorMap = {
-        outer: dark ? [242, 239, 232] : [45, 42, 38],
-        inner: dark ? [234, 192, 123] : [201, 100, 66],
-        sub: dark ? [155, 150, 139] : [143, 134, 122],
-        core: dark ? [217, 119, 87] : [36, 34, 31],
-        sat: dark ? [242, 201, 125] : [201, 100, 66],
-        text: pal.ink
+      const mapLight = {
+        outer: [45, 42, 38],
+        inner: [201, 100, 66],
+        sub: [143, 134, 122],
+        core: [36, 34, 31],
+        sat: [201, 100, 66],
+        text: [43, 41, 38]
+      };
+      const mapDark = {
+        outer: [242, 239, 232],
+        inner: [234, 192, 123],
+        sub: [155, 150, 139],
+        core: [217, 119, 87],
+        sat: [242, 201, 125],
+        text: [239, 236, 228]
       };
       pts = chosen.map((s, idx) => ({
         tx: s.tx, ty: s.ty, x: s.tx, y: s.ty, vx: 0, vy: 0,
-        role: s.role, col: colorMap[s.role] || pal.ink,
+        role: s.role,
+        colLight: mapLight[s.role] || mapLight.text,
+        colDark: mapDark[s.role] || mapDark.text,
         sz: isHero ? (s.role === 'core' || s.role === 'sat' ? 1.06 : 0.86) : 0.72,
         seed: idx * 0.73
       }));
@@ -1608,8 +1694,15 @@
     }
 
     function drawCalm() {
-      ctx.clearRect(0, 0, cw, ch);
-      if (crispCanvas) ctx.drawImage(crispCanvas, 0, 0, cw, ch);
+      ctx.clearRect(0, 0, bufW, bufH);
+      const cc = activeCrisp();
+      if (cc) ctx.drawImage(cc, 0, 0, bufW, bufH);
+    }
+
+    function onThemeChange() {
+      if (dead) return;
+      if (!crispLightCanvas) { rebuild(true); return; }
+      if (!raf) drawCalm();
     }
 
     function wake() {
@@ -1621,13 +1714,29 @@
       }
     }
 
+    function releasePointer() {
+      pointer.active = false;
+      pointer.x = -9999;
+      pointer.y = -9999;
+      wake();
+    }
+
     function tick(now) {
       raf = 0;
       if (dead) return;
       const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
       lastTs = now;
       const t = now / 1000;
-      const pal = getPalette();
+      const dark = isDark();
+      const pal = getPalFor(dark);
+
+      // Watchdog: force release stale touch/webview pointer so logo NEVER stays erased
+      if (pointer.active && pointer.isTouch && (now - pointer.lastTs) > 900) {
+        pointer.active = false;
+        pointer.x = -9999;
+        pointer.y = -9999;
+      }
+
       const repulseR = isHero ? 56 : 40;
       const repulseR2 = repulseR * repulseR;
       const hasPulse = pulseT >= 0;
@@ -1651,8 +1760,7 @@
           if (d2 < repulseR2 && d2 > 0.01) {
             const d = Math.sqrt(d2);
             const k = (repulseR - d) / repulseR;
-            // Scheme 3 electromagnetic horizontal phase tear
-            const band = Math.sin(pt.ty * 0.45 + t * 24) >= 0 ? 1 : -1;
+            const band = Math.sin((pt.ty - PAD) * 0.45 + t * 24) >= 0 ? 1 : -1;
             pt.vx += band * k * (isHero ? 11.5 : 7.8) + (dx / d) * k * 2.2;
             pt.vy += (dy / d) * k * 2.8;
           }
@@ -1681,17 +1789,17 @@
         if (disp > 2.0 && displaced.length < 72) displaced.push(pt);
       }
 
-      ctx.clearRect(0, 0, cw, ch);
+      ctx.clearRect(0, 0, bufW, bufH);
       const isActiveFx = pointer.active || hasPulse || curMax > 0.42;
+      const crispCanvas = activeCrisp();
 
-      // Layer A: Razor-sharp vector base locally erased ONLY under cursor/pulse
       if (crispCanvas && maskCanvas && maskCtx) {
         if (!isActiveFx) {
-          ctx.drawImage(crispCanvas, 0, 0, cw, ch);
+          ctx.drawImage(crispCanvas, 0, 0, bufW, bufH);
         } else {
           maskCtx.globalCompositeOperation = 'source-over';
-          maskCtx.clearRect(0, 0, cw, ch);
-          maskCtx.drawImage(crispCanvas, 0, 0, cw, ch);
+          maskCtx.clearRect(0, 0, bufW, bufH);
+          maskCtx.drawImage(crispCanvas, 0, 0, bufW, bufH);
           maskCtx.globalCompositeOperation = 'destination-out';
           if (pointer.active) {
             const holeR = repulseR * 0.96;
@@ -1713,11 +1821,10 @@
             maskCtx.stroke();
           }
           maskCtx.globalCompositeOperation = 'source-over';
-          ctx.drawImage(maskCanvas, 0, 0, cw, ch);
+          ctx.drawImage(maskCanvas, 0, 0, bufW, bufH);
         }
       }
 
-      // Layer B: Ultra-fine particles with chromatic tear inside active zone only
       if (isActiveFx) {
         const meltR = repulseR * 1.12;
         const meltR2 = meltR * meltR;
@@ -1742,11 +1849,10 @@
           }
           ctx.beginPath();
           ctx.arc(pt.x, pt.y, pt.sz * (disp > 2.8 ? 1.14 : 1), 0, Math.PI * 2);
-          ctx.fillStyle = rgbStr(pt.col, (pt.role === 'sub' ? 0.72 : 0.96));
+          ctx.fillStyle = rgbStr(dark ? pt.colDark : pt.colLight, (pt.role === 'sub' ? 0.72 : 0.96));
           ctx.fill();
         }
 
-        // Micro-connections between displaced particles + crisp vertical scan line
         if (displaced.length > 2) {
           ctx.beginPath();
           for (let i = 0; i < displaced.length; i++) {
@@ -1759,16 +1865,16 @@
               }
             }
           }
-          ctx.strokeStyle = rgbStr(pal.accent, isDark() ? 0.42 : 0.30);
+          ctx.strokeStyle = rgbStr(pal.accent, dark ? 0.42 : 0.30);
           ctx.lineWidth = 0.7;
           ctx.stroke();
         }
 
         if (pointer.active) {
           ctx.beginPath();
-          ctx.moveTo(pointer.x, 2);
-          ctx.lineTo(pointer.x, ch - 2);
-          ctx.strokeStyle = rgbStr(pal.gold, isDark() ? 0.38 : 0.28);
+          ctx.moveTo(pointer.x, PAD + 2);
+          ctx.lineTo(pointer.x, PAD + ch - 2);
+          ctx.strokeStyle = rgbStr(pal.gold, dark ? 0.38 : 0.28);
           ctx.lineWidth = 1;
           ctx.stroke();
         }
@@ -1784,7 +1890,6 @@
 
       maxDisp = Math.max(curMax, maxDisp * 0.92);
 
-      // Sleep rAF cleanly once settled for 350ms to keep idle CPU at 0%
       if (!pointer.active && !hasPulse && curMax < 0.22) {
         if (!idleSince) idleSince = now;
         if (now - idleSince > 350) {
@@ -1804,51 +1909,66 @@
 
     function onMove(e) {
       const rect = wrapEl.getBoundingClientRect();
-      pointer.x = e.clientX - rect.left;
-      pointer.y = e.clientY - rect.top;
+      pointer.x = (e.clientX - rect.left) + PAD;
+      pointer.y = (e.clientY - rect.top) + PAD;
       pointer.active = true;
+      pointer.isTouch = (e.pointerType && e.pointerType !== 'mouse');
+      pointer.lastTs = performance.now();
       wake();
     }
     function onLeave() {
-      pointer.active = false;
-      pointer.x = -9999;
-      pointer.y = -9999;
-      wake();
+      releasePointer();
+    }
+    function onUp(e) {
+      if (!e || e.pointerType !== 'mouse') releasePointer();
     }
     function onDown(e) {
       const rect = wrapEl.getBoundingClientRect();
-      pointer.x = e.clientX - rect.left;
-      pointer.y = e.clientY - rect.top;
+      pointer.x = (e.clientX - rect.left) + PAD;
+      pointer.y = (e.clientY - rect.top) + PAD;
+      pointer.isTouch = (e.pointerType && e.pointerType !== 'mouse');
+      pointer.lastTs = performance.now();
+      if (!pointer.isTouch) pointer.active = true;
       pulseT = 0;
       pulseX = pointer.x;
       pulseY = pointer.y;
       if (typeof onTap === 'function') onTap();
       wake();
     }
+    function onTouchEnd() {
+      releasePointer();
+    }
 
     wrapEl.addEventListener('pointermove', onMove);
     wrapEl.addEventListener('pointerdown', onDown);
+    wrapEl.addEventListener('pointerup', onUp);
     wrapEl.addEventListener('pointerleave', onLeave);
     wrapEl.addEventListener('pointercancel', onLeave);
+    wrapEl.addEventListener('touchend', onTouchEnd, { passive: true });
+    wrapEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
-    rebuild();
+    rebuild(true);
 
     const api = {
-      rebuild,
+      rebuild: (force) => rebuild(!!force),
+      onThemeChange,
       triggerPulse: () => {
         pulseT = 0;
-        pulseX = crispMeta.iconX + crispMeta.iconSize * 0.5;
-        pulseY = ch * 0.5;
+        pulseX = PAD + crispMeta.iconX + crispMeta.iconSize * 0.5;
+        pulseY = PAD + ch * 0.5;
         wake();
       },
-      getState: () => ({ cw, ch, count: pts.length, maxDisp: Number(maxDisp.toFixed(2)), running: !!raf }),
+      getState: () => ({ cw, ch, bufW, bufH, pad: PAD, count: pts.length, pointerActive: pointer.active, maxDisp: Number(maxDisp.toFixed(2)), running: !!raf }),
       destroy: () => {
         dead = true;
         if (raf) cancelAnimationFrame(raf);
         wrapEl.removeEventListener('pointermove', onMove);
         wrapEl.removeEventListener('pointerdown', onDown);
+        wrapEl.removeEventListener('pointerup', onUp);
         wrapEl.removeEventListener('pointerleave', onLeave);
         wrapEl.removeEventListener('pointercancel', onLeave);
+        wrapEl.removeEventListener('touchend', onTouchEnd);
+        wrapEl.removeEventListener('touchcancel', onTouchEnd);
         if (wrapEl.__brandTear === api) delete wrapEl.__brandTear;
       }
     };
@@ -1856,67 +1976,101 @@
     return api;
   }
 
-  // ===== 7c. Scheme 3 Precision Micro-Grid Telemetry Backdrop (Cached Static Grid + Light Filaments) =====
+  // ===== 7c. Scheme 3 Precision Micro-Grid Telemetry Backdrop (Dual-Theme Prebaked + Sprite Filaments, 0 GC) =====
   const ambientBackdrop = (function () {
     let cv = null, ctx = null, hudEl = null, tlEl = null, brEl = null;
-    let staticCv = null, staticCtx = null;
+    let staticLightCv = null, staticDarkCv = null, spriteCv = null;
     let w = 0, h = 0, dpr = 1, pitch = 44;
     let enabled = true, paused = false, raf = 0, lastTs = 0, ready = false;
-    const ptr = { x: -9999, y: -9999, active: false };
+    let themeMix = isDark() ? 1 : 0; // 0 = light, 1 = dark
+    let themeAnim = null;
+    const ptr = { x: -9999, y: -9999, active: false, lastTs: 0 };
     const pulses = Array.from({ length: 10 }, (_, i) => ({
       horiz: i % 2 === 0,
       idx: i,
       pos: rand(0, 1),
       dir: i % 3 === 0 ? -1 : 1,
       spd: rand(0.065, 0.13),
-      len: rand(52, 118),
+      len: rand(60, 120),
       gold: i % 3 === 0
     }));
 
-    function rebuildStaticGrid() {
-      if (!cv || w <= 0 || h <= 0) return;
-      if (!staticCv) {
-        staticCv = document.createElement('canvas');
-        staticCtx = staticCv.getContext('2d');
-      }
-      staticCv.width = Math.round(w * dpr);
-      staticCv.height = Math.round(h * dpr);
-      staticCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      staticCtx.clearRect(0, 0, w, h);
+    function palFor(darkFlag) {
+      return darkFlag
+        ? { ink: [239, 236, 228], accent: [224, 134, 102], gold: [242, 198, 109] }
+        : { ink: [43, 41, 38], accent: [201, 100, 66], gold: [212, 152, 54] };
+    }
 
-      const dark = isDark();
-      const pal = getPalette();
-      pitch = w < 560 ? 36 : 44;
+    // Prebake light-filament sprites into one tiny sprite sheet (eliminates per-frame createLinearGradient GC)
+    function buildSprites() {
+      const sCv = document.createElement('canvas');
+      sCv.width = 256;
+      sCv.height = 64;
+      const sc = sCv.getContext('2d');
+      const rows = [
+        { y: 0, col: [201, 100, 66], a: 0.42 },  // 0: light accent
+        { y: 16, col: [212, 152, 54], a: 0.40 }, // 1: light gold
+        { y: 32, col: [224, 134, 102], a: 0.62 },// 2: dark accent
+        { y: 48, col: [242, 198, 109], a: 0.60 } // 3: dark gold
+      ];
+      rows.forEach(row => {
+        const grd = sc.createLinearGradient(0, row.y, 120, row.y);
+        grd.addColorStop(0, rgbStr(row.col, 0));
+        grd.addColorStop(1, rgbStr(row.col, row.a));
+        sc.fillStyle = grd;
+        sc.fillRect(0, row.y + 7, 120, 2);
+        // glowing filament head dot
+        sc.beginPath();
+        sc.arc(120, row.y + 8, 2.2, 0, Math.PI * 2);
+        sc.fillStyle = rgbStr(row.col, Math.min(1, row.a + 0.22));
+        sc.fill();
+        // vertical sprite variant at x=140..256 (len=116, drawn rotated or pre-rendered)
+        const vGrd = sc.createLinearGradient(140, row.y, 256, row.y);
+        vGrd.addColorStop(0, rgbStr(row.col, Math.min(1, row.a + 0.22)));
+        vGrd.addColorStop(1, rgbStr(row.col, 0));
+        sc.fillStyle = vGrd;
+        sc.fillRect(140, row.y + 7, 116, 2);
+      });
+      spriteCv = sCv;
+    }
+
+    function paintStaticGrid(darkFlag) {
+      const target = document.createElement('canvas');
+      target.width = Math.round(w * dpr);
+      target.height = Math.round(h * dpr);
+      const sctx = target.getContext('2d');
+      sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const pal = palFor(darkFlag);
 
       // Soft zenith radial wash
-      const g = staticCtx.createRadialGradient(w * 0.5, -40, 20, w * 0.5, h * 0.18, Math.max(w, h) * 0.66);
-      g.addColorStop(0, rgbStr(pal.accent, dark ? 0.14 : 0.075));
+      const g = sctx.createRadialGradient(w * 0.5, -40, 20, w * 0.5, h * 0.18, Math.max(w, h) * 0.66);
+      g.addColorStop(0, rgbStr(pal.accent, darkFlag ? 0.14 : 0.075));
       g.addColorStop(1, 'rgba(0,0,0,0)');
-      staticCtx.fillStyle = g;
-      staticCtx.fillRect(0, 0, w, h);
+      sctx.fillStyle = g;
+      sctx.fillRect(0, 0, w, h);
 
       // Crisp orthogonal micro-grid
-      staticCtx.beginPath();
+      sctx.beginPath();
       for (let x = pitch; x < w; x += pitch) {
-        staticCtx.moveTo(x + 0.5, 0);
-        staticCtx.lineTo(x + 0.5, h);
+        sctx.moveTo(x + 0.5, 0);
+        sctx.lineTo(x + 0.5, h);
       }
       for (let y = pitch; y < h; y += pitch) {
-        staticCtx.moveTo(0, y + 0.5);
-        staticCtx.lineTo(w, y + 0.5);
+        sctx.moveTo(0, y + 0.5);
+        sctx.lineTo(w, y + 0.5);
       }
-      staticCtx.strokeStyle = rgbStr(pal.ink, dark ? 0.088 : 0.060);
-      staticCtx.lineWidth = 1;
-      staticCtx.stroke();
+      sctx.strokeStyle = rgbStr(pal.ink, darkFlag ? 0.088 : 0.060);
+      sctx.lineWidth = 1;
+      sctx.stroke();
 
       // Sparse subtle intersection dots
       const cols = Math.floor(w / pitch);
       const rows = Math.floor(h / pitch);
-      staticCtx.fillStyle = rgbStr(pal.ink, dark ? 0.13 : 0.09);
+      sctx.fillStyle = rgbStr(pal.ink, darkFlag ? 0.13 : 0.09);
       for (let r = 1; r <= rows; r++) {
         for (let c = 1; c <= cols; c++) {
           if ((r + c) % 3 === 0) {
-            staticCtx.fillRect(c * pitch - 0.8, r * pitch - 0.8, 1.6, 1.6);
+            sctx.fillRect(c * pitch - 0.8, r * pitch - 0.8, 1.6, 1.6);
           }
         }
       }
@@ -1926,24 +2080,34 @@
       const bTop = w < 560 ? 66 : 64;
       const bBot = w < 560 ? 66 : 16;
       const bLen = 13;
-      staticCtx.strokeStyle = rgbStr(pal.accent, dark ? 0.36 : 0.26);
-      staticCtx.lineWidth = 1.25;
-      staticCtx.beginPath();
-      staticCtx.moveTo(bPad, bTop + bLen); staticCtx.lineTo(bPad, bTop); staticCtx.lineTo(bPad + bLen, bTop);
-      staticCtx.moveTo(w - bPad - bLen, bTop); staticCtx.lineTo(w - bPad, bTop); staticCtx.lineTo(w - bPad, bTop + bLen);
-      staticCtx.moveTo(bPad, h - bBot - bLen); staticCtx.lineTo(bPad, h - bBot); staticCtx.lineTo(bPad + bLen, h - bBot);
-      staticCtx.moveTo(w - bPad - bLen, h - bBot); staticCtx.lineTo(w - bPad, h - bBot); staticCtx.lineTo(w - bPad, h - bBot - bLen);
-      staticCtx.stroke();
+      sctx.strokeStyle = rgbStr(pal.accent, darkFlag ? 0.36 : 0.26);
+      sctx.lineWidth = 1.25;
+      sctx.beginPath();
+      sctx.moveTo(bPad, bTop + bLen); sctx.lineTo(bPad, bTop); sctx.lineTo(bPad + bLen, bTop);
+      sctx.moveTo(w - bPad - bLen, bTop); sctx.lineTo(w - bPad, bTop); sctx.lineTo(w - bPad, bTop + bLen);
+      sctx.moveTo(bPad, h - bBot - bLen); sctx.lineTo(bPad, h - bBot); sctx.lineTo(bPad + bLen, h - bBot);
+      sctx.moveTo(w - bPad - bLen, h - bBot); sctx.lineTo(w - bPad, h - bBot); sctx.lineTo(w - bPad, h - bBot - bLen);
+      sctx.stroke();
+      return target;
+    }
 
+    function rebuildStaticGrid() {
+      if (!cv || w <= 0 || h <= 0) return;
+      pitch = w < 560 ? 36 : 44;
+      if (!spriteCv) buildSprites();
+      staticLightCv = paintStaticGrid(false);
+      staticDarkCv = paintStaticGrid(true);
       if (tlEl) tlEl.textContent = w < 560 ? `${pitch}px · 60Hz` : `PITCH ${pitch}px · TELEMETRY LOCK`;
       if (brEl) brEl.textContent = `${w} × ${h} · GRID`;
     }
 
     function resize() {
       if (!cv) return;
-      w = Math.max(200, global.innerWidth || 1024);
-      h = Math.max(200, global.innerHeight || 768);
-      dpr = Math.min(global.devicePixelRatio || 1, MAX_DPR);
+      const nw = Math.max(200, global.innerWidth || 1024);
+      const nh = Math.max(200, global.innerHeight || 768);
+      const ndpr = Math.min(global.devicePixelRatio || 1, MAX_DPR);
+      if (staticLightCv && nw === w && nh === h && ndpr === dpr) return;
+      w = nw; h = nh; dpr = ndpr;
       cv.width = Math.round(w * dpr);
       cv.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -1951,76 +2115,80 @@
       draw(0.016);
     }
 
-    function draw(dt) {
+    function draw(dt, nowTs) {
       if (!cv || !ctx || !enabled) return;
+      const now = nowTs || performance.now();
+      if (themeAnim) {
+        const p = Math.min(1, (now - themeAnim.t0) / themeAnim.dur);
+        const ease = p < 0.5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+        themeMix = themeAnim.from + (themeAnim.to - themeAnim.from) * ease;
+        if (p >= 1) themeAnim = null;
+      }
+
       ctx.clearRect(0, 0, w, h);
-      if (staticCv) ctx.drawImage(staticCv, 0, 0, w, h);
-
-      const dark = isDark();
-      const pal = getPalette();
-      const cols = Math.floor(w / pitch);
-      const rows = Math.floor(h / pitch);
-
-      // Edge-biased copper/gold micro-circuit light filaments
-      for (let i = 0; i < pulses.length; i++) {
-        const p = pulses[i];
-        p.pos += p.dir * p.spd * dt;
-        if (p.pos > 1.25) p.pos = -0.25;
-        if (p.pos < -0.25) p.pos = 1.25;
-        const col = p.gold ? pal.gold : pal.accent;
-        if (p.horiz) {
-          const rowIdx = i < 4 ? Math.max(1, i + 1) : Math.max(1, rows - (i % 3));
-          const y = Math.min(rows, rowIdx) * pitch + 0.5;
-          const xHead = p.pos * w;
-          const xTail = xHead - p.dir * p.len;
-          const grd = ctx.createLinearGradient(xTail, y, xHead, y);
-          grd.addColorStop(0, rgbStr(col, 0));
-          grd.addColorStop(1, rgbStr(col, dark ? 0.58 : 0.38));
-          ctx.beginPath();
-          ctx.moveTo(xTail, y);
-          ctx.lineTo(xHead, y);
-          ctx.strokeStyle = grd;
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.arc(xHead, y, 2.0, 0, Math.PI * 2);
-          ctx.fillStyle = rgbStr(col, dark ? 0.78 : 0.54);
-          ctx.fill();
+      if (staticLightCv && staticDarkCv) {
+        if (themeMix <= 0.005) {
+          ctx.drawImage(staticLightCv, 0, 0, w, h);
+        } else if (themeMix >= 0.995) {
+          ctx.drawImage(staticDarkCv, 0, 0, w, h);
         } else {
-          const colIdx = i < 5 ? Math.max(1, (i % 2) + 1) : Math.max(1, cols - (i % 2));
-          const x = Math.min(cols, colIdx) * pitch + 0.5;
-          const yHead = p.pos * h;
-          const yTail = yHead - p.dir * p.len;
-          const grd = ctx.createLinearGradient(x, yTail, x, yHead);
-          grd.addColorStop(0, rgbStr(col, 0));
-          grd.addColorStop(1, rgbStr(col, dark ? 0.56 : 0.36));
-          ctx.beginPath();
-          ctx.moveTo(x, yTail);
-          ctx.lineTo(x, yHead);
-          ctx.strokeStyle = grd;
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.beginPath();
-          ctx.arc(x, yHead, 2.0, 0, Math.PI * 2);
-          ctx.fillStyle = rgbStr(col, dark ? 0.78 : 0.54);
-          ctx.fill();
+          ctx.drawImage(staticLightCv, 0, 0, w, h);
+          ctx.globalAlpha = themeMix;
+          ctx.drawImage(staticDarkCv, 0, 0, w, h);
+          ctx.globalAlpha = 1;
         }
       }
 
-      // Pointer proximity glowing grid intersections
-      if (ptr.active) {
+      const dark = themeMix >= 0.5;
+      const pal = palFor(dark);
+      const cols = Math.floor(w / pitch);
+      const rows = Math.floor(h / pitch);
+
+      // Edge-biased copper/gold micro-circuit light filaments via prebaked sprite sheet (0 GC)
+      if (spriteCv) {
+        for (let i = 0; i < pulses.length; i++) {
+          const p = pulses[i];
+          p.pos += p.dir * p.spd * dt;
+          if (p.pos > 1.25) p.pos = -0.25;
+          if (p.pos < -0.25) p.pos = 1.25;
+          const rowY = (dark ? 32 : 0) + (p.gold ? 16 : 0);
+          if (p.horiz) {
+            const rowIdx = i < 4 ? Math.max(1, i + 1) : Math.max(1, rows - (i % 3));
+            const y = Math.min(rows, rowIdx) * pitch + 0.5;
+            const xHead = p.pos * w;
+            ctx.save();
+            ctx.translate(xHead, y);
+            if (p.dir < 0) ctx.scale(-1, 1);
+            ctx.drawImage(spriteCv, 0, rowY, 124, 16, -p.len, -8, p.len + 4, 16);
+            ctx.restore();
+          } else {
+            const colIdx = i < 5 ? Math.max(1, (i % 2) + 1) : Math.max(1, cols - (i % 2));
+            const x = Math.min(cols, colIdx) * pitch + 0.5;
+            const yHead = p.pos * h;
+            ctx.save();
+            ctx.translate(x, yHead);
+            ctx.rotate(p.dir > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+            ctx.drawImage(spriteCv, 0, rowY, 124, 16, -p.len, -8, p.len + 4, 16);
+            ctx.restore();
+          }
+        }
+      }
+
+      // Pointer proximity glowing grid intersections (auto-skip after 1.8s idle)
+      if (ptr.active && (now - ptr.lastTs) < 1800) {
         const proxR = w < 560 ? 110 : 185;
         const c0 = Math.max(1, Math.floor((ptr.x - proxR) / pitch));
         const c1 = Math.min(cols, Math.ceil((ptr.x + proxR) / pitch));
         const r0 = Math.max(1, Math.floor((ptr.y - proxR) / pitch));
         const r1 = Math.min(rows, Math.ceil((ptr.y + proxR) / pitch));
+        const fade = Math.max(0, Math.min(1, 1 - (now - ptr.lastTs - 1200) / 600));
         for (let r = r0; r <= r1; r++) {
           const gy = r * pitch;
           for (let c = c0; c <= c1; c++) {
             const gx = c * pitch;
             const d = Math.hypot(gx - ptr.x, gy - ptr.y);
             if (d < proxR) {
-              const k = 1 - d / proxR;
+              const k = (1 - d / proxR) * fade;
               ctx.beginPath();
               ctx.arc(gx, gy, 1.3 + k * 2.1, 0, Math.PI * 2);
               ctx.fillStyle = rgbStr(pal.accent, (dark ? 0.58 : 0.42) * k);
@@ -2036,7 +2204,7 @@
       if (!enabled || paused || document.hidden || prefersReduced()) return;
       const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
       lastTs = now;
-      draw(dt);
+      draw(dt, now);
       raf = requestAnimationFrame(loop);
     }
 
@@ -2053,6 +2221,7 @@
     function init() {
       if (ready) { start(); return; }
       ready = true;
+      themeMix = isDark() ? 1 : 0;
       cv = document.getElementById('serenty-ambient-canvas');
       if (!cv) {
         cv = document.createElement('canvas');
@@ -2072,9 +2241,13 @@
       tlEl = hudEl.querySelector('.tl');
       brEl = hudEl.querySelector('.br');
 
-      global.addEventListener('resize', resize, { passive: true });
+      let resizeRaf = 0;
+      global.addEventListener('resize', () => {
+        if (resizeRaf) return;
+        resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; resize(); });
+      }, { passive: true });
       global.addEventListener('pointermove', (e) => {
-        ptr.x = e.clientX; ptr.y = e.clientY; ptr.active = true;
+        ptr.x = e.clientX; ptr.y = e.clientY; ptr.active = true; ptr.lastTs = performance.now();
       }, { passive: true });
       global.addEventListener('pointerleave', () => { ptr.active = false; }, { passive: true });
       document.addEventListener('visibilitychange', () => {
@@ -2093,13 +2266,25 @@
         if (cv) cv.style.display = enabled ? '' : 'none';
         if (hudEl) hudEl.style.display = enabled ? '' : 'none';
         if (!enabled) stop();
-        else { rebuildStaticGrid(); draw(0.016); start(); }
+        else { if (!staticLightCv) rebuildStaticGrid(); draw(0.016); start(); }
       },
       pause() { paused = true; stop(); },
       resume() { paused = false; if (enabled) { draw(0.016); start(); } },
-      onThemeChange() { if (!ready) return; rebuildStaticGrid(); if (enabled) draw(0.016); },
+      onThemeChange(animate, explicitDark) {
+        if (!ready) return;
+        const wantDark = typeof explicitDark === 'boolean' ? explicitDark : isDark();
+        const target = wantDark ? 1 : 0;
+        if (animate && !prefersReduced() && enabled) {
+          themeAnim = { from: themeMix, to: target, t0: performance.now(), dur: 580 };
+          start();
+        } else {
+          themeAnim = null;
+          themeMix = target;
+          if (enabled) draw(0.016);
+        }
+      },
       renderOnce() { if (ready && enabled) draw(0.016); },
-      getState: () => ({ ready, enabled, paused, running: !!raf, w, h, pitch })
+      getState: () => ({ ready, enabled, paused, running: !!raf, w, h, pitch, themeMix: Number(themeMix.toFixed(2)), prebaked: !!(staticLightCv && staticDarkCv && spriteCv) })
     };
   })();
 

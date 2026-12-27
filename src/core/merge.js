@@ -9,6 +9,8 @@
       deviceId: deviceId || generateDeviceId(),
       updatedAt: Date.now(),
       resume: { tab: 'exam', groupId: 'all', questionId: '', updatedAt: 0 },
+      resumeByTab: {},
+      rounds: {},
       records: {},
       mockHistory: [],
       qOrder: {},
@@ -48,25 +50,45 @@
         starredUpdatedAt: 0,
         note: '',
         noteUpdatedAt: 0,
-        nextReviewAt: 0
+        nextReviewAt: 0,
+        mastery: 0,
+        conqueredAt: 0,
+        answeredRound: 0
       };
     }
+    const status = r.status || 'unseen';
+    const inWb = !!r.inWrongBook;
+    const wCnt = Number(r.wrongCount) || 0;
+    const streak = Number(r.streak) || 0;
+    let mastery = 0;
+    if (typeof r.mastery === 'number' && !isNaN(r.mastery)) {
+      mastery = Math.max(-3, Math.min(3, Math.trunc(r.mastery)));
+    } else if (status === 'correct' || status === 'mastered') {
+      mastery = Math.min(3, Math.max(1, streak || 1));
+    } else if (status === 'wrong' || inWb) {
+      mastery = -Math.min(3, Math.max(1, wCnt || 1));
+    }
+    const conqueredAt = inWb ? 0 : (Number(r.conqueredAt) || 0);
+    const answeredRound = Number(r.answeredRound) || ((status && status !== 'unseen') ? 1 : 0);
     return {
-      status: r.status || 'unseen',
+      status,
       choice: r.choice === undefined ? null : r.choice,
       selfScore: typeof r.selfScore === 'number' ? r.selfScore : null,
       updatedAt: Number(r.updatedAt) || 0,
-      wrongCount: Number(r.wrongCount) || 0,
+      wrongCount: wCnt,
       lastWrongAt: Number(r.lastWrongAt) || 0,
-      streak: Number(r.streak) || 0,
+      streak,
       lastValidCorrectAt: Number(r.lastValidCorrectAt) || 0,
-      inWrongBook: !!r.inWrongBook,
+      inWrongBook: inWb,
       wrongBookUpdatedAt: Number(r.wrongBookUpdatedAt) || 0,
       starred: !!r.starred,
       starredUpdatedAt: Number(r.starredUpdatedAt) || 0,
       note: typeof r.note === 'string' ? r.note : '',
       noteUpdatedAt: Number(r.noteUpdatedAt) || 0,
-      nextReviewAt: Number(r.nextReviewAt) || 0
+      nextReviewAt: Number(r.nextReviewAt) || 0,
+      mastery,
+      conqueredAt,
+      answeredRound
     };
   }
 
@@ -74,7 +96,9 @@
     const a = normRec(localRaw);
     const b = normRec(remoteRaw);
     const main = b.updatedAt > a.updatedAt ? b : a;
-    const wbSrc = b.wrongBookUpdatedAt > a.wrongBookUpdatedAt ? b : a;
+    const aWbTs = Math.max(a.wrongBookUpdatedAt || 0, a.conqueredAt || 0);
+    const bWbTs = Math.max(b.wrongBookUpdatedAt || 0, b.conqueredAt || 0);
+    const wbSrc = bWbTs > aWbTs ? b : a;
     const starSrc = b.starredUpdatedAt > a.starredUpdatedAt ? b : a;
     const noteSrc = b.noteUpdatedAt > a.noteUpdatedAt ? b : a;
 
@@ -82,6 +106,9 @@
     if (a.lastWrongAt > 0 && b.lastWrongAt > 0 && Math.abs(a.lastWrongAt - b.lastWrongAt) > 60000) {
       wrongCount = Math.max(wrongCount, a.wrongCount + b.wrongCount);
     }
+
+    const mergedInWb = wbSrc.inWrongBook;
+    const mergedConqueredAt = mergedInWb ? 0 : Math.max(wbSrc.conqueredAt || 0, 0);
 
     return {
       status: main.status,
@@ -92,13 +119,16 @@
       lastWrongAt: Math.max(a.lastWrongAt, b.lastWrongAt),
       streak: main.streak,
       lastValidCorrectAt: Math.max(a.lastValidCorrectAt, b.lastValidCorrectAt),
-      inWrongBook: wbSrc.inWrongBook,
+      inWrongBook: mergedInWb,
       wrongBookUpdatedAt: wbSrc.wrongBookUpdatedAt,
       starred: starSrc.starred,
       starredUpdatedAt: starSrc.starredUpdatedAt,
       note: noteSrc.note,
       noteUpdatedAt: noteSrc.noteUpdatedAt,
-      nextReviewAt: main.nextReviewAt
+      nextReviewAt: main.nextReviewAt,
+      mastery: main.mastery,
+      conqueredAt: mergedConqueredAt,
+      answeredRound: Math.max(a.answeredRound || 0, b.answeredRound || 0)
     };
   }
 
@@ -123,6 +153,21 @@
     const lr = (localProg && localProg.resume) || { updatedAt: 0 };
     const rr = (remoteProg && remoteProg.resume) || { updatedAt: 0 };
     base.resume = (Number(rr.updatedAt) || 0) > (Number(lr.updatedAt) || 0) ? rr : lr;
+    const lRbt = (localProg && localProg.resumeByTab && typeof localProg.resumeByTab === 'object') ? localProg.resumeByTab : {};
+    const rRbt = (remoteProg && remoteProg.resumeByTab && typeof remoteProg.resumeByTab === 'object') ? remoteProg.resumeByTab : {};
+    base.resumeByTab = Object.assign({}, rRbt, lRbt);
+    const lRnd = (localProg && localProg.rounds && typeof localProg.rounds === 'object') ? localProg.rounds : {};
+    const rRnd = (remoteProg && remoteProg.rounds && typeof remoteProg.rounds === 'object') ? remoteProg.rounds : {};
+    const rndKeys = new Set(Object.keys(lRnd).concat(Object.keys(rRnd)));
+    base.rounds = {};
+    rndKeys.forEach(rk => {
+      const a = lRnd[rk] || {};
+      const b = rRnd[rk] || {};
+      base.rounds[rk] = {
+        round: Math.max(1, Number(a.round) || 1, Number(b.round) || 1),
+        orderMode: ((Number(b.round) || 1) > (Number(a.round) || 1) ? b.orderMode : a.orderMode) === 'random' ? 'random' : 'orig'
+      };
+    });
     base.qOrder = (localProg && localProg.qOrder) || (remoteProg && remoteProg.qOrder) || {};
     base.easterEggUnlockedAt = Math.max(
       Number(localProg && localProg.easterEggUnlockedAt) || 0,
@@ -176,7 +221,7 @@
     const compactRecs = {};
     Object.keys((progress && progress.records) || {}).forEach(qid => {
       const r = normRec(progress.records[qid]);
-      if (r.status === 'unseen' && !r.inWrongBook && !r.starred && !r.note && r.wrongCount === 0) return;
+      if (r.status === 'unseen' && !r.inWrongBook && !r.starred && !r.note && r.wrongCount === 0 && !r.conqueredAt && r.mastery === 0) return;
       compactRecs[qid] = [
         r.status,
         r.choice,
@@ -190,7 +235,9 @@
         r.starred ? 1 : 0,
         r.starredUpdatedAt,
         r.note,
-        r.noteUpdatedAt
+        r.noteUpdatedAt,
+        r.mastery,
+        r.conqueredAt
       ];
     });
     const payload = {
@@ -226,7 +273,9 @@
             wrongCount: a[3], lastWrongAt: a[4], streak: a[5], lastValidCorrectAt: a[6],
             inWrongBook: !!a[7], wrongBookUpdatedAt: a[8],
             starred: !!a[9], starredUpdatedAt: a[10],
-            note: a[11] || '', noteUpdatedAt: a[12]
+            note: a[11] || '', noteUpdatedAt: a[12],
+            mastery: a.length >= 14 ? a[13] : undefined,
+            conqueredAt: a.length >= 15 ? a[14] : 0
           });
           importedCount++;
         });

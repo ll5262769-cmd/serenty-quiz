@@ -258,32 +258,30 @@ try {
   Check '6. Progressive exp + Dual-tier teach (DP-Q2)' ((-not $hviFlow.hasExpBefore) -and $hviFlow.hasExpAfter -and $hviFlow.hasTier -and $hviFlow.hasTeachStack -and $hviFlow.wrongCnt -eq 1) ($hviFlow | ConvertTo-Json -Compress)
   Snap '01_pc_hvi_teach.png'
 
-  # 3. Anti-fake cooldown streak + shuffle option placeholder immune + no-expTeach hides toggle
+  # 3. Scheme B wrongbook (only retest extinguishes flame & archives to conquered) + shuffle immune + DP-Q3 teach
   $streakTest = Eval-Js @'
 (function(){
   const rt = window.__QUIZ_APP__.getState();
-  // Immediate redo DP-Q2 correctly -> MUST NOT increment streak (cooldown 600s)
+  // Normal redo DP-Q2 correctly -> MUST stay in active wrong book under Scheme B
   document.querySelector('[data-act="redo-q"]').click();
   const optOrderAfterRedo = (rt.progress.optOrder['DP-Q2'] || []).join('');
   const expNoTokenBefore = (document.body.innerText.indexOf('{{opt:') === -1);
   document.querySelector('.opt-btn[data-key="B"]').click();
   const r1 = rt.progress.records['DP-Q2'];
-  const blocked = (r1.inWrongBook === true && r1.streak === 0 && !!(rt.feedbackById['DP-Q2'] && rt.feedbackById['DP-Q2'].antiFakeBlocked));
+  const stayedInWb = (r1.inWrongBook === true && !(r1.conqueredAt > 0));
   const expNoTokenAfter = (document.body.innerText.indexOf('{{opt:') === -1);
-  // Now start Retest Round 1 -> answer B -> streak should become 1
+  // Start Retest Round -> answer B -> Scheme B extinguishes flame & moves into conquered!
   if (rt.autoNextTimer) { clearTimeout(rt.autoNextTimer); rt.autoNextTimer = null; }
   document.querySelector('[data-act="switch-tab"][data-val="wrong"]').click();
   document.querySelector('[data-act="start-retest"]').click();
   document.querySelector('.opt-btn[data-key="B"]').click();
   if (rt.autoNextTimer) { clearTimeout(rt.autoNextTimer); rt.autoNextTimer = null; }
   const r2 = rt.progress.records['DP-Q2'];
-  // Start Retest Round 2 (exit Round 1 first, then restart) -> answer B -> streak should become 2 & move out + pinnedKeepIds keeps it visible
-  document.querySelector('[data-act="exit-retest"]').click();
-  document.querySelector('[data-act="start-retest"]').click();
-  document.querySelector('.opt-btn[data-key="B"]').click();
-  if (rt.autoNextTimer) { clearTimeout(rt.autoNextTimer); rt.autoNextTimer = null; }
-  const r3 = rt.progress.records['DP-Q2'];
   const keptOnScreen = !!document.querySelector('.q-card[data-id="DP-Q2"]');
+  const conqueredIds = window.__QUIZ_APP__.getConqueredWrongIds('all');
+  // Exit retest -> conquered fold should render with DP-Q2 inside
+  document.querySelector('[data-act="exit-retest"]').click();
+  const hasConqueredFold = !!document.getElementById('conquered-fold');
   // Check DP-Q3 (now has expTeach) shows tier-seg and renders teach-stack cleanly
   document.querySelector('[data-act="switch-tab"][data-val="exam"]').click();
   const idx3 = rt.lastRenderedIds.indexOf('DP-Q3');
@@ -296,10 +294,10 @@ try {
   const dpq3TeachBlocks = document.querySelectorAll('.teach-stack .teach-block').length;
   // Re-add DP-Q1 wrong + note + star for cross-course isolation check
   rt.progress.records['DP-Q1'] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', choice: ['A'], updatedAt: Date.now(), wrongCount: 2, lastWrongAt: Date.now(), inWrongBook: true, wrongBookUpdatedAt: Date.now(), starred: true, starredUpdatedAt: Date.now(), note: '高压隔离测试便签', noteUpdatedAt: Date.now() });
-  return JSON.stringify({ optOrderAfterRedo, blocked, s1: r1.streak, s2: r2.streak, s3: r3.streak, inWb3: r3.inWrongBook, keptOnScreen, expNoTokenBefore, expNoTokenAfter, hasTierOnDPQ3, dpq3TeachBlocks });
+  return JSON.stringify({ optOrderAfterRedo, stayedInWb, inWbAfterRetest: r2.inWrongBook, conqueredAt: r2.conqueredAt, conqueredIds, hasConqueredFold, keptOnScreen, expNoTokenBefore, expNoTokenAfter, hasTierOnDPQ3, dpq3TeachBlocks });
 })()
 '@ | ConvertFrom-Json
-  Check '7. Anti-fake cooldown streak + pinnedKeep + shuffle immune + DP-Q3 teach' ($streakTest.blocked -and $streakTest.s2 -eq 1 -and $streakTest.s3 -eq 2 -and (-not $streakTest.inWb3) -and $streakTest.keptOnScreen -and $streakTest.expNoTokenAfter -and $streakTest.hasTierOnDPQ3 -and $streakTest.dpq3TeachBlocks -eq 3) ($streakTest | ConvertTo-Json -Compress)
+  Check '7. Scheme B wrongbook (retest extinguishes flame + conquered fold) + shuffle immune + DP-Q3 teach' ($streakTest.stayedInWb -and (-not $streakTest.inWbAfterRetest) -and $streakTest.conqueredAt -gt 0 -and ($streakTest.conqueredIds -contains 'DP-Q2') -and $streakTest.hasConqueredFold -and $streakTest.keptOnScreen -and $streakTest.expNoTokenAfter -and $streakTest.hasTierOnDPQ3 -and $streakTest.dpq3TeachBlocks -eq 3) ($streakTest | ConvertTo-Json -Compress)
 
   # 4. Open Bookshelf drawer showing 3 isolated courses
   Eval-Js "window.__QUIZ_APP__.openModal('bookshelf-modal')" | Out-Null
@@ -393,7 +391,7 @@ try {
   await window.__QUIZ_APP__.activateCourse('motor-demo', false);
   const m1Opt = document.querySelector('.opt-btn[data-key="A"]');
   if (m1Opt) m1Opt.click();
-  const motorNoTier = !document.querySelector('#main-col .tier-seg');
+  const motorNoTier = !document.querySelector('#study-cards-root .tier-seg');
   // Switching back immediately cancels pending motor-demo egg timer (tests cross-course guard!)
   await window.__QUIZ_APP__.activateCourse('hvi-2026', false);
   await new Promise(r => setTimeout(r, 600));
@@ -1719,6 +1717,191 @@ try {
     $c39Sliders.ambOff -and
     $c39Sliders.errCnt -eq 0
   ) ("pcGap=$($c39SplashPc.ringGap), mobGap=$($c39SplashMob.ringGap), tearDisp=$($c39Tear.maxDisp), gridNonEmpty=$($c39Study.nonEmpty), sliders=$($c39Sliders | ConvertTo-Json -Compress)")
+
+  # 40. v2.3 Twilight Veil sunset/sunrise switch + BrandTear PAD & pointer cleanup
+  $c40 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 260));
+  const bt0 = app.getBrandTearState();
+  const veil = document.getElementById('serenty-twilight-veil');
+  app.getState().prefs.theme = 'dark';
+  app.applyTheme({ clientX: 800, clientY: 30 });
+  await new Promise(r => setTimeout(r, 80));
+  const hasSunsetCls = !!(veil && veil.classList.contains('is-sunset'));
+  const ambRunningDuring = !!(app.getAmbientState() && app.getAmbientState().running !== false);
+  await new Promise(r => setTimeout(r, 620));
+  const darkSet = document.documentElement.getAttribute('data-theme') === 'dark';
+  app.getState().prefs.theme = 'light';
+  app.applyTheme({ clientX: 800, clientY: 30 });
+  await new Promise(r => setTimeout(r, 80));
+  const hasSunriseCls = !!(veil && veil.classList.contains('is-sunrise'));
+  await new Promise(r => setTimeout(r, 620));
+  const wrap = document.getElementById('portal-brand-tear');
+  if (wrap) {
+    wrap.dispatchEvent(new Event('pointerup', { bubbles: true }));
+    wrap.dispatchEvent(new Event('touchend', { bubbles: true }));
+  }
+  const bt1 = app.getBrandTearState();
+  return JSON.stringify({ hasSunsetCls, hasSunriseCls, ambRunningDuring, darkSet, pad: bt0 && bt0.pad, ptrActive: bt1 && bt1.pointerActive });
+})()
+'@ | ConvertFrom-Json
+  Check '40. v2.3 twilight veil sunset/sunrise (no pause) + brand tear PAD & pointer cleanup' ($c40.hasSunsetCls -and $c40.hasSunriseCls -and $c40.ambRunningDuring -and $c40.darkSet -and $c40.pad -eq 24 -and (-not $c40.ptrActive)) ($c40 | ConvertTo-Json -Compress)
+
+  # 41. v2.3 3D HRBUST aerial projection fix (roof strictly higher / smaller Y than ground)
+  $c41 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 200));
+  window.UQ.hrbustModel.setCamera('aerial');
+  await new Promise(r => setTimeout(r, 520));
+  const pTop = window.UQ.hrbustModel.getProjectedPoint(0, 62, 0);
+  const pBot = window.UQ.hrbustModel.getProjectedPoint(0, 0, 0);
+  const pFront = window.UQ.hrbustModel.getProjectedPoint(0, 0, 26);
+  const pBack = window.UQ.hrbustModel.getProjectedPoint(0, 0, -26);
+  return JSON.stringify({ topY: pTop.y, botY: pBot.y, frontY: pFront.y, backY: pBack.y, topHigher: pTop.y < pBot.y });
+})()
+'@ | ConvertFrom-Json
+  Snap '38_v23_hrbust_aerial.png'
+  Check '41. v2.3 3D HRBUST aerial view projection direction (roof above ground)' ($c41.topHigher -and $c41.frontY -gt $c41.backY) ($c41 | ConvertTo-Json -Compress)
+
+  # 42. v2.3 Persistent #study-toolbar sliding mode switch + list explanation fold/expand
+  $c42 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('study');
+  await new Promise(r => setTimeout(r, 200));
+  const seg = document.getElementById('seg-tb-view-mode');
+  const th = seg && seg.querySelector('.seg-thumb');
+  const x0 = (th && th.style.transform) || '';
+  seg.querySelector('button[data-val="list"]').click();
+  await new Promise(r => setTimeout(r, 60));
+  const sameNode = (document.querySelector('#seg-tb-view-mode .seg-thumb') === th);
+  const x1 = (th && th.style.transform) || '';
+  const m0 = x0.match(/translate3d\(([-0-9.]+)px/); const n0 = m0 ? parseFloat(m0[1]) : 0;
+  const m1 = x1.match(/translate3d\(([-0-9.]+)px/); const n1 = m1 ? parseFloat(m1[1]) : 0;
+  await new Promise(r => setTimeout(r, 240));
+  // Ensure list mode works and switch back to focus cleanly
+  const isListRendered = document.querySelectorAll('#study-cards-root .q-card').length > 1;
+  seg.querySelector('button[data-val="focus"]').click();
+  await new Promise(r => setTimeout(r, 200));
+  return JSON.stringify({ sameNode, deltaX: +(n1 - n0).toFixed(1), isListRendered });
+})()
+'@ | ConvertFrom-Json
+  Snap '39_v23_study_toolbar_focus.png'
+  Check '42. v2.3 persistent #study-toolbar in-place sliding mode switch' ($c42.sameNode -and [Math]::Abs($c42.deltaX) -gt 20 -and $c42.isListRendered) ($c42 | ConvertTo-Json -Compress)
+
+  # 43. v2.3 3-tier mastery color ladder (+1 / -2 cross zero) + flame badge + undo + loop round
+  $c43 = Eval-Js @'
+(async function(){
+  const sm = window.UQ.engine.stepMastery;
+  const seq = [sm(0, true), sm(1, true), sm(2, true), sm(3, false), sm(1, false), sm(-1, false), sm(-3, true)];
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  const prevTab = rt.tab;
+  await app.activateCourse('hvi-2026', false);
+  const firstId = rt.lastRenderedIds[0];
+  rt.focusIdx[rt.tab] = 0;
+  rt.progress.records[firstId] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', wrongCount: 3, inWrongBook: true, mastery: -3, answeredRound: 1 });
+  app.renderAll();
+  const dm = app.getDotMeta(firstId);
+  const hasFlame = !!document.querySelector('.wrong-flame-badge[data-tier="3"]');
+  // Test round advance preserves mastery & marks round-todo
+  app.advanceTabRound(rt.tab, 'orig');
+  const dmR2 = app.getDotMeta(firstId);
+  const hasRoundPill = !!document.querySelector('.round-pill');
+  // Test undoLastAnswer on a clean card
+  const secondId = rt.lastRenderedIds[1];
+  delete rt.progress.records[secondId];
+  rt.focusIdx[rt.tab] = 1;
+  app.renderAll();
+  const firstOpt = document.querySelector('#study-cards-root .q-card .opt-btn');
+  if (firstOpt) firstOpt.click();
+  const hadUndoBtn = !!document.querySelector('[data-act="undo-last-answer"]');
+  app.undoLastAnswer();
+  const afterUndo = rt.progress.records[secondId];
+  return JSON.stringify({ seq, cls1: dm.cls, lastErr: dm.lastErr, hasFlame, roundTodo: dmR2.roundTodo, hasRoundPill, hadUndoBtn, undone: !afterUndo });
+})()
+'@ | ConvertFrom-Json
+  Check '43. v2.3 3-tier mastery ladder + copper flame + round-todo + undoLastAnswer' (($c43.seq -join ',') -eq '1,2,3,1,-1,-3,-2' -and $c43.cls1 -eq 'lv-bad3' -and $c43.lastErr -and $c43.hasFlame -and $c43.roundTodo -and $c43.hasRoundPill -and $c43.hadUndoBtn -and $c43.undone) ($c43 | ConvertTo-Json -Compress)
+
+  # 44. v2.3 Mobile 390px & 360px workbench left drawer + no duplicate pin button + zero overflow
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 390; height = 844; deviceScaleFactor = 2; mobile = $true }
+  $c44a = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('study');
+  await new Promise(r => setTimeout(r, 200));
+  const pinBtn = document.querySelector('.tb-pin-btn');
+  const pinHiddenMob = !pinBtn || getComputedStyle(pinBtn).display === 'none';
+  const mobWbBtn = document.querySelector('[data-open="workbench-drawer"]');
+  const mobWbVisible = !!mobWbBtn && getComputedStyle(mobWbBtn).display !== 'none';
+  if (mobWbBtn) mobWbBtn.click();
+  await new Promise(r => setTimeout(r, 260));
+  const drawerOpen = document.getElementById('workbench-drawer').classList.contains('open');
+  const hasLegend = !!document.querySelector('#workbench-drawer-body .sheet-legend-grad');
+  return JSON.stringify({ pinHiddenMob, mobWbVisible, drawerOpen, hasLegend, sw: document.documentElement.scrollWidth, iw: window.innerWidth });
+})()
+'@ | ConvertFrom-Json
+  Snap '40_v23_mob390_workbench_drawer.png'
+  $c44b = Eval-Js "JSON.stringify({ closed: window.__QUIZ_APP__.handleBack() })" | ConvertFrom-Json
+
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 360; height = 800; deviceScaleFactor = 2; mobile = $true }
+  $c44c = Eval-Js "JSON.stringify({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })" | ConvertFrom-Json
+  Check '44. v2.3 mobile 390/360px workbench drawer, pin dedup, handleBack & zero overflow' ($c44a.pinHiddenMob -and $c44a.mobWbVisible -and $c44a.drawerOpen -and $c44a.hasLegend -and $c44a.sw -le $c44a.iw -and $c44b.closed -and $c44c.sw -le $c44c.iw) (($c44a | ConvertTo-Json -Compress) + ' ' + ($c44c | ConvertTo-Json -Compress))
+
+  # 45. v2.3 Graded confirm modal + print preview modal + settings sticky 3-anchor bar
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false }
+  $c45 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.openModal('settings-modal');
+  await new Promise(r => setTimeout(r, 220));
+  const hasAnchor = !!document.getElementById('seg-settings-anchor');
+  const all3Secs = !!(document.getElementById('set-sec-pref') && document.getElementById('set-sec-motion') && document.getElementById('set-sec-data'));
+  app.openConfirmModal({ title: '测试', message: '按住测试', hold: true, okLabel: '清空' });
+  const hasHoldBtn = !!document.getElementById('btn-hold-confirm');
+  app.closeAllModals();
+  app.buildPrintWrongbook();
+  await new Promise(r => setTimeout(r, 120));
+  const printPrevOpen = document.getElementById('print-preview-modal').classList.contains('open');
+  const printItems = document.querySelectorAll('#print-preview-body .print-prev-item').length;
+  app.closeAllModals();
+  return JSON.stringify({ hasAnchor, all3Secs, hasHoldBtn, printPrevOpen, printItems, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Check '45. v2.3 graded hold-confirm modal + print preview + settings sticky 3-anchor bar' ($c45.hasAnchor -and $c45.all3Secs -and $c45.hasHoldBtn -and $c45.printPrevOpen -and $c45.printItems -gt 0 -and $c45.errCnt -eq 0) ($c45 | ConvertTo-Json -Compress)
+
+  # 46. v2.3 Campus room parser (select-in-table safe) & diagnostic summary redaction + past exam fold
+  $c46 = Eval-Js @'
+(function(){
+  const html = '<table><tr><th>教室</th><th>1-2节</th><th>3-4节</th><th>5-6节</th><th>7-8节</th><th>9-10节</th></tr><tr><td>E-201</td><td></td><td>高数</td><td></td><td></td><td></td></tr><tr><td colspan="6"><select><option>第1页</option></select></td></tr></table>';
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const parsed = window.UQ.campus.parseRoomOccupancyDoc(doc);
+  const diag = window.UQ.campus.buildRoomDiagnosticSummary({ status: 200, byteLen: 1234, charset: 'utf-8', rooms: [], diagMeta: { tableCount: 1 } }, { method: 'POST', action: 'http://jwzx.hrbust.edu.cn/test', selects: [{ name: 'whichweek', role: 'week', options: [{value:'19',label:'19'}] }] });
+  const diagClean = !/cookie|password|学号|JSESSIONID/i.test(diag) && diag.indexOf('whichweek') >= 0;
+  return JSON.stringify({ roomCnt: parsed.rooms.length, firstRoom: parsed.rooms[0] && parsed.rooms[0].name, diagClean, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Check '46. v2.3 campus room parser select-safe & diagnostic summary redaction' ($c46.roomCnt -ge 1 -and $c46.firstRoom -eq 'E-201' -and $c46.diagClean -and $c46.errCnt -eq 0) ($c46 | ConvertTo-Json -Compress)
+
+  # 47. v2.3 All 3 courses (622 Qs) validate cleanly with zero errors & zero warnings
+  $c47 = Eval-Js @'
+(function(){
+  const courses = window.__EMBEDDED_COURSES__ || [];
+  const res = courses.map(c => {
+    const v = window.UQ.validator.validateCoursePack(c);
+    return { id: c.courseMeta.courseId, n: c.questions.length, errs: v.errors.length, warns: v.warnings.length };
+  });
+  const totalQ = res.reduce((a, x) => a + x.n, 0);
+  const totalErr = res.reduce((a, x) => a + x.errs, 0);
+  const totalWarn = res.reduce((a, x) => a + x.warns, 0);
+  return JSON.stringify({ count: res.length, totalQ, totalErr, totalWarn, res });
+})()
+'@ | ConvertFrom-Json
+  Check '47. v2.3 all 3 audited courses (622 Qs) validator errors=0 warnings=0' ($c47.count -eq 3 -and $c47.totalQ -eq 622 -and $c47.totalErr -eq 0 -and $c47.totalWarn -eq 0) ($c47 | ConvertTo-Json -Compress)
 
   Write-Host ("`n=== SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

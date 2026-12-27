@@ -114,6 +114,49 @@ $css
 
 <nav class="mobile-tabbar" id="mobile-tabbar" aria-label="题库分区"></nav>
 
+<!-- Mobile Workbench Drawer (Left, <1024px) -->
+<div class="modal-mask drawer-left" id="workbench-drawer" role="dialog" aria-modal="true" aria-label="学习面板">
+  <div class="modal-box">
+    <div class="modal-hd">
+      <div class="modal-title">学习面板</div>
+      <button class="modal-close" data-close="workbench-drawer" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="workbench-drawer-body"></div>
+  </div>
+</div>
+
+<!-- In-App Graded Confirm Modal (replaces native confirm() blocked in iOS PWA) -->
+<div class="modal-mask" id="confirm-modal" role="dialog" aria-modal="true" aria-label="确认操作" style="z-index:170;">
+  <div class="modal-box" style="max-width:400px;">
+    <div class="modal-hd">
+      <div class="modal-title" id="confirm-modal-title">确认操作</div>
+      <button class="modal-close" data-close="confirm-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="confirm-modal-body"></div>
+  </div>
+</div>
+
+<!-- Cross-Platform Wrongbook Print Preview Modal (works on Windows/Android/iOS PWA) -->
+<div class="modal-mask" id="print-preview-modal" role="dialog" aria-modal="true" aria-label="错题打印预览" style="z-index:165;">
+  <div class="modal-box" style="max-width:860px;max-height:92dvh;">
+    <div class="modal-hd">
+      <div class="modal-title">错题精简打印预览</div>
+      <button class="modal-close" data-close="print-preview-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="print-preview-body" style="background:#FFFFFF;color:#1F1E1C;"></div>
+    <div class="modal-ft" style="justify-content:space-between;flex-wrap:wrap;">
+      <span style="font-size:12px;color:var(--ink3);">iOS 主屏 App 可点右侧导出后用 Safari / 文件打印</span>
+      <div style="display:flex;gap:8px;">
+        <button class="btn-soft" data-act="export-print-html">导出/分享打印单</button>
+        <button class="btn-primary" style="height:36px;" data-act="exec-native-print">系统打印</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Twilight Horizon Theme Transition Veil (Pure GPU transform + opacity) -->
+<div id="serenty-twilight-veil" class="twilight-veil" aria-hidden="true"><i class="tw-zenith"></i><i class="tw-horizon"></i></div>
+
 <!-- Filter & Mode Modal (Layer 2) -->
 <div class="modal-mask sheet-bottom" id="filter-modal" role="dialog" aria-modal="true" aria-label="筛选与模式">
   <div class="modal-box">
@@ -333,7 +376,7 @@ $css
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.2.0';
+window.__APP_VERSION__ = '2.3.0';
 window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
 window.__EMBEDDED_COURSES__ = $embedJs;
 </script>
@@ -555,10 +598,10 @@ $srcZipLocal = Join-Path $distDir 'Serenty_三端源码与云端打包工程.zip
 New-PosixZip $projRoot $srcZipLocal {
   param($rel)
   if ($rel -match '^\.git/') { return $true }
+  if ($rel -match '^dist/release/') { return $true }
   if ($rel -match '^shots/') { return $true }
   if ($rel -match '^dist/[^/]+\.html$') { return $true }
   if ($rel -match '^dist/[^/]+\.zip$') { return $true }
-  if ($rel -match '^dist/release/') { return $true }
   if ($rel -match 'target/|build/|\.gradle/') { return $true }
   if ($rel -match '\.tmp$|\.log$') { return $true }
   return $false

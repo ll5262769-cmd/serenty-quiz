@@ -111,52 +111,54 @@
     return disp.sort().join('');
   }
 
+  function stepMastery(prevMastery, isOk) {
+    const cur = (typeof prevMastery === 'number' && !isNaN(prevMastery))
+      ? Math.max(-3, Math.min(3, Math.trunc(prevMastery)))
+      : 0;
+    if (isOk) {
+      if (cur === 0 || cur === -1) return 1;
+      return Math.min(3, cur + 1);
+    }
+    if (cur === 3) return 1;
+    if (cur >= 0) return -1;
+    return Math.max(-3, cur - 2);
+  }
+
   function evaluateAnswer(idx, q, rec, isOk, choice, opts) {
     const now = (opts && opts.now) || Date.now();
     const cooldownMs = ((opts && opts.cooldownSec) !== undefined ? opts.cooldownSec : 600) * 1000;
-    const streakEnabled = !opts || opts.streakEnabled !== false;
-    const streakTarget = Math.max(1, (opts && opts.streakTarget) || 2);
     const inRetestRound = !!(opts && opts.inRetestRound);
+    const roundNum = Math.max(1, Number(opts && opts.round) || 1);
 
     const next = Object.assign({}, UQ.merge.normRec(rec));
     const wasInWrongBook = next.inWrongBook;
     next.choice = choice;
     next.updatedAt = now;
+    next.mastery = stepMastery(next.mastery, isOk);
+    next.answeredRound = roundNum;
 
-    let feedback = { movedOut: false, antiFakeBlocked: false, streakNow: next.streak };
+    let feedback = { movedOut: false, conquered: false, antiFakeBlocked: false, streakNow: next.streak, mastery: next.mastery };
 
     if (isOk) {
       next.status = 'correct';
       if (wasInWrongBook) {
-        if (!streakEnabled) {
+        if (inRetestRound) {
+          // Scheme B: only retest round conquest extinguishes the flame & archives into "已攻克"
           next.inWrongBook = false;
+          next.conqueredAt = now;
           next.wrongBookUpdatedAt = now;
-          next.streak = streakTarget;
+          next.streak = (next.streak || 0) + 1;
+          next.lastValidCorrectAt = now;
           next.nextReviewAt = 0;
           feedback.movedOut = true;
+          feedback.conquered = true;
         } else {
-          const refTime = Math.max(next.lastWrongAt || 0, next.lastValidCorrectAt || 0);
-          const cooled = (now - refTime) >= cooldownMs;
-          if (inRetestRound || cooled || refTime === 0) {
-            next.streak = (next.streak || 0) + 1;
-            next.lastValidCorrectAt = now;
-            if (next.streak >= streakTarget) {
-              next.inWrongBook = false;
-              next.wrongBookUpdatedAt = now;
-              next.nextReviewAt = 0;
-              feedback.movedOut = true;
-            } else {
-              const dte = (opts && typeof opts.daysToExam === 'number') ? opts.daysToExam : null;
-              const waitMs = (dte !== null && dte >= 0 && dte <= 3) ? (4 * 3600 * 1000) : (24 * 3600 * 1000);
-              next.nextReviewAt = now + waitMs;
-            }
-          } else {
-            // Cooldown anti-fake protection: do NOT increment streak
-            feedback.antiFakeBlocked = true;
-          }
+          // Normal practice answer right does NOT extinguish flame or leave active wrong book
+          next.lastValidCorrectAt = now;
+          feedback.antiFakeBlocked = false;
         }
       } else {
-        next.streak = Math.max(next.streak || 0, 1);
+        next.streak = (next.streak || 0) + 1;
         next.lastValidCorrectAt = now;
         next.nextReviewAt = 0;
       }
@@ -167,6 +169,7 @@
       next.lastWrongAt = now;
       next.streak = 0;
       next.inWrongBook = true;
+      next.conqueredAt = 0;
       next.wrongBookUpdatedAt = now;
       next.nextReviewAt = now + cooldownMs;
       feedback.streakNow = 0;
@@ -354,6 +357,21 @@
     return out.map(x => x.id);
   }
 
+  function getConqueredWrongIds(idx, progress, filterKind) {
+    const recs = (progress && progress.records) || {};
+    const out = [];
+    idx.qMap.forEach(q => {
+      const r = recs[q.id];
+      if (!r || r.inWrongBook || !(Number(r.conqueredAt) > 0)) return;
+      if (filterKind === 'choice' && !(q.kind === 'single' || q.kind === 'multi')) return;
+      if (filterKind === 'judge' && q.kind !== 'judge') return;
+      if (filterKind === 'bank' && !['flashcard', 'calc', 'cloze'].includes(q.kind)) return;
+      out.push({ id: q.id, conqueredAt: Number(r.conqueredAt) || 0 });
+    });
+    out.sort((a, b) => b.conqueredAt - a.conqueredAt);
+    return out.map(x => x.id);
+  }
+
   function countDueWrong(idx, progress) {
     if (!idx) return 0;
     const recs = (progress && progress.records) || {};
@@ -401,12 +419,14 @@
     getOptOrder,
     resolveOptPlaceholders,
     formatDispAnswer,
+    stepMastery,
     evaluateAnswer,
     computeTopicDiagnostics,
     buildMockPaper,
     globalSearch,
     highlightText,
     getWrongBookIds,
+    getConqueredWrongIds,
     countDueWrong,
     computeOverallStats
   };

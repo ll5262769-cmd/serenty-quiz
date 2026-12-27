@@ -11,6 +11,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.KeyStore
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -27,6 +28,8 @@ class CampusProxy(private val context: Context) {
     private val defaultUa = "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
     private val executor = Executors.newCachedThreadPool()
+    private val activeConns = ConcurrentHashMap<String, HttpURLConnection>()
+    private val cancelledIds = ConcurrentHashMap.newKeySet<String>()
     private val cookieLock = Any()
     private val cookieJar = LinkedHashMap<String, String>()
     private var cookiesLoaded = false
@@ -182,14 +185,46 @@ class CampusProxy(private val context: Context) {
         }.toString()
     }
 
-    fun httpRequest(reqJson: String, onDone: (Boolean, String) -> Unit) {
+    private fun isKeyCancelled(cancelKey: String): Boolean {
+        if (cancelKey.isEmpty()) return false
+        if (cancelledIds.contains(cancelKey)) return true
+        for (p in cancelledIds) {
+            if (cancelKey.startsWith("${p}_")) return true
+        }
+        return false
+    }
+
+    fun cancelHttp(reqId: String) {
+        val clean = reqId.trim()
+        if (clean.isEmpty()) return
+        if (cancelledIds.size > 128) cancelledIds.clear()
+        cancelledIds.add(clean)
+        val targets = ArrayList<HttpURLConnection>()
+        for ((k, conn) in activeConns) {
+            if (k == clean || k.startsWith("${clean}_")) {
+                targets.add(conn)
+            }
+        }
+        if (targets.isNotEmpty()) {
+            executor.execute {
+                for (conn in targets) {
+                    try { conn.disconnect() } catch (_: Exception) {}
+                }
+            }
+        }
+    }
+
+    fun httpRequest(callbackReqId: String, reqJson: String, onDone: (Boolean, String) -> Unit) {
         executor.execute {
             val started = System.currentTimeMillis()
             var cookiesDirty = false
             var curUrlStr = ""
+            var cancelKey = callbackReqId
             try {
                 ensureCookiesLoaded()
                 val req = JSONObject(reqJson)
+                val customId = req.optString("reqId", "").trim()
+                if (customId.isNotEmpty()) cancelKey = customId
                 var curMethod = req.optString("method", "GET").uppercase()
                 if (curMethod != "POST") curMethod = "GET"
                 curUrlStr = req.optString("url", "")
@@ -200,6 +235,10 @@ class CampusProxy(private val context: Context) {
                 val noCache = if (req.has("noCache")) req.optBoolean("noCache", true) else true
 
                 for (hop in 0 until 8) {
+                    if (isKeyCancelled(cancelKey)) {
+                        onDone(true, makeErrorResponse(curUrlStr, 0, started, "请求已取消"))
+                        return@execute
+                    }
                     val conn = (curUrl.openConnection() as HttpURLConnection).apply {
                         instanceFollowRedirects = false
                         connectTimeout = 10000
@@ -217,6 +256,7 @@ class CampusProxy(private val context: Context) {
                             setRequestProperty("Referer", curReferer.trim())
                         }
                     }
+                    activeConns[cancelKey] = conn
 
                     if (curMethod == "POST" && curForm != null) {
                         val useGbk = formCharset.lowercase().let {
@@ -301,7 +341,11 @@ class CampusProxy(private val context: Context) {
                 onDone(true, makeErrorResponse(curUrlStr, 0, started, "重定向次数过多"))
             } catch (e: Exception) {
                 if (cookiesDirty) persistCookies()
-                onDone(true, makeErrorResponse(curUrlStr, 0, started, e.message ?: "网络请求失败"))
+                val msg = if (isKeyCancelled(cancelKey)) "请求已取消" else (e.message ?: "网络请求失败")
+                onDone(true, makeErrorResponse(curUrlStr, 0, started, msg))
+            } finally {
+                activeConns.remove(cancelKey)
+                cancelledIds.remove(cancelKey)
             }
         }
     }

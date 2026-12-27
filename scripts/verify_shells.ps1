@@ -395,7 +395,7 @@ try {
   $null = [IO.File]::ReadAllText((Join-Path $pwaDir 'manifest.webmanifest'), $utf8NoBom) | ConvertFrom-Json
   $gAppTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\build.gradle.kts'), $utf8NoBom)
   $cargoPreTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\Cargo.toml'), $utf8NoBom)
-  $verOk = ($tauriConf.version -eq '2.2.0') -and ($cargoPreTxt -match 'version\s*=\s*"2\.2\.0"') -and ($gAppTxt -match 'versionName\s*=\s*"2\.2\.0"') -and ($gAppTxt -match 'versionCode\s*=\s*4')
+  $verOk = ($tauriConf.version -eq '2.3.0') -and ($cargoPreTxt -match 'version\s*=\s*"2\.3\.0"') -and ($gAppTxt -match 'versionName\s*=\s*"2\.3\.0"') -and ($gAppTxt -match 'versionCode\s*=\s*5')
   $gProps = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\gradle.properties'), $utf8NoBom)
   $hasAndroidX = $gProps -match 'android\.useAndroidX=true'
   $mainKt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\MainActivity.kt'), $utf8NoBom)
@@ -403,9 +403,12 @@ try {
   $cargoTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\Cargo.toml'), $utf8NoBom)
   $libRs = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\src\lib.rs'), $utf8NoBom)
   $hasWinBootTheme = ($libRs -match 'theme\.txt') -and ($libRs -match 'set_background_color') -and ($libRs -match 'OnceLock')
+  $hasV23Hardening = ($libRs -match 'sync_all') -and ($libRs -match 'campus_cancel_http') -and ($libRs -match 'json\.bak') -and ($mainKt -match 'performHapticFeedback')
   $genPurePath = Join-Path $projRoot 'dist\Serenty_通用高校纯净版.html'
   $genPureOk = (Test-Path -LiteralPath $genPurePath) -and ([IO.File]::ReadAllText($genPurePath, $utf8NoBom) -match "window\.__DEFAULT_CAMPUS_MODE__ = 'generic';") -and ([IO.File]::ReadAllText($genPurePath, $utf8NoBom) -match 'window\.__EMBEDDED_COURSES__ = \[\];')
   $quizKt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\QuizBridge.kt'), $utf8NoBom)
+  $proxyKt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\CampusProxy.kt'), $utf8NoBom)
+  $hasV23Hardening = $hasV23Hardening -and ($quizKt -match 'fun campusCancelHttp') -and ($quizKt -match 'fun haptic') -and ($proxyKt -match 'ConcurrentHashMap')
   $manXml = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\AndroidManifest.xml'), $utf8NoBom)
   $nscXml = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\res\xml\network_security_config.xml'), $utf8NoBom)
   $campusWiringOk = ($cargoTxt -match 'reqwest') -and ($cargoTxt -match 'encoding_rs') -and ($cargoTxt -match 'base64') `
@@ -454,7 +457,7 @@ try {
     $legacyHexHits += ([regex]::Matches($ltxt, '(?i)#(?:4285F4|EA4335|FBBC05|34A853)')).Count
   }
 
-  Check 'S6. Shells, configs, v2.2.0, cold-start theme, generic pure HTML, POSIX zips, zero brand & legacy hex' ($missing.Count -eq 0 -and $verOk -and $hasAndroidX -and $hasInsetsFix -and $hasWinBootTheme -and $genPureOk -and $campusWiringOk -and $pwaZipOk -and $srcZipOk -and $brandHits -eq 0 -and $legacyHexHits -eq 0) ("miss=$($missing.Count), verOk=$verOk, androidX=$hasAndroidX, insetsFix=$hasInsetsFix, winBootTheme=$hasWinBootTheme, genPureOk=$genPureOk, campusWiring=$campusWiringOk, pwaZipOk=$pwaZipOk($($pwaEntries.Count)), srcZipOk=$srcZipOk($($srcEntries.Count)), brandHits=$brandHits, legacyHexHits=$legacyHexHits")
+  Check 'S6. Shells, configs, v2.3.0, hardening, cold-start theme, generic pure HTML, POSIX zips, zero brand & legacy hex' ($missing.Count -eq 0 -and $verOk -and $hasAndroidX -and $hasInsetsFix -and $hasWinBootTheme -and $hasV23Hardening -and $genPureOk -and $campusWiringOk -and $pwaZipOk -and $srcZipOk -and $brandHits -eq 0 -and $legacyHexHits -eq 0) ("miss=$($missing.Count), verOk=$verOk, v23Hard=$hasV23Hardening, androidX=$hasAndroidX, insetsFix=$hasInsetsFix, winBootTheme=$hasWinBootTheme, genPureOk=$genPureOk, campusWiring=$campusWiringOk, pwaZipOk=$pwaZipOk($($pwaEntries.Count)), srcZipOk=$srcZipOk($($srcEntries.Count)), brandHits=$brandHits, legacyHexHits=$legacyHexHits")
 
   Write-Host ("`n=== SHELLS SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

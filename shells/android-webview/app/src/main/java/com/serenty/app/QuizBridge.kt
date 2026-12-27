@@ -10,6 +10,7 @@ class QuizBridge(
     private val campusProxy: CampusProxy,
     private val onPickJson: (String) -> Unit,
     private val onSaveText: (String, String, String) -> Unit,
+    private val onHaptic: (String) -> Unit,
     private val onThemeChange: (Boolean) -> Unit,
     private val onResolveAsync: (String, Boolean, String) -> Unit
 ) {
@@ -41,9 +42,8 @@ class QuizBridge(
 
     private fun atomicWrite(target: File, value: String) {
         target.parentFile?.mkdirs()
-        val tmp = File(target.parentFile, "${target.name}.tmp")
+        val tmp = File(target.parentFile, "${target.name}.${System.nanoTime()}.tmp")
         tmp.writeText(value, Charsets.UTF_8)
-        if (target.exists()) target.delete()
         if (!tmp.renameTo(target)) {
             target.writeText(value, Charsets.UTF_8)
             tmp.delete()
@@ -119,10 +119,20 @@ class QuizBridge(
     }
 
     @JavascriptInterface
+    fun haptic(kind: String) {
+        onHaptic(kind)
+    }
+
+    @JavascriptInterface
     fun campusHttp(reqId: String, reqJson: String) {
-        campusProxy.httpRequest(reqJson) { ok, jsonPayload ->
+        campusProxy.httpRequest(reqId, reqJson) { ok, jsonPayload ->
             onResolveAsync(reqId, ok, org.json.JSONObject.quote(jsonPayload))
         }
+    }
+
+    @JavascriptInterface
+    fun campusCancelHttp(reqId: String) {
+        campusProxy.cancelHttp(reqId)
     }
 
     @JavascriptInterface

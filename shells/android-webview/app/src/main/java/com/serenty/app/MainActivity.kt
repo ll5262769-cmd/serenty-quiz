@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.OpenableColumns
+import android.view.HapticFeedbackConstants
 import android.view.ViewGroup
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -68,14 +69,24 @@ class MainActivity : AppCompatActivity() {
 
     private val createDocLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("application/json")
-    ) { uri: Uri? ->
-        val reqId = pendingSaveReqId ?: return@registerForActivityResult
+    ) { uri: Uri? -> handleCreateDocResult(uri) }
+
+    private val createMdDocLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/markdown")
+    ) { uri: Uri? -> handleCreateDocResult(uri) }
+
+    private val createHtmlDocLauncher = registerForActivityResult(
+        ActivityResultContracts.CreateDocument("text/html")
+    ) { uri: Uri? -> handleCreateDocResult(uri) }
+
+    private fun handleCreateDocResult(uri: Uri?) {
+        val reqId = pendingSaveReqId ?: return
         val content = pendingSaveContent ?: ""
         pendingSaveReqId = null
         pendingSaveContent = null
         if (uri == null) {
             resolveJs(reqId, true, "false")
-            return@registerForActivityResult
+            return
         }
         ioExecutor.execute {
             try {
@@ -164,7 +175,22 @@ class MainActivity : AppCompatActivity() {
                     pendingSaveReqId = reqId
                     pendingSaveContent = content
                     val safeName = File(filename).name.ifBlank { "export.json" }
-                    createDocLauncher.launch(safeName)
+                    val lc = safeName.lowercase()
+                    when {
+                        lc.endsWith(".html") || lc.endsWith(".htm") -> createHtmlDocLauncher.launch(safeName)
+                        lc.endsWith(".md") -> createMdDocLauncher.launch(safeName)
+                        else -> createDocLauncher.launch(safeName)
+                    }
+                }
+            },
+            onHaptic = { kind ->
+                runOnUiThread {
+                    val code = when (kind) {
+                        "bad" -> HapticFeedbackConstants.LONG_PRESS
+                        "jelly" -> HapticFeedbackConstants.VIRTUAL_KEY
+                        else -> HapticFeedbackConstants.KEYBOARD_TAP
+                    }
+                    webView.performHapticFeedback(code)
                 }
             },
             onThemeChange = { isDark ->

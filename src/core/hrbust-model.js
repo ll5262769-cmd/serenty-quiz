@@ -25,8 +25,8 @@
   let isMobileMode = false;
   let onToggleFullscreen = null;
 
-  let yaw = 0.42, pitch = 0.14, zoom = 1.04;
-  let tYaw = 0.42, tPitch = 0.14, tZoom = 1.04;
+  let yaw = -0.38, pitch = -0.09, zoom = 1.05;
+  let tYaw = -0.38, tPitch = -0.09, tZoom = 1.05;
   let vYaw = 0, vPitch = 0;
   let dragging = false, lastX = 0, lastY = 0, downX = 0, downY = 0;
   let hoverX = -9999, hoverY = -9999, hovering = false;
@@ -606,22 +606,22 @@
     lastInteract = performance.now();
     if (modelMode === 'astrolabe') {
       if (preset === 'front') { tYaw = 0.0; tPitch = 0.02; tZoom = 0.98; }
-      else if (preset === 'aerial') { tYaw = 0.56; tPitch = 0.78; tZoom = 0.96; }
-      else { tYaw = 0.45; tPitch = 0.22; tZoom = 0.98; }
+      else if (preset === 'aerial') { tYaw = -0.56; tPitch = 0.76; tZoom = 0.96; }
+      else { tYaw = -0.45; tPitch = 0.18; tZoom = 0.98; }
       return;
     }
-    if (preset === 'front') { tYaw = 0.0; tPitch = 0.04; tZoom = 1.06; }
-    else if (preset === 'aerial') { tYaw = 0.58; tPitch = 0.60; tZoom = 1.00; }
-    else { tYaw = 0.42; tPitch = 0.14; tZoom = 1.04; }
+    if (preset === 'front') { tYaw = 0.0; tPitch = 0.02; tZoom = 1.06; }
+    else if (preset === 'aerial') { tYaw = -0.52; tPitch = 0.58; tZoom = 0.98; }
+    else { tYaw = -0.38; tPitch = -0.09; tZoom = 1.05; }
   }
 
   function projectPoint(x, y, z, cy, sy, cp, sp, focal, scale, cx, cyScr) {
     const yy = y - centerY;
-    const rx = x * cy + z * sy;
-    const rz0 = -x * sy + z * cy;
+    const rx = x * cy - z * sy;
+    const rz0 = x * sy + z * cy;
     const ry = yy * cp - rz0 * sp;
-    const rz = yy * sp + rz0 * cp + 158;
-    const sc = focal / Math.max(24, rz);
+    const rz = Math.max(24, 158 - rz0 * cp - yy * sp);
+    const sc = focal / rz;
     return [cx + rx * sc * scale, cyScr - ry * sc * scale, rz, sc];
   }
 
@@ -663,7 +663,7 @@
     }
     if (!dragging) {
       tYaw += vYaw;
-      tPitch = Math.max(-0.08, Math.min(1.06, tPitch + vPitch));
+      tPitch = Math.max(-0.22, Math.min(0.88, tPitch + vPitch));
       vYaw *= 0.90;
       vPitch *= 0.90;
     }
@@ -764,11 +764,11 @@
       }
 
       const yy = (py[i] + lift) - centerY;
-      const rx = px[i] * cy + pz[i] * sy;
-      const rz0 = -px[i] * sy + pz[i] * cy;
+      const rx = px[i] * cy - pz[i] * sy;
+      const rz0 = px[i] * sy + pz[i] * cy;
       const ry = yy * cp - rz0 * sp;
-      const rz = yy * sp + rz0 * cp + 158;
-      const sc = focal / Math.max(24, rz);
+      const rz = Math.max(24, 158 - rz0 * cp - yy * sp);
+      const sc = focal / rz;
       let sx = cx + rx * sc * fitScale;
       let sy2 = cyScr - ry * sc * fitScale;
 
@@ -916,9 +916,9 @@
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
-      tYaw -= dx * 0.0085;
-      tPitch = Math.max(-0.08, Math.min(1.06, tPitch + dy * 0.0065));
-      vYaw = -dx * 0.003;
+      tYaw += dx * 0.0085;
+      tPitch = Math.max(-0.22, Math.min(0.88, tPitch + dy * 0.0065));
+      vYaw = dx * 0.003;
       vPitch = dy * 0.002;
       lastInteract = performance.now();
     };
@@ -1048,6 +1048,21 @@
     };
   }
 
+  function getProjectedPoint(x, y, z) {
+    const cy = Math.cos(yaw), sy = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const focal = 158;
+    const isFs = fullscreen;
+    const isAstro = modelMode === 'astrolabe';
+    const fitScale = isAstro
+      ? Math.min(w / (isMobileMode ? 128 : (isFs ? 116 : 122)), h / (isFs ? 98 : 108)) * zoom
+      : Math.min(w / (isMobileMode ? 132 : (isFs ? 110 : 114)), h / (isFs ? 76 : 84)) * zoom;
+    const cx = w * 0.5;
+    const cyScr = h * (isAstro ? 0.50 : (preset === 'aerial' ? 0.53 : 0.56));
+    const p = projectPoint(x, y, z, cy, sy, cp, sp, focal, fitScale, cx, cyScr);
+    return { x: Number(p[0].toFixed(2)), y: Number(p[1].toFixed(2)), rz: Number(p[2].toFixed(2)) };
+  }
+
   UQ.hrbustModel = {
     mount,
     stop,
@@ -1060,6 +1075,7 @@
     setFullscreen(v) { fullscreen = !!v; resize(); if (cv && ctx) renderFrame(performance.now()); },
     reassemble() { scatter(false); lastInteract = performance.now(); },
     renderOnce() { if (cv && ctx) renderFrame(performance.now()); },
+    getProjectedPoint,
     getStats
   };
 })(window);

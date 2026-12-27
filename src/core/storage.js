@@ -22,6 +22,8 @@
     defaultExpMode: 'brief',     // 'brief' | 'teach'
     viewMode: 'focus',           // 'focus' | 'list'
     autoNext: true,
+    loopQuiz: false,
+    listExpFold: true,
     streakEnabled: true,
     streakTarget: 2,
     cooldownSec: 600,
@@ -53,6 +55,8 @@
     out.campusMode = (out.campusMode === 'generic' || out.campusMode === 'hrbust') ? out.campusMode : defCampus;
     out.schoolName = typeof out.schoolName === 'string' ? out.schoolName.trim().slice(0, 40) : '';
     out.modelWireframe = out.modelWireframe !== false;
+    out.loopQuiz = !!out.loopQuiz;
+    out.listExpFold = out.listExpFold !== false;
     out.typingTrailEnabled = out.typingTrailEnabled !== false;
     out.ambientBgEnabled = out.ambientBgEnabled !== false;
     out.hapticEnabled = out.hapticEnabled !== false;

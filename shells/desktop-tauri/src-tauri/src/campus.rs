@@ -2,10 +2,11 @@ use base64::{engine::general_purpose::STANDARD as B64, Engine as _};
 use reqwest::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, PRAGMA, REFERER, SET_COOKIE, USER_AGENT};
 use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 
@@ -16,6 +17,8 @@ pub struct CampusRuntime {
     client: Client,
     cookies: Mutex<HashMap<String, String>>,
     cookies_loaded: Mutex<bool>,
+    in_flight: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    cancelled_prefixes: Mutex<HashSet<String>>,
 }
 
 impl CampusRuntime {
@@ -30,13 +33,73 @@ impl CampusRuntime {
             client,
             cookies: Mutex::new(HashMap::new()),
             cookies_loaded: Mutex::new(false),
+            in_flight: Mutex::new(HashMap::new()),
+            cancelled_prefixes: Mutex::new(HashSet::new()),
         }
+    }
+
+    fn register_req(&self, req_id: &str) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        if req_id.is_empty() {
+            return flag;
+        }
+        let pre_cancelled = {
+            let pfx = self.cancelled_prefixes.lock().unwrap_or_else(|e| e.into_inner());
+            pfx.iter().any(|p| req_id == p || req_id.starts_with(&format!("{}_", p)))
+        };
+        if pre_cancelled {
+            flag.store(true, Ordering::Relaxed);
+        }
+        let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        map.insert(req_id.to_string(), Arc::clone(&flag));
+        flag
+    }
+
+    fn unregister_req(&self, req_id: &str) {
+        if req_id.is_empty() {
+            return;
+        }
+        let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        map.remove(req_id);
+    }
+
+    fn cancel_req(&self, req_id: &str) {
+        let clean = req_id.trim();
+        if clean.is_empty() {
+            return;
+        }
+        let prefix = format!("{}_", clean);
+        {
+            let mut pfx = self.cancelled_prefixes.lock().unwrap_or_else(|e| e.into_inner());
+            if pfx.len() > 64 {
+                pfx.clear();
+            }
+            pfx.insert(clean.to_string());
+        }
+        let map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
+        for (k, flag) in map.iter() {
+            if k == clean || k.starts_with(&prefix) {
+                flag.store(true, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+struct ReqGuard<'a> {
+    rt: &'a CampusRuntime,
+    req_id: String,
+}
+
+impl<'a> Drop for ReqGuard<'a> {
+    fn drop(&mut self) {
+        self.rt.unregister_req(&self.req_id);
     }
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CampusHttpRequest {
+    pub req_id: Option<String>,
     pub method: String,
     pub url: String,
     pub form: Option<Vec<(String, String)>>,
@@ -353,6 +416,12 @@ pub async fn campus_http(
 ) -> Result<CampusHttpResponse, String> {
     let started = Instant::now();
     ensure_cookies_loaded(&app, &state);
+    let req_id_str = req.req_id.unwrap_or_default();
+    let cancel_flag = state.register_req(&req_id_str);
+    let _guard = ReqGuard {
+        rt: &state,
+        req_id: req_id_str,
+    };
 
     let mut cur_url = validate_campus_url(&req.url)?;
     let mut cur_method = if req.method.eq_ignore_ascii_case("POST") {
@@ -367,6 +436,17 @@ pub async fn campus_http(
     let mut cookies_dirty = false;
 
     for _hop in 0..8 {
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Ok(CampusHttpResponse {
+                ok: false,
+                status: 0,
+                final_url: cur_url.to_string(),
+                content_type: String::new(),
+                body_base64: String::new(),
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                error: Some("请求已取消".to_string()),
+            });
+        }
         let cookie_hdr = {
             let jar = state.cookies.lock().unwrap_or_else(|e| e.into_inner());
             build_cookie_header(&jar)
@@ -531,6 +611,18 @@ pub async fn campus_http(
             persist_cookies(&app, &snap);
         }
 
+        if cancel_flag.load(Ordering::Relaxed) {
+            return Ok(CampusHttpResponse {
+                ok: false,
+                status: 0,
+                final_url: cur_url.to_string(),
+                content_type: String::new(),
+                body_base64: String::new(),
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                error: Some("请求已取消".to_string()),
+            });
+        }
+
         return Ok(CampusHttpResponse {
             ok: (200..400).contains(&status),
             status,
@@ -559,6 +651,12 @@ pub async fn campus_http(
         elapsed_ms: started.elapsed().as_millis() as u64,
         error: Some("重定向次数过多".to_string()),
     })
+}
+
+#[tauri::command]
+pub fn campus_cancel_http(state: State<'_, CampusRuntime>, req_id: String) -> Result<bool, String> {
+    state.cancel_req(&req_id);
+    Ok(true)
 }
 
 #[tauri::command]
