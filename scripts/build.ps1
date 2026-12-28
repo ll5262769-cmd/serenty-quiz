@@ -152,10 +152,11 @@ $css
       <button class="modal-close" data-close="print-preview-modal" aria-label="关闭">✕</button>
     </div>
     <div class="modal-body" id="print-preview-body" style="background:#FFFFFF;color:#1F1E1C;"></div>
-    <div class="modal-ft" style="justify-content:space-between;flex-wrap:wrap;">
-      <span style="font-size:12px;color:var(--ink3);">iOS 主屏 App 可点右侧导出后用 Safari / 文件打印</span>
-      <div style="display:flex;gap:8px;">
-        <button class="btn-soft" data-act="export-print-html">导出/分享打印单</button>
+    <div class="modal-ft" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <button class="chip on-teal" id="btn-toggle-print-exp" data-act="toggle-print-exp" style="height:32px;font-size:12px;">✓ 附带解析</button>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn-soft" style="height:36px;font-size:12.5px;" data-act="export-wrong-md">导出 Markdown</button>
+        <button class="btn-soft" style="height:36px;font-size:12.5px;" data-act="export-print-html">导出/分享打印单</button>
         <button class="btn-primary" style="height:36px;" data-act="exec-native-print">系统打印</button>
       </div>
     </div>
@@ -216,8 +217,12 @@ $css
 <!-- Global Search Modal -->
 <div class="modal-mask" id="search-modal" role="dialog" aria-modal="true" aria-label="全局搜索">
   <div class="modal-box">
-    <div class="modal-hd">
-      <div class="modal-title">全局搜索（仅限当前课程 + 口诀勘误）</div>
+    <div class="modal-hd" style="gap:10px;">
+      <div class="modal-title" style="flex:1;min-width:0;">全局搜索</div>
+      <div class="tier-seg" id="seg-search-scope" style="flex-shrink:0;">
+        <button class="on" data-act="set-search-scope" data-val="current">当前课</button>
+        <button data-act="set-search-scope" data-val="all">跨全科</button>
+      </div>
       <button class="modal-close" data-close="search-modal" aria-label="关闭">✕</button>
     </div>
     <div class="modal-body">
@@ -395,7 +400,7 @@ $css
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.4.0';
+window.__APP_VERSION__ = '2.4.1';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
 $pwaHashJs
@@ -543,10 +548,10 @@ $manifestJson = @'
 
 $pwaVerJson = @"
 {
-  "version": "2.4.0",
+  "version": "2.4.1",
   "buildHash": "$hashHex",
   "publishedAt": "$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))",
-  "notes": "安卓固定正式签名 + Windows/Android/iPhone PWA 三端一键更新闭环 + 纸张燃烬日夜切换"
+  "notes": "修复顶栏更新按钮空白框与题区/答题卡双栏滚动冲突 + 高电压公式精排 + 整机备份恢复与跨科搜题"
 }
 "@
 [System.IO.File]::WriteAllText((Join-Path $pwaDir 'pwa-version.json'), $pwaVerJson, $utf8NoBom)

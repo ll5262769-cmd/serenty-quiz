@@ -222,7 +222,7 @@ try {
         if (cmd === 'reset_data_dir') { window.__MOCK_DIR__ = { dataDir: 'C:\\Users\\Demo\\AppData\\Roaming\\com.serenty.quiz', isCustomDir: false }; return window.__MOCK_DIR__; }
         if (cmd === 'pick_json_file') return { name: 'demo.json', text: JSON.stringify({ schemaVersion: 1, courseMeta: { courseId: 'tauri-demo', title: 'Tauri 测试课', version: '1.0', topics: [{ id: 't1', name: '专题一' }] }, assets: {}, questions: [{ id: 'T1', kind: 'judge', topicId: 't1', stem: '测试判断题', answer: true, expBrief: '测试' }], cheatSheets: [] }) };
         if (cmd === 'save_text_file') return true;
-        if (cmd === 'update_get_info') return { platform: 'windows-tauri', currentVersion: '2.4.0', installMode: 'portable', canWriteSelfDir: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' };
+        if (cmd === 'update_get_info') return { platform: 'windows-tauri', currentVersion: '2.4.1', installMode: 'portable', canWriteSelfDir: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' };
         if (cmd === 'update_check') return JSON.stringify({ schemaVersion: 1, version: '2.5.0', notes: '模拟更新测试', releaseUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/tag/v2.5.0', windows: { portable: { fileName: 'Serenty-Windows-Portable.exe', url: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v2.5.0/Serenty-Windows-Portable.exe', sha256: 'A'.repeat(64), size: 12582912 } } });
         if (cmd === 'update_download_and_install') {
           setTimeout(() => window.__SERENTY_UPDATE_PROGRESS__ && window.__SERENTY_UPDATE_PROGRESS__({ stage: 'downloading', downloadedBytes: 6291456, totalBytes: 12582912, percent: 50, message: '正在下载更新包…' }), 15);
@@ -332,8 +332,8 @@ try {
     campusVaultGet: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ username: '2026000001', remember: true })), 10),
     campusVaultSet: (reqId, payload) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10),
     campusVaultClear: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10),
-    updateGetInfo: () => JSON.stringify({ platform: 'android-webview', currentVersion: '2.4.0', versionCode: 6, certSha256: '11'.repeat(32), canInstallPackages: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' }),
-    updateCheck: (reqId, u) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ schemaVersion: 1, version: '2.5.0', notes: 'Android update', android: { fileName: 'Serenty-Android.apk', url: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v2.5.0/Serenty-Android.apk', sha256: 'B'.repeat(64), size: 3145728, versionCode: 7, certSha256: '22'.repeat(32) } })), 10),
+    updateGetInfo: () => JSON.stringify({ platform: 'android-webview', currentVersion: '2.4.1', versionCode: 7, certSha256: '11'.repeat(32), canInstallPackages: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' }),
+    updateCheck: (reqId, u) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ schemaVersion: 1, version: '2.5.0', notes: 'Android update', android: { fileName: 'Serenty-Android.apk', url: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v2.5.0/Serenty-Android.apk', sha256: 'B'.repeat(64), size: 3145728, versionCode: 8, certSha256: '22'.repeat(32) } })), 10),
     updateDownloadAndInstall: (reqId, reqJson) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ status: 'installing', apkReady: true })), 10),
     updateInstallReady: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ status: 'installing', apkReady: true })), 10),
     updateCancel: () => {},
@@ -422,7 +422,7 @@ try {
   $null = [IO.File]::ReadAllText((Join-Path $pwaDir 'manifest.webmanifest'), $utf8NoBom) | ConvertFrom-Json
   $gAppTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\build.gradle.kts'), $utf8NoBom)
   $cargoPreTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\Cargo.toml'), $utf8NoBom)
-  $verOk = ($tauriConf.version -eq '2.4.0') -and ($cargoPreTxt -match 'version\s*=\s*"2\.4\.0"') -and ($gAppTxt -match 'versionName\s*=\s*"2\.4\.0"') -and ($gAppTxt -match 'versionCode\s*=\s*6')
+  $verOk = ($tauriConf.version -eq '2.4.1') -and ($cargoPreTxt -match 'version\s*=\s*"2\.4\.1"') -and ($gAppTxt -match 'versionName\s*=\s*"2\.4\.1"') -and ($gAppTxt -match 'versionCode\s*=\s*7')
   $tauriCapTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\capabilities\default.json'), $utf8NoBom)
   $swTxt = [IO.File]::ReadAllText((Join-Path $pwaDir 'sw.js'), $utf8NoBom)
   $ciTxt = [IO.File]::ReadAllText((Join-Path $projRoot '.github\workflows\build-three-platforms.yml'), $utf8NoBom)
@@ -489,7 +489,7 @@ try {
     $legacyHexHits += ([regex]::Matches($ltxt, '(?i)#(?:4285F4|EA4335|FBBC05|34A853)')).Count
   }
 
-  Check 'S6. Shells, configs, v2.4.0, fixed-signing, updater, cold-start theme, generic pure HTML, POSIX zips, zero brand & legacy hex' ($missing.Count -eq 0 -and $verOk -and $hasV24Updater -and $hasAndroidX -and $hasInsetsFix -and $hasWinBootTheme -and $hasV23Hardening -and $genPureOk -and $campusWiringOk -and $pwaZipOk -and $srcZipOk -and $brandHits -eq 0 -and $legacyHexHits -eq 0) ("miss=$($missing.Count), verOk=$verOk, v24Upd=$hasV24Updater, v23Hard=$hasV23Hardening, androidX=$hasAndroidX, insetsFix=$hasInsetsFix, winBootTheme=$hasWinBootTheme, genPureOk=$genPureOk, campusWiring=$campusWiringOk, pwaZipOk=$pwaZipOk($($pwaEntries.Count)), srcZipOk=$srcZipOk($($srcEntries.Count)), brandHits=$brandHits, legacyHexHits=$legacyHexHits")
+  Check 'S6. Shells, configs, v2.4.1, fixed-signing, updater, cold-start theme, generic pure HTML, POSIX zips, zero brand & legacy hex' ($missing.Count -eq 0 -and $verOk -and $hasV24Updater -and $hasAndroidX -and $hasInsetsFix -and $hasWinBootTheme -and $hasV23Hardening -and $genPureOk -and $campusWiringOk -and $pwaZipOk -and $srcZipOk -and $brandHits -eq 0 -and $legacyHexHits -eq 0) ("miss=$($missing.Count), verOk=$verOk, v24Upd=$hasV24Updater, v23Hard=$hasV23Hardening, androidX=$hasAndroidX, insetsFix=$hasInsetsFix, winBootTheme=$hasWinBootTheme, genPureOk=$genPureOk, campusWiring=$campusWiringOk, pwaZipOk=$pwaZipOk($($pwaEntries.Count)), srcZipOk=$srcZipOk($($srcEntries.Count)), brandHits=$brandHits, legacyHexHits=$legacyHexHits")
 
   Write-Host ("`n=== SHELLS SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

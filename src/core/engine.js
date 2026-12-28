@@ -214,7 +214,40 @@
     return { stats, weakest: ranked.slice(0, 2) };
   }
 
-  function buildMockPaper(idx, presetId) {
+  function getStubbornObjectiveCandidates(idx, progress) {
+    const recs = (progress && progress.records) || {};
+    const cands = [];
+    idx.qMap.forEach(q => {
+      if (q.kind !== 'single' && q.kind !== 'multi' && q.kind !== 'judge') return;
+      const r = recs[q.id];
+      if (!r) return;
+      const wc = Number(r.wrongCount) || 0;
+      if (!r.inWrongBook && wc <= 0) return;
+      cands.push({
+        id: q.id,
+        inWb: !!r.inWrongBook,
+        wrongCount: wc,
+        lastWrongAt: Number(r.lastWrongAt) || 0
+      });
+    });
+    cands.sort((a, b) => (Number(b.inWb) - Number(a.inWb)) || (b.wrongCount - a.wrongCount) || (b.lastWrongAt - a.lastWrongAt));
+    return cands.map(x => x.id);
+  }
+
+  function buildMockPaper(idx, presetId, progress) {
+    if (presetId === '__stubborn_wrong__') {
+      const cands = getStubbornObjectiveCandidates(idx, progress);
+      const takeIds = shuffleArr(cands.slice(0, 20));
+      const perScore = takeIds.length > 0 ? Math.max(2, Math.round(100 / takeIds.length)) : 5;
+      const picked = takeIds.map(id => ({ id, score: perScore }));
+      return {
+        preset: { id: '__stubborn_wrong__', name: '顽固错题冲刺卷', durationMin: 15 },
+        items: picked,
+        maxScore: picked.length * perScore,
+        durationSec: 15 * 60,
+        startedAt: Date.now()
+      };
+    }
     const presets = (idx.pack.courseMeta && idx.pack.courseMeta.mockPresets) || [];
     const preset = presets.find(p => p.id === presetId) || presets[0] || {
       id: 'default25',
@@ -422,6 +455,7 @@
     stepMastery,
     evaluateAnswer,
     computeTopicDiagnostics,
+    getStubbornObjectiveCandidates,
     buildMockPaper,
     globalSearch,
     highlightText,

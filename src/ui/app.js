@@ -109,6 +109,7 @@
 
     // UI transient
     searchKw: '',
+    searchScope: 'current',
     lbScale: 1,
     importReport: null,
     cheatHighlight: '',
@@ -696,7 +697,7 @@
 
   function computeDailyStudyTarget(courseId, pack, prog) {
     const disp = formatExamDisplay(getCourseExamInfo(courseId, pack));
-    if (!disp || disp.daysLeft < 0) return null;
+    if (!disp || disp.daysLeft < 0 || disp.isFinished) return null;
     const total = (pack && Array.isArray(pack.questions)) ? pack.questions.length : 0;
     if (total <= 0) return null;
     const recs = (prog && prog.records) || {};
@@ -796,6 +797,15 @@
     return defs[cid] || null;
   }
 
+  function parseHmMinutes(hm) {
+    const m = String(hm || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    if (h < 0 || h > 23 || min < 0 || min > 59) return null;
+    return h * 60 + min;
+  }
+
   function formatExamDisplay(info) {
     if (!info || !info.date) return null;
     const m = String(info.date).trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -811,9 +821,21 @@
     const shortLabel = timeStr ? `${shortDate} ${timeStr}` : shortDate;
     const fullLabel = locStr ? `${shortLabel} · ${locStr}` : shortLabel;
     const rangeLabel = endStr && timeStr ? `${info.date} ${timeStr}–${endStr}` : (timeStr ? `${info.date} ${timeStr}` : info.date);
-    const isSoon = daysLeft >= 0 && daysLeft <= 3;
-    const countdownText = daysLeft === 0 ? '今天考试' : (daysLeft > 0 ? `剩 ${daysLeft} 天` : '已考完');
-    return { daysLeft, shortDate, timeStr, endStr, locStr, location: locStr, shortLabel, fullLabel, rangeLabel, isSoon, countdownText };
+    const startMin = parseHmMinutes(timeStr);
+    const endMin = parseHmMinutes(endStr) !== null ? parseHmMinutes(endStr) : (startMin !== null ? Math.min(23 * 60 + 59, startMin + 120) : null);
+    const curMin = now.getHours() * 60 + now.getMinutes();
+    const endedToday = daysLeft === 0 && endMin !== null && curMin > endMin;
+    const inExamNow = daysLeft === 0 && !endedToday && startMin !== null && curMin >= startMin;
+    const isFinished = daysLeft < 0 || endedToday;
+    const isSoon = !isFinished && daysLeft >= 0 && daysLeft <= 3;
+    let countdownText;
+    if (daysLeft < 0) countdownText = '已考完';
+    else if (endedToday) countdownText = '今日已考完';
+    else if (inExamNow) countdownText = '正在考试';
+    else if (daysLeft === 0) countdownText = timeStr ? `今天 ${timeStr}` : '今天考试';
+    else countdownText = `剩 ${daysLeft} 天`;
+    const sortMinutes = Math.round(exam0 / 60000) + (startMin !== null ? startMin : 540);
+    return { daysLeft, isFinished, sortMinutes, shortDate, timeStr, endStr, locStr, location: locStr, shortLabel, fullLabel, rangeLabel, isSoon, countdownText };
   }
 
   function getDaysToExam() {
@@ -1418,6 +1440,7 @@
       ${ic(t.icon)}<span>${t.label}</span>
       ${t.id === 'wrong' ? `<span class="tab-cnt ${t.badge === 0 ? 'is-zero' : ''}">${t.badge > 99 ? '99+' : t.badge}</span>` : ''}
     </button>`).join('');
+    syncUpdateBadges();
   }
 
   function updateTopbarStatsInPlace() {
@@ -2247,6 +2270,7 @@
       <div class="wb-card">
         <div class="wb-hd"><span>${ic('grid', 'ic-sm')} 当前答题卡</span><button class="pill-btn" style="height:24px;font-size:11.5px;padding:0 8px;" data-act="jump-next-todo">下一未做</button></div>
         <div class="wb-sheet-grid">${sheetDots || '<span style="grid-column:1/-1;color:var(--ink3);font-size:12px;">暂无题目</span>'}</div>
+        ${ids.length > sheetSlice.length ? `<div style="margin-top:6px;text-align:center;"><button class="pill-btn" style="height:24px;font-size:11px;padding:0 10px;" data-open="sheet-modal">展开全部 ${ids.length} 题</button></div>` : ''}
         ${renderSheetLegend()}
       </div>
       <div class="wb-card">
@@ -2271,12 +2295,17 @@
       ${drawerPinFooter}`;
   }
 
+  let wbScrollCtxKey = '';
   function renderWorkbench(ids) {
     const el = document.getElementById('pc-workbench');
     const layoutEl = document.getElementById('layout');
     layoutEl.classList.toggle('wb-collapsed', !rt.prefs.sidebarOpen);
-    if (!rt.idx) { el.innerHTML = ''; return; }
+    if (!rt.idx) { el.innerHTML = ''; wbScrollCtxKey = ''; return; }
+    const nextKey = `${rt.course ? rt.course.courseMeta.courseId : ''}::${rt.tab}`;
+    const keepScroll = (nextKey === wbScrollCtxKey) ? el.scrollTop : 0;
+    wbScrollCtxKey = nextKey;
     el.innerHTML = buildWorkbenchInnerHtml(ids, false);
+    if (keepScroll > 0) el.scrollTop = keepScroll;
   }
 
   function renderWorkbenchDrawer() {
@@ -2366,6 +2395,7 @@
           <button class="tb-btn" data-open="settings-modal">${ic('settings', 'ic-sm')}<span>设置</span></button>
         </div>
       </div>`;
+      syncUpdateBadges();
     }
     if (mainEl) {
       mainEl.innerHTML = `<div class="empty-state" style="margin-top:26px;display:flex;flex-direction:column;align-items:center;">
@@ -2548,13 +2578,21 @@
         </div>
       </div>
 
-      ${presets.length > 0 ? `
+      ${(() => {
+        const stubbornCnt = engine.getStubbornObjectiveCandidates ? engine.getStubbornObjectiveCandidates(rt.idx, rt.progress).length : 0;
+        const allPresets = presets.slice();
+        if (stubbornCnt >= 3) {
+          allPresets.push({ id: '__stubborn_wrong__', name: `顽固错题冲刺卷 (${Math.min(20, stubbornCnt)}题)`, durationMin: 15, isStubborn: true });
+        }
+        if (allPresets.length === 0) return '';
+        return `
       <div class="panel-sec">
         <div class="panel-h">考场限时仿真模考</div>
         <div class="chip-row">
-          ${presets.map(p => `<button class="chip on-amber" data-act="start-mock" data-val="${esc(p.id)}">${ic('clock', 'ic-sm')}${esc(p.name)}（${p.durationMin}分）</button>`).join('')}
+          ${allPresets.map(p => `<button class="chip ${p.isStubborn ? 'on-red' : 'on-amber'}" data-act="start-mock" data-val="${esc(p.id)}">${ic(p.isStubborn ? 'target' : 'clock', 'ic-sm')}${esc(p.name)}（${p.durationMin}分）</button>`).join('')}
         </div>
-      </div>` : ''}
+      </div>`;
+      })()}
     `;
   }
 
@@ -2639,7 +2677,7 @@
       ? `,\n    "examInfo": { "date": "${d.examDate}", "time": "${d.examTime || '09:00'}", "endTime": "", "location": "${d.examLoc || ''}" }`
       : '';
     const teachSpec = d.withTeach
-      ? '每道题必须包含三段式 "expTeach": { "intuition": "生活化人话直觉", "derivation": "条件→过程→结论推导链", "pitfall": "考场防坑/易混辨析" }；'
+      ? '每道题必须包含三段式 "expTeach": { "intuition": "生活化人话直觉", "derivation": "条件→过程→结论推导链", "pitfall": "考场防坑/易混辨析" }，其中 intuition 类比必须遵守 5 条审校标准：① 角色与真实物理量一一对应；② 因果方向与真实机理一致；③ 过渡态/关键机理不能丢；④ 用日常场景而非新专业词解释；⑤ 不确定时直写大白话，绝不牵强比喻；'
       : '"expTeach" 可省略；';
     const cheatSpec = d.withCheat
       ? '请在 "cheatSheets" 中补充 1~2 张考前核心口诀与易错勘误表；'
@@ -3021,15 +3059,15 @@
       const d = formatExamDisplay(info);
       return { c, d };
     }));
-    const upcoming = rawRows.filter(x => x.d && x.d.daysLeft >= 0).sort((a, b) => a.d.daysLeft - b.d.daysLeft);
+    const upcoming = rawRows.filter(x => x.d && !x.d.isFinished).sort((a, b) => a.d.sortMinutes - b.d.sortMinutes);
     const unset = rawRows.filter(x => !x.d);
-    const past = rawRows.filter(x => x.d && x.d.daysLeft < 0).sort((a, b) => b.d.daysLeft - a.d.daysLeft);
+    const past = rawRows.filter(x => x.d && x.d.isFinished).sort((a, b) => b.d.sortMinutes - a.d.sortMinutes);
     const mkRow = ({ c, d }) => `<div class="exam-list-row ${c.courseId === curCid ? 'is-active' : ''}" style="cursor:pointer;" data-act="switch-course-from-exam" data-val="${esc(c.courseId)}">
         <div style="min-width:0;">
           <div style="font-weight:650;color:var(--ink);">${esc(c.title)}</div>
           <div style="font-size:12px;color:var(--ink2);">${d ? `${esc(d.rangeLabel)}${d.locStr ? ' · ' + esc(d.locStr) : ''}` : '暂未设置考试时间'}</div>
         </div>
-        ${d ? `<span class="badge ${d.daysLeft < 0 ? 'b-kind' : (d.isSoon ? 'b-hot' : 'b-topic')}" style="flex-shrink:0;">${esc(d.countdownText)}</span>` : '<span class="badge b-kind">未设置</span>'}
+        ${d ? `<span class="badge ${d.isFinished ? 'b-kind' : (d.isSoon ? 'b-hot' : 'b-topic')}" style="flex-shrink:0;">${esc(d.countdownText)}</span>` : '<span class="badge b-kind">未设置</span>'}
       </div>`;
     const rows = upcoming.concat(unset).map(mkRow);
     const pastFold = past.length > 0 ? `<details class="conquered-fold" style="margin-top:8px;">
@@ -3113,16 +3151,91 @@
     </div>`;
   }
 
+  function pushRecentSearch(rawKw) {
+    const kw = String(rawKw || '').trim();
+    if (!kw || kw.length < 1) return;
+    const prev = Array.isArray(rt.prefs.recentSearches) ? rt.prefs.recentSearches : [];
+    const next = [kw].concat(prev.filter(x => x !== kw)).slice(0, 6);
+    rt.prefs.recentSearches = next;
+    store.saveGlobalPrefs(rt.prefs).catch(() => {});
+  }
+
   function renderSearchModal() {
     const resEl = document.getElementById('search-results');
+    const scopeSeg = document.getElementById('seg-search-scope');
+    if (scopeSeg) setSegActiveInPlace(scopeSeg, rt.searchScope === 'all' ? 'all' : 'current', false);
+    const inp = document.getElementById('global-search-input');
+    if (inp) {
+      inp.placeholder = rt.searchScope === 'all'
+        ? '输入关键词跨全部可见专业课题库检索…'
+        : '输入关键词搜索当前课程题库与口诀…';
+    }
     const kw = (rt.searchKw || '').trim();
     if (!kw) {
-      resEl.innerHTML = '<div style="text-align:center;color:var(--ink3);padding:28px 12px;font-size:13px;">输入关键词跨全库检索选择题、判断题、抽背与速查勘误表</div>';
+      const recents = Array.isArray(rt.prefs.recentSearches) ? rt.prefs.recentSearches : [];
+      const recentHtml = recents.length > 0
+        ? `<div style="margin-bottom:14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+              <span class="panel-h" style="margin:0;">最近搜索</span>
+              <button style="font-size:11.5px;color:var(--ink3);" data-act="clear-recent-searches">清空</button>
+            </div>
+            <div class="chip-row">${recents.map(r => `<button class="chip" data-act="pick-recent-search" data-val="${esc(r)}">${esc(r)}</button>`).join('')}</div>
+          </div>`
+        : '';
+      resEl.innerHTML = `${recentHtml}<div style="text-align:center;color:var(--ink3);padding:22px 12px;font-size:13px;">${rt.searchScope === 'all' ? '跨全部可见课程题库与当前速查表联合检索' : '输入关键词检索当前课程选择题、判断题、抽背与速查勘误表'}</div>`;
+      return;
+    }
+
+    if (rt.searchScope === 'all') {
+      const curCid = (rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId) || '';
+      const curSearch = rt.idx ? engine.globalSearch(rt.idx, rt.progress, kw, 30) : { questions: [], cheatHits: [] };
+      const allQHits = curSearch.questions.map(h => Object.assign({}, h, {
+        courseId: curCid,
+        courseTitle: (rt.course && rt.course.courseMeta && rt.course.courseMeta.title) || curCid
+      }));
+      rt.courseSearchCache.forEach((entry, cid) => {
+        if (!entry || !entry.idx || cid === curCid) return;
+        const sub = engine.globalSearch(entry.idx, null, kw, 20);
+        sub.questions.forEach(h => {
+          if (allQHits.length < 60) {
+            allQHits.push(Object.assign({}, h, { courseId: cid, courseTitle: entry.title || cid }));
+          }
+        });
+      });
+      if (allQHits.length === 0 && curSearch.cheatHits.length === 0) {
+        resEl.innerHTML = `<div style="text-align:center;color:var(--ink3);padding:24px;">跨全部可见课程未找到与「${esc(kw)}」相关的内容</div>`;
+        return;
+      }
+      let html = '';
+      if (curSearch.cheatHits.length > 0) {
+        html += `<div class="panel-h">当前课速查口诀（${curSearch.cheatHits.length} 条）</div>`;
+        html += curSearch.cheatHits.slice(0, 6).map(h => `<div class="search-hit" data-act="open-cheat-kw" data-val="${esc(kw)}">
+          <div class="search-hit-hd"><span class="badge b-hot">${esc(h.sheetTitle)}</span></div>
+          <div class="search-hit-body">${engine.highlightText(h.text, kw)}</div>
+        </div>`).join('');
+      }
+      if (allQHits.length > 0) {
+        html += `<div class="panel-h" style="margin-top:10px;">跨科题库命中（${allQHits.length} 题）</div>`;
+        html += allQHits.map(h => `<div class="search-hit" data-act="jump-search-q" data-cid="${esc(h.courseId)}" data-id="${esc(h.id)}">
+          <div class="search-hit-hd">
+            <span class="badge ${h.courseId === curCid ? 'b-struct' : 'b-hot'}">${esc(h.courseTitle)}</span>
+            <span class="badge b-diel">${esc(h.num)}</span>
+            ${(h.topicName || h.source) ? `<span class="badge b-topic">${esc(h.topicName || h.source)}</span>` : ''}
+          </div>
+          <div class="search-hit-body">${engine.highlightText(h.snippet, kw)}</div>
+        </div>`).join('');
+      }
+      resEl.innerHTML = html;
+      return;
+    }
+
+    if (!rt.idx) {
+      resEl.innerHTML = '<div style="text-align:center;color:var(--ink3);padding:24px;">当前未加载课程</div>';
       return;
     }
     const { questions, cheatHits } = engine.globalSearch(rt.idx, rt.progress, kw, 50);
     if (questions.length === 0 && cheatHits.length === 0) {
-      resEl.innerHTML = `<div style="text-align:center;color:var(--ink3);padding:24px;">未找到与「${esc(kw)}」相关的内容</div>`;
+      resEl.innerHTML = `<div style="text-align:center;color:var(--ink3);padding:24px;">当前课未找到与「${esc(kw)}」相关的内容 · <button style="color:var(--accent);font-weight:650;" data-act="set-search-scope" data-val="all">试试跨全科搜索 ›</button></div>`;
       return;
     }
     let html = '';
@@ -3156,7 +3269,7 @@
           <canvas class="brand-tear-canvas" aria-label="Serenty 交互品牌标志"></canvas>
         </div>
         <div style="font-size:11.5px;color:var(--ink3);line-height:1.45;flex:1;min-width:140px;">
-          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.0')} · 固定签名与三端更新</b>
+          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.1')} · 固定签名与三端更新</b>
           悬停划过体验相位撕裂，轻点脉冲重组
         </div>
       </div>
@@ -3187,7 +3300,7 @@
 
   function renderUpdateCardHtml(st) {
     const upd = UQ.updater;
-    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.0' });
+    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.1' });
     const platLabel = getUpdatePlatformLabel(u);
     const hasNew = u.status === 'available' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'need_permission' || u.status === 'installing' || u.status === 'restarting' || u.status === 'pwa_ready';
     const isBusy = u.status === 'checking' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'installing' || u.status === 'restarting';
@@ -3244,16 +3357,17 @@
       actions.push(`<button class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="check-app-update" ${isBusy ? 'disabled' : ''}>${u.status === 'checking' ? '正在检查…' : '检查更新'}</button>`);
     }
     actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="export-full-backup">导出整机备份</button>`);
+    actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="trigger-import-prog">恢复备份</button>`);
     if (u.platform === 'web' || u.status === 'error' || u.signatureMismatch) {
       actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="open-release-page">发布页</button>`);
     }
 
     return `<div class="upd-card ${hasNew ? 'has-new' : ''}">
       <div class="upd-head">
-        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.0')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
+        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.1')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
         ${badgeHtml}
       </div>
-      ${u.autoBackupAt ? `<div style="font-size:11px;color:var(--green);">已于 ${esc(fmtSyncTime(u.autoBackupAt))} 完成自动整机备份</div>` : ''}
+      ${u.autoBackupAt ? `<div style="font-size:11px;color:var(--green);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"><span>已于 ${esc(fmtSyncTime(u.autoBackupAt))} 完成自动整机备份</span><button style="font-size:11px;color:var(--accent);font-weight:650;" data-act="restore-auto-backup">从此快照恢复</button></div>` : ''}
       ${modeNote}${sigWarn}${skipNote}${unsupportedHtml}${notesHtml}${progHtml}${errHtml}
       <div class="upd-actions">${actions.join('')}</div>
     </div>`;
@@ -3268,7 +3382,7 @@
   function syncUpdateBadges(st) {
     const u = st || (UQ.updater ? UQ.updater.getState() : null);
     const show = !!(u && u.hasUnreadBadge);
-    document.querySelectorAll('[data-open="settings-modal"]').forEach(btn => {
+    document.querySelectorAll('button.tb-btn[data-open="settings-modal"], button.v2-btn[data-open="settings-modal"]').forEach(btn => {
       let dot = btn.querySelector('.upd-dot');
       if (show && !dot) {
         dot = document.createElement('span');
@@ -3282,7 +3396,11 @@
     const pBtn = document.getElementById('portal-update-btn');
     if (pBtn) {
       pBtn.hidden = !show;
-      if (show) pBtn.textContent = `新版 v${u.remoteVersion || ''}`;
+      if (show) {
+        pBtn.innerHTML = `${ic('download', 'ic-sm')}<span><span class="tool-lbl">新版 </span>v${esc(u.remoteVersion || '')}</span>`;
+      } else {
+        pBtn.innerHTML = '';
+      }
     }
   }
 
@@ -3412,7 +3530,7 @@
         <div id="settings-update-slot" style="margin-bottom:12px;">${renderUpdateCardHtml()}</div>
         <div class="panel-h">当前课程质检摘要</div>
         <div style="padding:10px 12px;border-radius:10px;background:var(--surface2);font-size:12.5px;line-height:1.7;border:1px solid var(--card-border);">
-          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.0')}</strong></div>
+          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.1')}</strong></div>
           <div>题库统计：共 <strong>${st.total || 0}</strong> 题（单选 ${st.single || 0} / 多选 ${st.multi || 0} / 判断 ${st.judge || 0} / 填空 ${st.cloze || 0} / 抽背 ${st.flashcard || 0} / 简答计算 ${st.calc || 0}）</div>
           <div>增强覆盖：含傻瓜教学 <strong>${st.expTeach || 0}</strong> 题 · 矢量图 <strong>${st.svgAssets || 0}</strong> 张 · 原图 <strong>${st.imgAssets || 0}</strong> 张 · 校验错误 <strong>${rt.validation ? rt.validation.errors.length : 0}</strong></div>
         </div>
@@ -3453,9 +3571,10 @@
       </div>
 
       <div class="panel-sec">
-        <div class="panel-h">打印与危险操作</div>
-        <div style="display:flex;gap:8px;margin-bottom:8px;">
-          <button class="btn-soft" style="flex:1;" data-act="print-wrongbook" ${rt.course ? '' : 'disabled'}>${ic('printer', 'ic-sm')}错题精简打印视图</button>
+        <div class="panel-h">打印、导出与危险操作</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+          <button class="btn-soft" style="flex:1;" data-act="print-wrongbook" ${rt.course ? '' : 'disabled'}>${ic('printer', 'ic-sm')}错题打印预览</button>
+          <button class="btn-soft" style="flex:1;" data-act="export-wrong-md" ${rt.course ? '' : 'disabled'}>${ic('download', 'ic-sm')}导出错题 Markdown</button>
         </div>
         <button class="btn-danger-full" data-act="reset-all-progress" ${rt.course ? '' : 'disabled'}>${ic('trash', 'ic-sm')}清空当前课程全部进度并换序</button>
       </div>
@@ -3786,8 +3905,8 @@
       if (!o.silent) showToast('请在 Windows/Android 客户端中使用教务直连');
       return;
     }
-    const res = await runCampusTask('正在同步最新考试安排', async () => {
-      return await campus.fetchExams(rt.campus.menuUrls);
+    const res = await runCampusTask('正在同步最新考试安排', async (ctx) => {
+      return await campus.fetchExams(rt.campus.menuUrls, { reqId: ctx.reqId });
     }, { silent: !!o.silent });
     if (!res) return;
     if (res.loginRequired) {
@@ -3819,8 +3938,8 @@
   }
 
   async function syncCampusTimetable(optYear, optTerm) {
-    const res = await runCampusTask('正在拉取学期课程表', async () => {
-      return await campus.fetchTimetable(rt.campus.menuUrls, optYear, optTerm);
+    const res = await runCampusTask('正在拉取学期课程表', async (ctx) => {
+      return await campus.fetchTimetable(rt.campus.menuUrls, optYear, optTerm, { reqId: ctx.reqId });
     });
     if (!res) return;
     if (res.loginRequired) {
@@ -3838,8 +3957,8 @@
   }
 
   async function initRoomQueryForm() {
-    const res = await runCampusTask('正在读取教学楼与教室列表', async () => {
-      return await campus.loadRoomQueryForm(rt.campus.menuUrls, rt.campus.currentWeek);
+    const res = await runCampusTask('正在读取教学楼与教室列表', async (ctx) => {
+      return await campus.loadRoomQueryForm(rt.campus.menuUrls, rt.campus.currentWeek, { reqId: ctx.reqId });
     });
     if (!res) return;
     if (res.loginRequired) {
@@ -3857,8 +3976,8 @@
 
   async function cascadeRoomForm() {
     if (!rt.campus.roomFormMeta) return;
-    const res = await runCampusTask('正在更新下级教室选项', async () => {
-      return await campus.loadRoomCascade(rt.campus.roomFormMeta, rt.campus.roomSelections);
+    const res = await runCampusTask('正在更新下级教室选项', async (ctx) => {
+      return await campus.loadRoomCascade(rt.campus.roomFormMeta, rt.campus.roomSelections, { reqId: ctx.reqId });
     });
     if (!res) return;
     if (res.loginRequired) {
@@ -3908,8 +4027,8 @@
   }
 
   async function syncCampusEvaList() {
-    const res = await runCampusTask('正在拉取教学评价课程列表', async () => {
-      return await campus.fetchEvaList(rt.campus.menuUrls);
+    const res = await runCampusTask('正在拉取教学评价课程列表', async (ctx) => {
+      return await campus.fetchEvaList(rt.campus.menuUrls, { reqId: ctx.reqId });
     });
     if (!res) return;
     if (res.loginRequired) {
@@ -3974,7 +4093,7 @@
         ctx.setDetail(`正在提交第 ${k + 1}/${targetIndices.length} 门：${it.courseName}（${it.teacher}）`);
         if (rt.campusTask) rt.campusTask.label = `正在提交教学评价（${k + 1}/${targetIndices.length}）`;
         try {
-          const r = await campus.submitSingleEva(it.evaUrl, it.tier, it.comments);
+          const r = await campus.submitSingleEva(it.evaUrl, it.tier, it.comments, { reqId: `${ctx.reqId}_${k}` });
           if (r.loginRequired) {
             rt.campus.loggedIn = false;
             showToast('登录已过期，已中止剩余评教');
@@ -4015,11 +4134,11 @@
     const changedNames = new Set(changes.map(c => campus.normCourseName(c.title)));
     const enriched = exams.map(ex => {
       const d = ex.date ? formatExamDisplay({ date: ex.date, time: ex.time, endTime: ex.endTime, location: ex.location }) : null;
-      return { ex, d, isPast: !!(d && d.daysLeft < 0) };
+      return { ex, d, isPast: !!(d && d.isFinished) };
     });
-    const upcoming = enriched.filter(x => x.d && x.d.daysLeft >= 0).sort((a, b) => a.d.daysLeft - b.d.daysLeft);
+    const upcoming = enriched.filter(x => x.d && !x.isPast).sort((a, b) => a.d.sortMinutes - b.d.sortMinutes);
     const unset = enriched.filter(x => !x.d);
-    const past = enriched.filter(x => x.isPast).sort((a, b) => b.d.daysLeft - a.d.daysLeft);
+    const past = enriched.filter(x => x.isPast).sort((a, b) => b.d.sortMinutes - a.d.sortMinutes);
     const mkRow = ({ ex, d, isPast }) => {
       const isChanged = changedNames.has(campus.normCourseName(ex.courseName));
       return `<div class="campus-exam-row ${isPast ? 'is-past' : ''} ${isChanged ? 'is-changed' : ''}">
@@ -4304,8 +4423,8 @@
     const pool = getVisibleCourses().map(c => ({ title: c.title, info: getCourseExamInfo(c.courseId) }))
       .concat((rt.prefs.customExams || []).map(ex => ({ title: ex.title, info: ex })))
       .map(x => ({ title: x.title, disp: formatExamDisplay(x.info) }))
-      .filter(x => x.disp && x.disp.daysLeft >= 0)
-      .sort((a, b) => a.disp.daysLeft - b.disp.daysLeft);
+      .filter(x => x.disp && !x.disp.isFinished)
+      .sort((a, b) => a.disp.sortMinutes - b.disp.sortMinutes);
     if (pool.length === 0) return isHrbustMode() ? '支持周课表、排考与实时空教室' : '支持 .ics 课表导入与自定义考试倒计时';
     const next = pool[0];
     return `最近排考：《${next.title}》${next.disp.countdownText}`;
@@ -4674,6 +4793,7 @@
         onToggleFullscreen: () => toggleStageFullscreen()
       });
     }
+    syncUpdateBadges();
   }
 
   function renderPortalResultItems(items) {
@@ -4857,9 +4977,9 @@
       disp: formatExamDisplay(ex)
     })).filter(x => x.disp);
 
-    const allRows = courseRows.concat(customRows).sort((a, b) => a.disp.daysLeft - b.disp.daysLeft);
-    const activeRows = allRows.filter(x => x.disp.daysLeft >= 0);
-    const pastRows = allRows.filter(x => x.disp.daysLeft < 0).sort((a, b) => b.disp.daysLeft - a.disp.daysLeft);
+    const allRows = courseRows.concat(customRows).sort((a, b) => a.disp.sortMinutes - b.disp.sortMinutes);
+    const activeRows = allRows.filter(x => !x.disp.isFinished);
+    const pastRows = allRows.filter(x => x.disp.isFinished).sort((a, b) => b.disp.sortMinutes - a.disp.sortMinutes);
 
     const toolbar = `<div class="campus-toolbar">
       <span>汇总题库排考与自定义考试日程（全程离线保存）</span>
@@ -5353,7 +5473,11 @@
   }
   function startMock(presetId) {
     stopMockTimer();
-    const session = engine.buildMockPaper(rt.idx, presetId);
+    const session = engine.buildMockPaper(rt.idx, presetId, rt.progress);
+    if (!session.items || session.items.length === 0) {
+      showToast('当前没有可用于组卷的题目');
+      return;
+    }
     rt.mock = Object.assign(session, {
       endAt: Date.now() + session.durationSec * 1000,
       answers: {},
@@ -5572,45 +5696,231 @@
   }
 
   let lastPrintExportHtml = '';
-  function buildPrintWrongbook() {
-    if (!rt.course || !rt.idx) return;
+  function syncPrintExpToggleBtn() {
+    const btn = document.getElementById('btn-toggle-print-exp');
+    if (!btn) return;
+    const on = rt.prefs.printWithExp !== false;
+    btn.className = 'chip' + (on ? ' on-teal' : '');
+    btn.textContent = (on ? '✓ ' : '') + '附带解析';
+  }
+
+  function buildWrongbookItemsData() {
+    if (!rt.course || !rt.idx) return [];
     const wIds = engine.getWrongBookIds(rt.idx, rt.progress, 'all', true);
-    const pr = document.getElementById('print-root');
-    const prevBody = document.getElementById('print-preview-body');
-    if (wIds.length === 0) { showToast('错题本为空，无需打印'); return; }
-    const title = `${rt.course.courseMeta.title} · 精简错题速背打印单（共 ${wIds.length} 题）`;
-    let itemsHtml = '';
-    let previewHtml = `<h3 style="margin:0 0 12px;font-family:var(--font-serif);color:#1F1E1C;font-size:17px;">${esc(title)}</h3>`;
-    wIds.forEach((id, i) => {
+    return wIds.map((id, i) => {
       const q = rt.idx.qMap.get(id);
-      const r = rt.progress.records[id] || {};
+      if (!q) return null;
+      const r = (rt.progress && rt.progress.records && rt.progress.records[id]) || {};
+      const origKeys = (q.options || []).map(o => o.key);
       const ansText = (q.kind === 'single' || q.kind === 'multi')
         ? q.answer.join('')
         : (q.kind === 'judge' ? (q.answer ? '√' : '×')
         : (q.kind === 'cloze' ? (q.blanks || []).map((b, k) => `(${k + 1}) ${(b.accept || [])[0] || ''}`).join('；')
         : (q.kind === 'calc' ? (q.steps || []).map(s => `${s.title}: ${strip(s.content)}`).join(' | ')
         : strip(q.answerHtml))));
-      const expPlain = q.expBrief ? strip(engine.resolveOptPlaceholders(q.expBrief, q, engine.getOptOrder(q, rt.progress))) : '';
-      const optRows = (q.options || []).map(o => `<div style="margin:2px 0;">${o.key}. ${strip(o.html)}</div>`).join('');
+      const expPlain = q.expBrief ? strip(engine.resolveOptPlaceholders(q.expBrief, q, origKeys)) : '';
+      return {
+        index: i + 1,
+        id,
+        num: q.num || q.id,
+        kind: q.kind,
+        wrongCount: Number(r.wrongCount) || 1,
+        stemPlain: strip(q.stem),
+        options: (q.options || []).map(o => ({ key: o.key, plain: strip(o.html) })),
+        ansText,
+        expPlain,
+        note: r.note || ''
+      };
+    }).filter(Boolean);
+  }
+
+  function buildWrongbookMarkdown() {
+    if (!rt.course || !rt.idx) return '';
+    const items = buildWrongbookItemsData();
+    if (items.length === 0) return '';
+    const withExp = rt.prefs.printWithExp !== false;
+    const lines = [
+      `# 《${rt.course.courseMeta.title}》错题精编（共 ${items.length} 题）`,
+      '',
+      `> 导出时间：${new Date().toLocaleString('zh-CN')} · 按顽固度（累计答错次数）优先排序`,
+      ''
+    ];
+    items.forEach(it => {
+      lines.push(`### ${it.index}. [${it.num}] ${it.stemPlain}${it.wrongCount >= 2 ? ` *(错 ${it.wrongCount} 次)*` : ''}`);
+      if (it.options.length > 0) {
+        lines.push('');
+        it.options.forEach(o => lines.push(`- **${o.key}.** ${o.plain}`));
+      }
+      lines.push('');
+      lines.push(`- **参考答案**：${it.ansText}`);
+      if (withExp && it.expPlain) lines.push(`- **核心解析**：${it.expPlain}`);
+      if (it.note) lines.push(`- **个人便签**：${it.note}`);
+      lines.push('');
+    });
+    return lines.join('\n');
+  }
+
+  function buildPrintWrongbook() {
+    if (!rt.course || !rt.idx) return;
+    const items = buildWrongbookItemsData();
+    const pr = document.getElementById('print-root');
+    const prevBody = document.getElementById('print-preview-body');
+    if (items.length === 0) { showToast('错题本为空，无需打印'); return; }
+    const withExp = rt.prefs.printWithExp !== false;
+    const title = `${rt.course.courseMeta.title} · 精简错题速背打印单（共 ${items.length} 题${withExp ? ' · 含解析' : ' · 纯答案版'}）`;
+    let itemsHtml = '';
+    let previewHtml = `<h3 style="margin:0 0 12px;font-family:var(--font-serif);color:#1F1E1C;font-size:17px;">${esc(title)}</h3>`;
+    items.forEach(it => {
+      const optRows = it.options.map(o => `<div style="margin:2px 0;">${esc(o.key)}. ${esc(o.plain)}</div>`).join('');
       itemsHtml += `<div class="pr-item">
-        <div class="pr-title">${i + 1}. [${esc(q.num || q.id)}] ${strip(q.stem)}</div>
+        <div class="pr-title">${it.index}. [${esc(it.num)}] ${esc(it.stemPlain)}</div>
         ${optRows}
-        <div class="pr-ans">答案：${esc(ansText)}</div>
-        ${expPlain ? `<div>解析：${esc(expPlain)}</div>` : ''}
-        ${r.note ? `<div style="color:#B45309;">便签：${esc(r.note)}</div>` : ''}
+        <div class="pr-ans">答案：${esc(it.ansText)}</div>
+        ${(withExp && it.expPlain) ? `<div>解析：${esc(it.expPlain)}</div>` : ''}
+        ${it.note ? `<div style="color:#B45309;">便签：${esc(it.note)}</div>` : ''}
       </div>`;
       previewHtml += `<div class="print-prev-item">
-        <div><b>${i + 1}. [${esc(q.num || q.id)}]</b> ${esc(strip(q.stem))}</div>
+        <div><b>${it.index}. [${esc(it.num)}]</b> ${esc(it.stemPlain)}</div>
         ${optRows}
-        <div style="color:#C96442;font-weight:700;margin-top:3px;">答案：${esc(ansText)}</div>
-        ${expPlain ? `<div style="color:#4E4B45;margin-top:2px;">解析：${esc(expPlain)}</div>` : ''}
-        ${r.note ? `<div style="color:#B45309;margin-top:2px;">便签：${esc(r.note)}</div>` : ''}
+        <div style="color:#C96442;font-weight:700;margin-top:3px;">答案：${esc(it.ansText)}</div>
+        ${(withExp && it.expPlain) ? `<div style="color:#4E4B45;margin-top:2px;">解析：${esc(it.expPlain)}</div>` : ''}
+        ${it.note ? `<div style="color:#B45309;margin-top:2px;">便签：${esc(it.note)}</div>` : ''}
       </div>`;
     });
     if (pr) pr.innerHTML = `<h2>${esc(title)}</h2>${itemsHtml}`;
     lastPrintExportHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${esc(title)}</title><style>body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;max-width:820px;margin:24px auto;padding:0 16px;color:#1F1E1C;line-height:1.55;}h2{font-size:18px;border-bottom:2px solid #C96442;padding-bottom:8px;}.pr-item{padding:10px 0;border-bottom:1px solid #E5E2DA;font-size:13px;page-break-inside:avoid;}.pr-title{font-weight:700;margin-bottom:4px;}.pr-ans{color:#C96442;font-weight:700;margin-top:4px;}</style></head><body><h2>${esc(title)}</h2>${itemsHtml}</body></html>`;
     if (prevBody) prevBody.innerHTML = previewHtml;
+    syncPrintExpToggleBtn();
     openModal('print-preview-modal');
+  }
+
+  async function importBackupOrProgressObj(obj) {
+    if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+      throw new Error('备份文件内容不是合法的 JSON 对象');
+    }
+    if (saveProgTimer) {
+      clearTimeout(saveProgTimer);
+      saveProgTimer = null;
+      saveProgPendingOp = false;
+    }
+    // Case 1: Full-device backup (serenty-full-backup-v1)
+    if (obj.format === 'serenty-full-backup-v1') {
+      const isSmart = rt.mergeMode === 'smart';
+      let customCnt = 0;
+      if (Array.isArray(obj.customCourses)) {
+        for (let i = 0; i < obj.customCourses.length; i++) {
+          const pack = obj.customCourses[i];
+          const rep = validator.validateCoursePack(pack);
+          if (rep && rep.ok) {
+            await store.saveCourse(pack, false);
+            customCnt++;
+          }
+        }
+      }
+      const pMap = (obj.progressByCourse && typeof obj.progressByCourse === 'object') ? obj.progressByCourse : {};
+      const cids = Object.keys(pMap);
+      let progCnt = 0;
+      for (let i = 0; i < cids.length; i++) {
+        const cid = cids[i];
+        const remProg = pMap[cid];
+        if (!remProg || typeof remProg !== 'object') continue;
+        const locProg = isSmart
+          ? ((rt.course && rt.course.courseMeta.courseId === cid && rt.progress) ? rt.progress : await store.loadProgress(cid))
+          : null;
+        const nextProg = isSmart
+          ? merge.mergeProgress(locProg || merge.createEmptyProgress(cid), remProg)
+          : merge.mergeProgress(merge.createEmptyProgress(cid), remProg);
+        await store.saveProgress(cid, nextProg);
+        if (rt.course && rt.course.courseMeta.courseId === cid) {
+          rt.progress = nextProg;
+        }
+        progCnt++;
+      }
+      if (obj.prefs && typeof obj.prefs === 'object') {
+        const remP = obj.prefs;
+        if (isSmart) {
+          const mergedDaily = Object.assign({}, rt.prefs.dailyTotals || {});
+          if (remP.dailyTotals && typeof remP.dailyTotals === 'object') {
+            Object.keys(remP.dailyTotals).forEach(dk => {
+              const v = Math.max(Number(mergedDaily[dk]) || 0, Number(remP.dailyTotals[dk]) || 0);
+              if (v > 0) mergedDaily[dk] = v;
+            });
+          }
+          const mergedExams = Object.assign({}, remP.examSchedules || {}, rt.prefs.examSchedules || {});
+          rt.prefs.dailyTotals = mergedDaily;
+          rt.prefs.examSchedules = mergedExams;
+          if ((!rt.prefs.customTimetable || rt.prefs.customTimetable.length === 0) && Array.isArray(remP.customTimetable)) {
+            rt.prefs.customTimetable = remP.customTimetable.slice();
+          }
+          if ((!rt.prefs.customExams || rt.prefs.customExams.length === 0) && Array.isArray(remP.customExams)) {
+            rt.prefs.customExams = remP.customExams.slice();
+          }
+        } else {
+          rt.prefs = Object.assign({}, storage.DEFAULT_PREFS, remP);
+        }
+        rt.prefs.unsyncedOps = 0;
+        await store.saveGlobalPrefs(rt.prefs);
+      }
+      if (obj.campusState && typeof obj.campusState === 'object') {
+        const hasLocalCampus = (rt.campus.exams && rt.campus.exams.length > 0) || !!rt.campus.timetable;
+        if (!isSmart || !hasLocalCampus) {
+          await store.saveCampusState(obj.campusState);
+          await loadCampusCache();
+        }
+      }
+      rt.coursesList = await store.listCourses();
+      await rebuildCourseSearchCache();
+      const curCid = (rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId) || rt.prefs.lastCourseId || (rt.coursesList[0] && rt.coursesList[0].courseId) || '';
+      if (curCid) await activateCourse(curCid, true);
+      applyTheme();
+      applyFontStyle();
+      applyFontSize();
+      renderAll();
+      if (rt.space === 'portal') renderPortalView(false);
+      else if (rt.space === 'campus') renderCampusView();
+      closeModal('settings-modal');
+      closeModal('update-modal');
+      showToast(`已${isSmart ? '智能合并' : '完整恢复'}整机备份（${progCnt} 门进度${customCnt ? ` · ${customCnt} 门自导课` : ''}）`);
+      return { kind: 'full-backup', coursesRestored: progCnt, customCoursesRestored: customCnt };
+    }
+
+    // Case 2: Misrouted course pack (*.course.json)
+    if (obj.courseMeta && Array.isArray(obj.questions)) {
+      await importCourseJsonText(JSON.stringify(obj));
+      return { kind: 'course-pack' };
+    }
+
+    // Case 3: Single-course progress.json
+    if (!obj.records || typeof obj.records !== 'object' || Array.isArray(obj.records)) {
+      throw new Error('无法识别的备份格式：缺少 records 或 serenty-full-backup-v1 标识');
+    }
+    const activeCid = (rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId) || '';
+    const fileCid = (typeof obj.courseId === 'string' && obj.courseId.trim()) ? obj.courseId.trim() : '';
+    const hasFileCourse = fileCid && (rt.coursesList || []).some(c => c.courseId === fileCid);
+    const targetCid = hasFileCourse ? fileCid : activeCid;
+    if (!targetCid) throw new Error('当前未加载任何课程，无法导入单科进度');
+
+    const isSmart = rt.mergeMode === 'smart';
+    if (targetCid === activeCid && rt.course) {
+      rt.progress = isSmart
+        ? merge.mergeProgress(rt.progress, obj)
+        : merge.mergeProgress(merge.createEmptyProgress(activeCid), obj);
+      ensureOrders();
+      await saveProg(false);
+      renderAll();
+      closeModal('settings-modal');
+      showToast(`已${isSmart ? '智能合并' : '覆盖恢复'}《${rt.course.courseMeta.title}》进度`);
+    } else {
+      const existing = isSmart ? await store.loadProgress(targetCid) : null;
+      const merged = isSmart
+        ? merge.mergeProgress(existing || merge.createEmptyProgress(targetCid), obj)
+        : merge.mergeProgress(merge.createEmptyProgress(targetCid), obj);
+      await store.saveProgress(targetCid, merged);
+      const cMeta = (rt.coursesList || []).find(c => c.courseId === targetCid);
+      closeModal('settings-modal');
+      showToast(`已将进度精准导入至《${(cMeta && cMeta.title) || targetCid}》（未影响当前科目）`);
+    }
+    return { kind: 'single-progress', courseId: targetCid };
   }
 
   // ===== Event Delegation =====
@@ -5821,6 +6131,43 @@
       const cid = (rt.course && rt.course.courseMeta.courseId) || 'wrongbook';
       const ok = await downloadFile(`${cid}_错题打印单.html`, lastPrintExportHtml, 'text/html;charset=utf-8');
       if (ok) showToast('已导出可打印 HTML 错题单');
+      return;
+    }
+    if (act === 'toggle-print-exp') {
+      rt.prefs.printWithExp = !(rt.prefs.printWithExp !== false);
+      await store.saveGlobalPrefs(rt.prefs);
+      buildPrintWrongbook();
+      return;
+    }
+    if (act === 'export-wrong-md') {
+      const md = buildWrongbookMarkdown();
+      if (!md) { showToast('当前课程错题本为空'); return; }
+      const cid = (rt.course && rt.course.courseMeta.courseId) || 'wrongbook';
+      const ok = await downloadFile(`${cid}_错题精编.md`, md, 'text/markdown;charset=utf-8');
+      if (ok) showToast('已导出错题 Markdown 笔记');
+      return;
+    }
+    if (act === 'set-search-scope') {
+      rt.searchScope = val === 'all' ? 'all' : 'current';
+      if (rt.searchScope === 'all' && rt.courseSearchCache.size === 0) {
+        await rebuildCourseSearchCache();
+      }
+      const seg = document.getElementById('seg-search-scope');
+      if (seg) setSegActiveInPlace(seg, rt.searchScope, true);
+      renderSearchModal();
+      return;
+    }
+    if (act === 'pick-recent-search') {
+      const inp = document.getElementById('global-search-input');
+      rt.searchKw = val || '';
+      if (inp) { inp.value = rt.searchKw; inp.focus(); }
+      renderSearchModal();
+      return;
+    }
+    if (act === 'clear-recent-searches') {
+      rt.prefs.recentSearches = [];
+      await store.saveGlobalPrefs(rt.prefs);
+      renderSearchModal();
       return;
     }
     if (act === 'undo-last-answer') {
@@ -6948,9 +7295,14 @@
       if (rt.preMockViewMode) { rt.prefs.viewMode = rt.preMockViewMode; rt.preMockViewMode = null; }
       renderAll(); return;
     }
-    if (act === 'open-cheat-kw') { rt.cheatHighlight = val; closeModal('search-modal'); openModal('cheat-modal'); return; }
+    if (act === 'open-cheat-kw') { pushRecentSearch(val); rt.cheatHighlight = val; closeModal('search-modal'); openModal('cheat-modal'); return; }
     if (act === 'jump-search-q') {
-      const q = rt.idx.qMap.get(id);
+      pushRecentSearch(rt.searchKw);
+      const targetCid = el.getAttribute('data-cid') || '';
+      if (targetCid && (!rt.course || rt.course.courseMeta.courseId !== targetCid)) {
+        await activateCourse(targetCid, false);
+      }
+      const q = rt.idx && rt.idx.qMap.get(id);
       if (!q) return;
       closeModal('search-modal');
       rt.tab = rt.idx.kindToTab.get(q.kind) || (rt.idx.tabs[0] && rt.idx.tabs[0].id) || 'exam';
@@ -6983,15 +7335,21 @@
         try {
           const picked = await br.pickJsonFile();
           if (!picked || typeof picked.text !== 'string') return;
-          const obj = JSON.parse(picked.text);
-          rt.progress = rt.mergeMode === 'smart' ? merge.mergeProgress(rt.progress, obj) : obj;
-          ensureOrders();
-          await saveProg(false); renderAll(); closeModal('settings-modal');
-          showToast('已导入 progress.json');
-        } catch (err) { showToast('进度文件解析失败：' + (err.message || String(err))); }
+          const obj = JSON.parse(stripJsonFences(picked.text));
+          await importBackupOrProgressObj(obj);
+        } catch (err) { showToast('备份解析失败：' + (err.message || String(err))); }
         return;
       }
       document.getElementById('file-import-prog').click();
+      return;
+    }
+    if (act === 'restore-auto-backup') {
+      if (!UQ.updater || typeof UQ.updater.loadAutoPreUpdateBackup !== 'function') return;
+      try {
+        const snap = await UQ.updater.loadAutoPreUpdateBackup(store);
+        if (!snap) { showToast('未找到本机自动备份快照'); return; }
+        await importBackupOrProgressObj(snap);
+      } catch (err) { showToast('恢复快照失败：' + (err.message || String(err))); }
       return;
     }
     if (act === 'choose-data-dir' || act === 'reset-data-dir') {
@@ -7455,16 +7813,13 @@
     const f = e.target.files && e.target.files[0];
     if (!f) return;
     try {
-      const obj = JSON.parse(await f.text());
-      rt.progress = rt.mergeMode === 'smart' ? merge.mergeProgress(rt.progress, obj) : obj;
-      ensureOrders();
-      await saveProg(false); renderAll(); closeModal('settings-modal');
-      showToast('已导入 progress.json');
-    } catch (err) { showToast('进度文件解析失败：' + err.message); }
+      const obj = JSON.parse(stripJsonFences(await f.text()));
+      await importBackupOrProgressObj(obj);
+    } catch (err) { showToast('备份解析失败：' + err.message); }
     e.target.value = '';
   });
 
-  // Drag & Drop Course Pack
+  // Drag & Drop Course Pack or Backup JSON
   if (appMode === 'multi') {
     const ov = document.getElementById('drag-overlay');
     let dragDepth = 0;
@@ -7479,10 +7834,18 @@
       e.preventDefault(); dragDepth = 0; ov.classList.remove('show');
       const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
       if (f && /\.json$/i.test(f.name)) {
+        const rawTxt = await f.text();
+        try {
+          const parsed = JSON.parse(stripJsonFences(rawTxt));
+          if (parsed && (parsed.format === 'serenty-full-backup-v1' || (parsed.records && !parsed.courseMeta))) {
+            await importBackupOrProgressObj(parsed);
+            return;
+          }
+        } catch (err) {}
         openModal('bookshelf-modal');
-        await importCourseJsonText(await f.text());
+        await importCourseJsonText(rawTxt);
       } else if (f) {
-        showToast('目前单文件版仅支持拖入 *.course.json 课程包');
+        showToast('支持拖入 *.course.json 课程包或整机备份 JSON');
       }
     });
   }
@@ -7742,6 +8105,8 @@
     getTabRoundInfo,
     undoLastAnswer,
     buildPrintWrongbook,
+    buildWrongbookMarkdown,
+    importBackupOrProgressObj,
     getUpdaterState: () => (UQ.updater ? UQ.updater.getState() : null),
     checkUpdates: (opts) => (UQ.updater ? UQ.updater.check(Object.assign({ store, rt }, opts || {})) : Promise.resolve(null)),
     startAppUpdate: () => (UQ.updater ? UQ.updater.startUpdate({ store, rt, flushSave: flushSaveProgNow }) : Promise.resolve(null)),
@@ -7831,6 +8196,12 @@
     enterSpace(startSp, { introScatter: startSp === 'portal' });
     if (UQ.updater) {
       UQ.updater.subscribe(refreshUpdateUi);
+      UQ.updater.loadAutoPreUpdateBackup(store).catch(() => {});
+      window.__SERENTY_ON_RESUME__ = () => {
+        if (UQ.updater && typeof UQ.updater.onAppResume === 'function') {
+          UQ.updater.onAppResume().catch(() => {});
+        }
+      };
       UQ.updater.initInfo().then(() => {
         syncUpdateBadges();
         setTimeout(() => {

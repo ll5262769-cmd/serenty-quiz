@@ -2285,11 +2285,21 @@ try {
     async openExternalUrl() { return true; }
   });
   app.enterSpace('portal', { introScatter: false });
+  const pBtn0 = document.getElementById('portal-update-btn');
+  const hiddenTrulyInvisible = !!(pBtn0 && pBtn0.hidden && getComputedStyle(pBtn0).display === 'none' && pBtn0.offsetWidth === 0);
   const u1 = await app.checkUpdates({ silent: false });
-  const portalBadgeShown = !document.getElementById('portal-update-btn').hidden;
+  const pBtn1 = document.getElementById('portal-update-btn');
+  const portalBadgeShown = !!(pBtn1 && !pBtn1.hidden && getComputedStyle(pBtn1).display !== 'none' && pBtn1.offsetWidth > 30 && pBtn1.innerText.includes('2.5.0'));
+  const chipClean = !document.querySelector('#portal-campus-chip .upd-dot');
+  const gearHasDot = !!document.querySelector('.portal-tools button[data-open="settings-modal"] .upd-dot');
+  app.enterSpace('study');
+  app.enterSpace('portal', { introScatter: false });
+  const pBtnRe = document.getElementById('portal-update-btn');
+  const survivesRerender = !!(pBtnRe && !pBtnRe.hidden && getComputedStyle(pBtnRe).display !== 'none' && pBtnRe.offsetWidth > 30);
   await app.skipAppUpdate();
   const skipPersisted = rt.prefs.skippedUpdateVersion === '2.5.0';
-  const badgeHiddenAfterSkip = !app.getUpdaterState().hasUnreadBadge;
+  const pBtnSkip = document.getElementById('portal-update-btn');
+  const badgeHiddenAfterSkip = !app.getUpdaterState().hasUnreadBadge && !!(pBtnSkip && pBtnSkip.hidden && getComputedStyle(pBtnSkip).display === 'none' && pBtnSkip.offsetWidth === 0);
   const u2 = await app.checkUpdates({ silent: false });
   const manualStillFound = u2.status === 'available' && u2.hasUnreadBadge;
   app.openModal('update-modal');
@@ -2298,7 +2308,7 @@ try {
   await new Promise(r => setTimeout(r, 80));
   const progTxt = (document.querySelector('#update-modal-body .upd-prog-txt') || {}).innerText || '';
   const hasMbProgress = progTxt.includes('7.5 MB') && progTxt.includes('15.0 MB');
-  return JSON.stringify({ avail: u1.status === 'available', portalBadgeShown, skipPersisted, badgeHiddenAfterSkip, manualStillFound, hasMbProgress });
+  return JSON.stringify({ avail: u1.status === 'available', hiddenTrulyInvisible, portalBadgeShown, chipClean, gearHasDot, survivesRerender, skipPersisted, badgeHiddenAfterSkip, manualStillFound, hasMbProgress });
 })()
 '@ | ConvertFrom-Json
   Snap '47_v240_update_center.png'
@@ -2331,7 +2341,167 @@ try {
   return JSON.stringify({ cancelledBackToAvail, backupOk, sigMismatchOk, errCnt: (window.__errs || []).length });
 })()
 '@ | ConvertFrom-Json
-  Check '53. v2.4.0 update center (Windows portable flow, skip, MB progress, cancel, full backup, Android sig mismatch)' ($c53.avail -and $c53.portalBadgeShown -and $c53.skipPersisted -and $c53.badgeHiddenAfterSkip -and $c53.manualStillFound -and $c53.hasMbProgress -and $c53b.cancelledBackToAvail -and $c53b.backupOk -and $c53b.sigMismatchOk -and $c53b.errCnt -eq 0) (($c53 | ConvertTo-Json -Compress) + ' ' + ($c53b | ConvertTo-Json -Compress))
+  Check '53. v2.4.0 update center (Windows portable flow, hidden pill CSS guard, skip, MB progress, cancel, full backup, Android sig mismatch)' ($c53.avail -and $c53.hiddenTrulyInvisible -and $c53.portalBadgeShown -and $c53.chipClean -and $c53.gearHasDot -and $c53.survivesRerender -and $c53.skipPersisted -and $c53.badgeHiddenAfterSkip -and $c53.manualStillFound -and $c53.hasMbProgress -and $c53b.cancelledBackToAvail -and $c53b.backupOk -and $c53b.sigMismatchOk -and $c53b.errCnt -eq 0) (($c53 | ConvertTo-Json -Compress) + ' ' + ($c53b | ConvertTo-Json -Compress))
+
+  # 54. HVI math formula typesetting (.frac, .sqrt, .phasor, .ans-tip) & semantic inline-style cleanup
+  $c54 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  app.enterSpace('study');
+  await app.activateCourse('hvi-2026', false);
+  rt.prefs.theme = 'light';
+  app.applyTheme();
+  rt.prefs.viewMode = 'focus';
+  rt.prefs.clozeMode = false;
+  rt.tab = rt.idx.kindToTab.get('flashcard') || 'bank';
+  rt.groupFilter = 'all'; rt.sourceFilter = 'all'; rt.topicFilter = 'all'; rt.onlyUnseen = false; rt.onlyStarred = false;
+  app.renderAll();
+  const ids = rt.lastRenderedIds || [];
+  const bdIdx = ids.indexOf('BD-8');
+  rt.focusIdx[rt.tab] = bdIdx >= 0 ? bdIdx : 0;
+  rt.revealed['BD-8'] = true;
+  app.renderAll();
+  await new Promise(r => setTimeout(r, 80));
+  const fracEl = document.querySelector('.q-card[data-id="BD-8"] .frac');
+  const numEl = fracEl ? fracEl.querySelector('.frac-num') : null;
+  const denEl = fracEl ? fracEl.querySelector('.frac-den') : null;
+  const tipEl = document.querySelector('.q-card[data-id="BD-8"] .ans-tip');
+  let verticalStacked = false;
+  if (numEl && denEl) {
+    const nr = numEl.getBoundingClientRect();
+    const dr = denEl.getBoundingClientRect();
+    verticalStacked = (nr.height > 8) && (dr.height > 8) && (nr.bottom <= dr.top + 3) && (Math.abs((nr.left + nr.width / 2) - (dr.left + dr.width / 2)) < 16);
+  }
+  const probeDiv = document.createElement('div');
+  probeDiv.innerHTML = window.UQ.sanitizer.sanitizeHtml('<span class="sqrt"><span class="rad">&radic;</span><span class="radicand">x</span></span><span class="phasor">U</span><span class="vec">E</span>');
+  const sqrtKept = !!(probeDiv.querySelector('.sqrt') && probeDiv.querySelector('.radicand') && probeDiv.querySelector('.phasor') && probeDiv.querySelector('.vec'));
+  rt.prefs.clozeMode = true;
+  return JSON.stringify({ hasFrac: !!fracEl, verticalStacked, hasTip: !!tipEl, sqrtKept });
+})()
+'@ | ConvertFrom-Json
+  Snap '48_hvi_math_formula_typeset.png'
+  Check '54. HVI textbook math typesetting (.frac stacked, .sqrt/.phasor/.vec/.ans-tip preserved)' ($c54.hasFrac -and $c54.verticalStacked -and $c54.hasTip -and $c54.sqrtKept) ($c54 | ConvertTo-Json -Compress)
+
+  # 55. Full-backup restore closed-loop, cross-course study search + recent chips, wrongbook MD/print safety & time-aware exam finish
+  $c55 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  await app.activateCourse('hvi-2026', false);
+  // Seed 3 wrong objective items in hvi-2026 so wrongbook print/MD & stubborn mock preset activate
+  const objQs = rt.course.questions.filter(q => q.kind === 'single').slice(0, 4);
+  const now = Date.now();
+  objQs.forEach((q, idx) => {
+    rt.progress.records[q.id] = {
+      status: 'wrong', choice: ['B'], updatedAt: now - idx * 1000,
+      wrongCount: 3 - Math.min(2, idx), lastWrongAt: now - idx * 1000,
+      streak: 0, lastValidCorrectAt: 0, inWrongBook: true, wrongBookUpdatedAt: now,
+      starred: idx === 0, starredUpdatedAt: now, note: idx === 0 ? '注意 < 临界击穿电压 & 相位' : '', noteUpdatedAt: now,
+      nextReviewAt: 0, mastery: -2, conqueredAt: 0, answeredRound: 1
+    };
+    // Shuffle option order on first question to verify canonical print option-placeholder alignment
+    if (idx === 0 && q.options && q.options.length >= 4) {
+      rt.progress.optOrder[q.id] = q.options.map(o => o.key).reverse();
+    }
+  });
+  await app.flushSaveProgNow();
+
+  // 1) Export full backup, wipe current course record, then restore via importBackupOrProgressObj
+  const fullBak = await app.exportFullBackupPayload();
+  const targetQid = objQs[0].id;
+  delete rt.progress.records[targetQid];
+  rt.mergeMode = 'smart';
+  const restRes = await app.importBackupOrProgressObj(fullBak);
+  const restoredOk = !!(restRes && restRes.kind === 'full-backup' && rt.progress.records[targetQid] && rt.progress.records[targetQid].inWrongBook && rt.progress.records[targetQid].starred);
+
+  // 2) Wrongbook Markdown & Print HTML escaping + toggle printWithExp
+  const md = app.buildWrongbookMarkdown();
+  const mdOk = md.includes('错题精编') && md.includes('参考答案') && md.includes('注意 < 临界击穿电压 & 相位');
+  rt.prefs.printWithExp = false;
+  app.buildPrintWrongbook();
+  const prevNoExp = !((document.getElementById('print-preview-body') || {}).innerText || '').includes('解析：');
+  rt.prefs.printWithExp = true;
+  app.buildPrintWrongbook();
+  const prevHtml = (document.getElementById('print-preview-body') || {}).innerHTML || '';
+  const escapedLtOk = prevHtml.includes('&lt; 临界击穿电压 &amp; 相位');
+  app.closeAllModals();
+
+  // 3) Stubborn wrongbook mock preset appears in filter modal and builds paper
+  app.openModal('filter-modal');
+  await new Promise(r => setTimeout(r, 80));
+  const hasStubbornChip = !!document.querySelector('#filter-body [data-act="start-mock"][data-val="__stubborn_wrong__"]');
+  app.closeAllModals();
+
+  // 4) Cross-course search in #search-modal + recentSearches
+  app.openModal('search-modal');
+  await new Promise(r => setTimeout(r, 80));
+  const allScopeBtn = document.querySelector('#seg-search-scope button[data-val="all"]');
+  if (allScopeBtn) allScopeBtn.click();
+  await new Promise(r => setTimeout(r, 120));
+  const si = document.getElementById('global-search-input');
+  si.value = '费兰蒂';
+  si.dispatchEvent(new Event('input', { bubbles: true }));
+  await new Promise(r => setTimeout(r, 160));
+  const crossHits = document.querySelectorAll('#search-results .search-hit[data-cid="ps-2026"]').length;
+  app.closeAllModals();
+
+  // 5) Time-aware same-day exam completion check
+  const dNow = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  const todayIso = `${dNow.getFullYear()}-${pad(dNow.getMonth() + 1)}-${pad(dNow.getDate())}`;
+  const dispPastToday = app.formatExamDisplay({ date: todayIso, time: '00:00', endTime: '00:00', location: '测试考场' });
+  const finishedTodayOk = !!(dispPastToday && (dNow.getHours() * 60 + dNow.getMinutes() > 0 ? (dispPastToday.isFinished && dispPastToday.countdownText === '今日已考完') : true));
+
+  return JSON.stringify({ restoredOk, mdOk, prevNoExp, escapedLtOk, hasStubbornChip, crossHits, finishedTodayOk, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Check '55. Full-backup restore, wrongbook MD/print escape, stubborn mock, cross-course search & same-day exam finish' ($c55.restoredOk -and $c55.mdOk -and $c55.prevNoExp -and $c55.escapedLtOk -and $c55.hasStubbornChip -and $c55.crossHits -gt 0 -and $c55.finishedTodayOk -and $c55.errCnt -eq 0) ($c55 | ConvertTo-Json -Compress)
+
+  # 56. Dual-pane independent vertical scrolling (#main-col vs #pc-workbench .wb-sheet-grid, zero dead-zone, zero scroll-chaining leak, jump-idx scrollTop preserved)
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1536; height = 864; deviceScaleFactor = 1; mobile = $false }
+  $c56Prep = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  await app.activateCourse('ps-2026');
+  app.enterSpace('study');
+  const rt = app.getState();
+  rt.prefs.viewMode = 'list';
+  rt.prefs.sidebarOpen = true;
+  app.renderAll();
+  window.scrollTo(0, 0);
+  const wb = document.getElementById('pc-workbench');
+  wb.scrollTop = 0;
+  await new Promise(r => setTimeout(r, 150));
+  const gr = wb.querySelector('.wb-sheet-grid').getBoundingClientRect();
+  return JSON.stringify({ gx: Math.round(gr.x + gr.width / 2), gy: Math.round(gr.y + gr.height / 2), wbSh: wb.scrollHeight, wbCh: wb.clientHeight });
+})()
+'@ | ConvertFrom-Json
+  for ($k = 0; $k -lt 6; $k++) {
+    $null = Send-Cdp 'Input.dispatchMouseEvent' @{ type = 'mouseWheel'; x = [int]$c56Prep.gx; y = [int]$c56Prep.gy; deltaX = 0; deltaY = 240 }
+    Start-Sleep -Milliseconds 45
+  }
+  Start-Sleep -Milliseconds 120
+  $c56AfterWb = Eval-Js "JSON.stringify({ docSt: document.scrollingElement.scrollTop, wbSt: document.getElementById('pc-workbench').scrollTop })" | ConvertFrom-Json
+  for ($k = 0; $k -lt 3; $k++) {
+    $null = Send-Cdp 'Input.dispatchMouseEvent' @{ type = 'mouseWheel'; x = 420; y = 420; deltaX = 0; deltaY = 240 }
+    Start-Sleep -Milliseconds 45
+  }
+  Start-Sleep -Milliseconds 120
+  $c56AfterMain = Eval-Js @'
+(async function(){
+  const wb = document.getElementById('pc-workbench');
+  const docAfterMain = document.scrollingElement.scrollTop;
+  const wbBeforeClick = wb.scrollTop;
+  const dot20 = wb.querySelector('.wb-sheet-grid .s-dot[data-val="20"]');
+  if (dot20) dot20.click();
+  await new Promise(r => setTimeout(r, 80));
+  const wbAfterClick = document.getElementById('pc-workbench').scrollTop;
+  return JSON.stringify({ docAfterMain, wbBeforeClick, wbAfterClick, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Snap '49_dual_pane_independent_scroll.png'
+  Check '56. Dual-pane independent scroll (wheel on .wb-sheet-grid scrolls #pc-workbench, zero leak to #main-col, jump-idx keeps sidebar scrollTop)' ($c56AfterWb.wbSt -gt 120 -and $c56AfterWb.docSt -eq 0 -and $c56AfterMain.docAfterMain -gt 200 -and $c56AfterMain.wbBeforeClick -eq $c56AfterWb.wbSt -and $c56AfterMain.wbAfterClick -gt 120 -and $c56AfterMain.errCnt -eq 0) (($c56AfterWb | ConvertTo-Json -Compress) + ' ' + ($c56AfterMain | ConvertTo-Json -Compress))
 
   Write-Host ("`n=== SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

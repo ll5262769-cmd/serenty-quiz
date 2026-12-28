@@ -3,7 +3,9 @@ package com.serenty.app
 import android.content.Context
 import android.webkit.JavascriptInterface
 import org.json.JSONArray
+import org.json.JSONTokener
 import java.io.File
+import java.io.FileOutputStream
 
 class QuizBridge(
     private val context: Context,
@@ -42,12 +44,36 @@ class QuizBridge(
         return target
     }
 
+    private fun isValidJson(raw: String): Boolean {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return false
+        return try {
+            val parsed = JSONTokener(trimmed).nextValue()
+            parsed != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     private fun atomicWrite(target: File, value: String) {
         target.parentFile?.mkdirs()
+        val isProgress = target.parentFile?.name == "progress"
+        if (isProgress && target.exists() && target.length() > 0L) {
+            val bak = File(target.parentFile, "${target.name}.bak")
+            val shouldRotate = !bak.exists() || (System.currentTimeMillis() - bak.lastModified() >= 600_000L)
+            if (shouldRotate) {
+                try { target.copyTo(bak, overwrite = true) } catch (_: Exception) {}
+            }
+        }
         val tmp = File(target.parentFile, "${target.name}.${System.nanoTime()}.tmp")
-        tmp.writeText(value, Charsets.UTF_8)
+        val bytes = value.toByteArray(Charsets.UTF_8)
+        FileOutputStream(tmp).use { fos ->
+            fos.write(bytes)
+            fos.flush()
+            try { fos.fd.sync() } catch (_: Exception) {}
+        }
         if (!tmp.renameTo(target)) {
-            target.writeText(value, Charsets.UTF_8)
+            tmp.copyTo(target, overwrite = true)
             tmp.delete()
         }
     }
@@ -59,7 +85,19 @@ class QuizBridge(
     fun kvGet(key: String): String {
         return try {
             val f = keyToFile(key) ?: return ""
-            if (!f.exists()) "" else f.readText(Charsets.UTF_8)
+            if (f.exists()) {
+                val txt = f.readText(Charsets.UTF_8)
+                if (isValidJson(txt)) return txt
+            }
+            val bak = File(f.parentFile, "${f.name}.bak")
+            if (bak.exists()) {
+                val btxt = bak.readText(Charsets.UTF_8)
+                if (isValidJson(btxt)) {
+                    try { atomicWrite(f, btxt) } catch (_: Exception) {}
+                    return btxt
+                }
+            }
+            if (f.exists()) f.readText(Charsets.UTF_8) else ""
         } catch (_: Exception) {
             ""
         }

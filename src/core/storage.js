@@ -46,6 +46,8 @@
     customExams: [],
     examSchedules: {},
     dailyTotals: {},
+    recentSearches: [],
+    printWithExp: true,
     skippedUpdateVersion: '',
     lastUpdateCheckAt: 0
   };
@@ -70,6 +72,10 @@
       ? Object.assign({}, out.examSchedules) : {};
     out.dailyTotals = (out.dailyTotals && typeof out.dailyTotals === 'object' && !Array.isArray(out.dailyTotals))
       ? Object.assign({}, out.dailyTotals) : {};
+    out.recentSearches = Array.isArray(out.recentSearches)
+      ? out.recentSearches.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 40)).slice(0, 8)
+      : [];
+    out.printWithExp = out.printWithExp !== false;
     out.skippedUpdateVersion = typeof out.skippedUpdateVersion === 'string' ? out.skippedUpdateVersion.trim().slice(0, 32) : '';
     out.lastUpdateCheckAt = Number(out.lastUpdateCheckAt) || 0;
     return out;
@@ -209,6 +215,15 @@
       }
       if (db) {
         try { await idbOp(db, 'courses', 'readwrite', os => os.put(entry)); } catch (e) {}
+      } else if (lsOk && !isBuiltin) {
+        try {
+          global.localStorage.setItem(LS_PREFIX + 'course_' + cid, JSON.stringify(entry));
+          const rawIdx = global.localStorage.getItem(LS_PREFIX + 'custom_course_ids');
+          const arr = rawIdx ? JSON.parse(rawIdx) : [];
+          const nextIds = Array.isArray(arr) ? arr.filter(x => x !== cid) : [];
+          nextIds.push(cid);
+          global.localStorage.setItem(LS_PREFIX + 'custom_course_ids', JSON.stringify(nextIds));
+        } catch (e) {}
       }
       return summarize(pack, isBuiltin);
     }
@@ -241,6 +256,23 @@
             }
           });
         } catch (e) {}
+      } else if (lsOk) {
+        try {
+          const rawIdx = global.localStorage.getItem(LS_PREFIX + 'custom_course_ids');
+          const ids = rawIdx ? JSON.parse(rawIdx) : [];
+          if (Array.isArray(ids)) {
+            ids.forEach(cid => {
+              if (!cid) return;
+              const raw = global.localStorage.getItem(LS_PREFIX + 'course_' + cid);
+              if (!raw) return;
+              const entry = JSON.parse(raw);
+              if (entry && entry.courseId && entry.pack) {
+                if (!map.has(entry.courseId)) memCourses.set(entry.courseId, entry);
+                map.set(entry.courseId, summarize(entry.pack, entry.isBuiltin));
+              }
+            });
+          }
+        } catch (e) {}
       }
       return Array.from(map.values());
     }
@@ -268,6 +300,17 @@
             return row.pack;
           }
         } catch (e) {}
+      } else if (lsOk) {
+        try {
+          const raw = global.localStorage.getItem(LS_PREFIX + 'course_' + courseId);
+          if (raw) {
+            const entry = JSON.parse(raw);
+            if (entry && entry.pack) {
+              memCourses.set(courseId, entry);
+              return entry.pack;
+            }
+          }
+        } catch (e) {}
       }
       return null;
     }
@@ -286,6 +329,16 @@
       }
       if (lsOk) {
         try { global.localStorage.removeItem(LS_PREFIX + 'prog_' + courseId); } catch (e) {}
+        try {
+          global.localStorage.removeItem(LS_PREFIX + 'course_' + courseId);
+          const rawIdx = global.localStorage.getItem(LS_PREFIX + 'custom_course_ids');
+          if (rawIdx) {
+            const arr = JSON.parse(rawIdx);
+            if (Array.isArray(arr)) {
+              global.localStorage.setItem(LS_PREFIX + 'custom_course_ids', JSON.stringify(arr.filter(x => x !== courseId)));
+            }
+          }
+        } catch (e) {}
       }
     }
 

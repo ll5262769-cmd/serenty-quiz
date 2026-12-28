@@ -289,6 +289,16 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (::webView.isInitialized) {
+            webView.evaluateJavascript(
+                "window.__SERENTY_ON_RESUME__ && window.__SERENTY_ON_RESUME__();",
+                null
+            )
+        }
+    }
+
     override fun onDestroy() {
         if (::updateManager.isInitialized) updateManager.shutdown()
         if (::campusProxy.isInitialized) campusProxy.shutdown()

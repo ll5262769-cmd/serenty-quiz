@@ -13,7 +13,8 @@
     platform: 'web',
     installMode: 'web',
     canWriteSelfDir: true,
-    currentVersion: String(global.__APP_VERSION__ || '2.4.0'),
+    canInstallPackages: true,
+    currentVersion: String(global.__APP_VERSION__ || '2.4.1'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
@@ -127,15 +128,20 @@
     if (rt && rt.course && rt.progress && rt.course.courseMeta && rt.course.courseMeta.courseId) {
       progressByCourse[rt.course.courseMeta.courseId] = rt.progress;
     }
-    return {
+    let campusState = null;
+    if (store && typeof store.loadCampusState === 'function') {
+      try { campusState = await store.loadCampusState(); } catch (e) {}
+    }
+    return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '2.4.0'),
+      appVersion: String(global.__APP_VERSION__ || '2.4.1'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
-      customCourses
-    };
+      customCourses,
+      campusState
+    }));
   }
 
   async function saveAutoPreUpdateBackup(store, rt) {
@@ -155,12 +161,34 @@
     }
   }
 
+  async function loadAutoPreUpdateBackup(store) {
+    try {
+      const br = store && store.getBridge && store.getBridge();
+      let raw = null;
+      if (br && typeof br.kvGet === 'function') {
+        raw = await br.kvGet('meta/auto_pre_update_backup');
+      }
+      if (!raw && global.localStorage) {
+        try { raw = global.localStorage.getItem('serenty_auto_pre_update_backup'); } catch (e) {}
+      }
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      if (parsed && parsed.format === 'serenty-full-backup-v1') {
+        if (parsed.exportedAt && !state.autoBackupAt) state.autoBackupAt = Number(parsed.exportedAt) || 0;
+        return parsed;
+      }
+      return null;
+    } catch (e) {
+      return null;
+    }
+  }
+
   async function initInfo() {
     const br = getActiveBridge();
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '2.4.0');
+    state.currentVersion = String(global.__APP_VERSION__ || '2.4.1');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {
@@ -172,6 +200,7 @@
           state.certSha256 = String(info.certSha256 || '').toUpperCase();
           state.installMode = info.installMode || (state.platform === 'android-webview' ? 'apk' : 'portable');
           state.canWriteSelfDir = info.canWriteSelfDir !== false;
+          state.canInstallPackages = info.canInstallPackages !== false;
           state.repo = String(info.repo || repo);
           state.manifestUrl = String(info.manifestUrl || `https://github.com/${state.repo}/releases/latest/download/update-manifest.json`);
           state.releasePageUrl = `https://github.com/${state.repo}/releases/latest`;
@@ -524,6 +553,15 @@
     return true;
   }
 
+  async function onAppResume() {
+    if (state.status !== 'need_permission' || !state.apkReady) return getState();
+    await initInfo();
+    if (state.canInstallPackages) {
+      return await installReadyApk();
+    }
+    return getState();
+  }
+
   UQ.updater = {
     getState,
     subscribe,
@@ -533,6 +571,7 @@
     check,
     startUpdate,
     installReadyApk,
+    onAppResume,
     cancelUpdate,
     skipCurrentRemote,
     openPermissionSettings,
@@ -541,6 +580,7 @@
     notifyPwaWaiting,
     buildFullBackupPayload,
     saveAutoPreUpdateBackup,
+    loadAutoPreUpdateBackup,
     setMockAdapter
   };
 })(window);

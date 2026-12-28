@@ -4,20 +4,75 @@ use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, State};
 
 const ALLOWED_HOST: &str = "jwzx.hrbust.edu.cn";
 const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
+pub struct CancelSlot {
+    cancelled: AtomicBool,
+    waker: Mutex<Option<Waker>>,
+}
+
+impl CancelSlot {
+    fn new(initial: bool) -> Self {
+        Self {
+            cancelled: AtomicBool::new(initial),
+            waker: Mutex::new(None),
+        }
+    }
+
+    fn is_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::SeqCst)
+    }
+
+    fn trigger(&self) {
+        self.cancelled.store(true, Ordering::SeqCst);
+        let w = {
+            let mut g = self.waker.lock().unwrap_or_else(|e| e.into_inner());
+            g.take()
+        };
+        if let Some(waker) = w {
+            waker.wake();
+        }
+    }
+}
+
+async fn await_cancellable<F, T>(fut: F, slot: &CancelSlot) -> Option<T>
+where
+    F: Future<Output = T>,
+{
+    let mut pinned = std::pin::pin!(fut);
+    std::future::poll_fn(|cx| {
+        if slot.is_cancelled() {
+            return Poll::Ready(None);
+        }
+        {
+            let mut g = slot.waker.lock().unwrap_or_else(|e| e.into_inner());
+            *g = Some(cx.waker().clone());
+        }
+        if slot.is_cancelled() {
+            return Poll::Ready(None);
+        }
+        match pinned.as_mut().poll(cx) {
+            Poll::Ready(val) => Poll::Ready(Some(val)),
+            Poll::Pending => Poll::Pending,
+        }
+    })
+    .await
+}
+
 pub struct CampusRuntime {
     client: Client,
     cookies: Mutex<HashMap<String, String>>,
     cookies_loaded: Mutex<bool>,
-    in_flight: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    in_flight: Mutex<HashMap<String, Arc<CancelSlot>>>,
     cancelled_prefixes: Mutex<HashSet<String>>,
 }
 
@@ -38,21 +93,18 @@ impl CampusRuntime {
         }
     }
 
-    fn register_req(&self, req_id: &str) -> Arc<AtomicBool> {
-        let flag = Arc::new(AtomicBool::new(false));
+    fn register_req(&self, req_id: &str) -> Arc<CancelSlot> {
         if req_id.is_empty() {
-            return flag;
+            return Arc::new(CancelSlot::new(false));
         }
         let pre_cancelled = {
             let pfx = self.cancelled_prefixes.lock().unwrap_or_else(|e| e.into_inner());
             pfx.iter().any(|p| req_id == p || req_id.starts_with(&format!("{}_", p)))
         };
-        if pre_cancelled {
-            flag.store(true, Ordering::Relaxed);
-        }
+        let slot = Arc::new(CancelSlot::new(pre_cancelled));
         let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-        map.insert(req_id.to_string(), Arc::clone(&flag));
-        flag
+        map.insert(req_id.to_string(), Arc::clone(&slot));
+        slot
     }
 
     fn unregister_req(&self, req_id: &str) {
@@ -61,6 +113,8 @@ impl CampusRuntime {
         }
         let mut map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
         map.remove(req_id);
+        let mut pfx = self.cancelled_prefixes.lock().unwrap_or_else(|e| e.into_inner());
+        pfx.remove(req_id);
     }
 
     fn cancel_req(&self, req_id: &str) {
@@ -77,9 +131,9 @@ impl CampusRuntime {
             pfx.insert(clean.to_string());
         }
         let map = self.in_flight.lock().unwrap_or_else(|e| e.into_inner());
-        for (k, flag) in map.iter() {
+        for (k, slot) in map.iter() {
             if k == clean || k.starts_with(&prefix) {
-                flag.store(true, Ordering::Relaxed);
+                slot.trigger();
             }
         }
     }
@@ -436,7 +490,7 @@ pub async fn campus_http(
     let mut cookies_dirty = false;
 
     for _hop in 0..8 {
-        if cancel_flag.load(Ordering::Relaxed) {
+        if cancel_flag.is_cancelled() {
             return Ok(CampusHttpResponse {
                 ok: false,
                 status: 0,
@@ -477,7 +531,19 @@ pub async fn campus_http(
             }
         }
 
-        let resp = match builder.send().await {
+        let Some(send_res) = await_cancellable(builder.send(), &cancel_flag).await else {
+            return Ok(CampusHttpResponse {
+                ok: false,
+                status: 0,
+                final_url: cur_url.to_string(),
+                content_type: String::new(),
+                body_base64: String::new(),
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                error: Some("请求已取消".to_string()),
+            });
+        };
+
+        let resp = match send_res {
             Ok(r) => r,
             Err(e) => {
                 if cookies_dirty {
@@ -581,7 +647,19 @@ pub async fn campus_http(
             .unwrap_or("")
             .to_string();
 
-        let body_bytes = match resp.bytes().await {
+        let Some(bytes_res) = await_cancellable(resp.bytes(), &cancel_flag).await else {
+            return Ok(CampusHttpResponse {
+                ok: false,
+                status: 0,
+                final_url: cur_url.to_string(),
+                content_type: String::new(),
+                body_base64: String::new(),
+                elapsed_ms: started.elapsed().as_millis() as u64,
+                error: Some("请求已取消".to_string()),
+            });
+        };
+
+        let body_bytes = match bytes_res {
             Ok(b) => b,
             Err(e) => {
                 if cookies_dirty {
@@ -611,7 +689,7 @@ pub async fn campus_http(
             persist_cookies(&app, &snap);
         }
 
-        if cancel_flag.load(Ordering::Relaxed) {
+        if cancel_flag.is_cancelled() {
             return Ok(CampusHttpResponse {
                 ok: false,
                 status: 0,

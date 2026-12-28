@@ -386,13 +386,14 @@
     return exams;
   }
 
-  async function fetchExams(menuUrls) {
+  async function fetchExams(menuUrls, opts) {
     const candidates = [withCacheBuster(DEFAULT_EXAMS_URL)];
     if (menuUrls && menuUrls.exams) candidates.push(withCacheBuster(menuUrls.exams));
+    const reqId = (opts && opts.reqId) ? String(opts.reqId) : '';
     let lastErr = null;
     for (let i = 0; i < candidates.length; i++) {
       try {
-        const res = await requestHtml({ method: 'GET', url: candidates[i], noCache: true });
+        const res = await requestHtml({ method: 'GET', url: candidates[i], noCache: true, reqId: reqId || undefined });
         if (res.loginRequired) return { ok: false, loginRequired: true, exams: [] };
         const exams = parseExamsDoc(res.doc);
         if (exams.length > 0 || i === candidates.length - 1) {
@@ -636,17 +637,19 @@
     return entries;
   }
 
-  async function fetchTimetable(menuUrls, optYear, optTerm) {
+  async function fetchTimetable(menuUrls, optYear, optTerm, opts) {
     const currUrl = (menuUrls && menuUrls.timetable) ? menuUrls.timetable : DEFAULT_CURRICULUM_URL;
+    const reqId = (opts && opts.reqId) ? String(opts.reqId) : '';
     const reqOpts = (optYear || optTerm)
       ? {
           method: 'POST',
           url: withCacheBuster(currUrl),
           form: [['year', String(optYear || '')], ['term', String(optTerm || '')]],
           formCharset: 'UTF-8',
-          noCache: true
+          noCache: true,
+          reqId: reqId || undefined
         }
-      : { method: 'GET', url: withCacheBuster(currUrl), noCache: true };
+      : { method: 'GET', url: withCacheBuster(currUrl), noCache: true, reqId: reqId || undefined };
 
     const currRes = await requestHtml(reqOpts);
     if (currRes.loginRequired) return { ok: false, loginRequired: true };
@@ -656,7 +659,7 @@
     if (parsed.studentId && parsed.selectedYear && parsed.selectedTerm) {
       try {
         const ttUrl = `${DEFAULT_TIMETABLE_URL}?id=${encodeURIComponent(parsed.studentId)}&yearid=${encodeURIComponent(parsed.selectedYear)}&termid=${encodeURIComponent(parsed.selectedTerm)}&timetableType=STUDENT&sectionType=COMBINE&_t=${Date.now()}`;
-        const ttRes = await requestHtml({ method: 'GET', url: ttUrl, noCache: true });
+        const ttRes = await requestHtml({ method: 'GET', url: ttUrl, noCache: true, reqId: reqId ? `${reqId}_tt` : undefined });
         if (!ttRes.loginRequired) {
           gridEntries = parseShowTimetableDoc(ttRes.doc);
         }
@@ -1090,17 +1093,18 @@
     return false;
   }
 
-  async function loadRoomQueryForm(menuUrls, currentWeek) {
+  async function loadRoomQueryForm(menuUrls, currentWeek, opts) {
     const candidates = [];
     if (menuUrls && menuUrls.rooms) candidates.push(menuUrls.rooms);
     candidates.push(
       BASE_URL + 'teacher/teachresource/roomschedulequery.jsdo',
       BASE_URL + 'manager/roomschedule/roomschedulequery.jsdo'
     );
+    const reqId = (opts && opts.reqId) ? String(opts.reqId) : '';
     let lastErr = null;
     for (let i = 0; i < candidates.length; i++) {
       try {
-        const res = await requestHtml({ method: 'GET', url: withCacheBuster(candidates[i]), noCache: true });
+        const res = await requestHtml({ method: 'GET', url: withCacheBuster(candidates[i]), noCache: true, reqId: reqId || undefined });
         if (res.loginRequired) return { ok: false, loginRequired: true };
         const formMeta = extractFormMeta(res);
         if (formMeta.selects.length > 0) {
@@ -1114,19 +1118,21 @@
     throw lastErr || new Error('未在当前教务菜单中找到教室查询入口');
   }
 
-  async function loadRoomCascade(formMeta, selectedValues) {
+  async function loadRoomCascade(formMeta, selectedValues, opts) {
     const pairs = (formMeta.hidden || []).slice();
     (formMeta.selects || []).forEach(s => {
       const raw = (selectedValues && selectedValues[s.name] !== undefined) ? selectedValues[s.name] : s.value;
       pairs.push([s.name, sanitizeRoomParamValue(s, raw)]);
     });
+    const reqId = (opts && opts.reqId) ? String(opts.reqId) : '';
     const res = await requestHtml({
       method: formMeta.method || 'POST',
       url: withCacheBuster(formMeta.sourceUrl),
       form: formMeta.method === 'GET' ? null : pairs,
       formCharset: formMeta.charset || 'utf-8',
       referer: formMeta.sourceUrl,
-      noCache: true
+      noCache: true,
+      reqId: reqId || undefined
     });
     if (res.loginRequired) return { ok: false, loginRequired: true };
     const nextMeta = extractFormMeta(res);
@@ -1323,15 +1329,16 @@
     return items;
   }
 
-  async function fetchEvaList(menuUrls) {
+  async function fetchEvaList(menuUrls, opts) {
     const candidates = [];
     if (menuUrls && menuUrls.eva) candidates.push(menuUrls.eva);
     if (menuUrls && menuUrls.evaCourse) candidates.push(menuUrls.evaCourse);
     DEFAULT_EVA_FALLBACKS.forEach(u => candidates.push(u));
+    const reqId = (opts && opts.reqId) ? String(opts.reqId) : '';
     let lastErr = null;
     for (let i = 0; i < candidates.length; i++) {
       try {
-        const res = await requestHtml({ method: 'GET', url: withCacheBuster(candidates[i]), noCache: true });
+        const res = await requestHtml({ method: 'GET', url: withCacheBuster(candidates[i]), noCache: true, reqId: reqId || undefined });
         if (res.loginRequired) return { ok: false, loginRequired: true, items: [] };
         const items = parseEvaListDoc(res.doc, res.finalUrl);
         if (items.length > 0 || i === candidates.length - 1) {
@@ -1498,9 +1505,10 @@
     return out;
   }
 
-  async function fetchEvaFormPreview(evaUrl) {
+  async function fetchEvaFormPreview(evaUrl, opts) {
     if (!evaUrl) throw new Error('该课程缺少评估链接');
-    const res = await requestHtml({ method: 'GET', url: withCacheBuster(evaUrl), noCache: true });
+    const reqId = (opts && opts.reqId) ? String(opts.reqId) : '';
+    const res = await requestHtml({ method: 'GET', url: withCacheBuster(evaUrl), noCache: true, reqId: reqId || undefined });
     if (res.loginRequired) return { ok: false, loginRequired: true };
     const doc = res.doc;
     const form = doc.querySelector('form[name="form1"]') || doc.querySelector('form[action]') || doc.querySelector('form');
@@ -1537,8 +1545,9 @@
     };
   }
 
-  async function submitSingleEva(evaUrl, tier, comments) {
-    const preview = await fetchEvaFormPreview(evaUrl);
+  async function submitSingleEva(evaUrl, tier, comments, opts) {
+    const reqId = (opts && opts.reqId) ? String(opts.reqId) : '';
+    const preview = await fetchEvaFormPreview(evaUrl, reqId ? { reqId: `${reqId}_pre` } : undefined);
     if (preview.loginRequired) return { ok: false, loginRequired: true, message: '登录已过期，请重新登录' };
 
     const fields = preview.hidden.slice();
@@ -1559,7 +1568,8 @@
       form: fields,
       formCharset: preview.charset || 'gbk',
       referer: preview.sourceUrl,
-      noCache: true
+      noCache: true,
+      reqId: reqId ? `${reqId}_post` : undefined
     });
     if (postRes.loginRequired) return { ok: false, loginRequired: true, message: '登录已过期，请重新登录' };
     const txt = postRes.html || '';

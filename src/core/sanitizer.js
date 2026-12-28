@@ -8,8 +8,9 @@
     'TABLE', 'THEAD', 'TBODY', 'TR', 'TH', 'TD'
   ]);
   const ALLOWED_CLASSES = new Set([
-    'math', 'cloze-pill', 'cloze-open', 'hl', 'opt-ref', 'badge', 'errata-mini', 'num', 'sub-note',
-    'blank-slot', 'ans-sec-title', 'ans-pt', 'ans-math'
+    'math', 'math-block', 'frac', 'frac-num', 'frac-den', 'sqrt', 'rad', 'radicand', 'phasor', 'vec',
+    'cloze-pill', 'cloze-open', 'hl', 'opt-ref', 'badge', 'errata-mini', 'num', 'sub', 'sub-note',
+    'blank-slot', 'ans-sec-title', 'ans-pt', 'ans-math', 'ans-tip', 'ans-emph'
   ]);
   const DROP_CONTENT_TAGS = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'SVG', 'MATH', 'TEMPLATE']);
 

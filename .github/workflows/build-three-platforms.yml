@@ -234,12 +234,18 @@ jobs:
           portable_name = 'Serenty-Windows-Portable.exe' if 'Serenty-Windows-Portable.exe' in files else None
           apk_name = 'Serenty-Android.apk' if 'Serenty-Android.apk' in files else None
 
-          notes = (
-              f"Serenty v{version} · 安卓固定正式签名 + 三端自主检测与一键更新闭环\n"
-              "1. Android 切换为 RSA-4096 固定正式签名，首次从 v2.3.0 debug 升级请先导出整机备份、卸载旧版后再安装新版；此后均可直接覆盖升级。\n"
-              "2. Windows（安装版 / 便携版）、Android、iPhone PWA 均支持自动检测新版、校验 SHA-256 与一键更新（更新前自动整机备份）。\n"
-              "3. 保留纸张燃烬双层日夜切换（1420ms 从容节奏 + 零阻断交互穿透）与重测答案遮挡。"
-          )
+          pwa_notes = str(pwa_meta.get('notes') or '').strip()
+          if os.path.exists('RELEASE_NOTES.md'):
+              with open('RELEASE_NOTES.md', 'r', encoding='utf-8') as rf:
+                  notes = rf.read().strip()
+          elif pwa_notes:
+              notes = f"Serenty v{version}\n{pwa_notes}"
+          else:
+              notes = (
+                  f"Serenty v{version} · 安卓固定正式签名 + 三端自主检测与一键更新闭环\n"
+                  "1. Android 采用 RSA-4096 固定正式签名，支持直接覆盖升级。\n"
+                  "2. Windows（安装版 / 便携版）、Android、iPhone PWA 均支持自动检测新版、校验 SHA-256 与一键更新（更新前自动整机备份）。"
+              )
 
           manifest = {
               'schemaVersion': 1,
@@ -287,30 +293,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          NOTES_FILE="release-notes.md"
-          cat > "$NOTES_FILE" <<EOF
+          if [ -f "RELEASE_NOTES.md" ]; then
+            NOTES_FILE="RELEASE_NOTES.md"
+            REL_TITLE=$(head -n 1 RELEASE_NOTES.md | sed 's/^#* *//')
+          else
+            NOTES_FILE="release-notes.md"
+            REL_TITLE="Serenty ${TAG} · 安卓固定签名与三端一键更新"
+            cat > "$NOTES_FILE" <<EOF
           # Serenty ${TAG} · 安卓固定签名与三端一键更新闭环
 
           ## 主要更新
-          - **Android 固定正式签名（RSA-4096）**：经 \`apksigner verify\` 校验后发布 Release APK。从 v2.3.0（debug 签名）升级到 ${TAG} 需一次性「导出整机备份 → 卸载旧版 → 安装新版 → 恢复备份」，此后均可直接覆盖升级。
-          - **三端自主检测与一键更新**：
-            - **Windows 安装版（NSIS）**：自动拉取 \`update-manifest.json\`、SHA-256 校验后被动静默更新并重启。
-            - **Windows 便携版**：零 \`.cmd\` 脚本、全中文路径安全，原子改名替换并自动清理 \`.old\`。
-            - **Android APK**：后台下载、SHA-256 与签名指纹双校验、权限引导并通过 \`FileProvider\` 唤起系统安装器。
-            - **iPhone / 浏览器 PWA**：仅在用户点击更新且进度落盘后平滑刷新。
-          - **体验精修延续**：纸张燃烬双层日夜切换（1420ms 从容节奏 + 零阻断交互穿透）、错题重测/新一轮全题型答案遮挡。
+          - **Android 固定正式签名（RSA-4096）**：经 \`apksigner verify\` 校验后发布 Release APK。
+          - **三端自主检测与一键更新**：Windows 安装版/便携版、Android APK、iPhone PWA 均支持自动检测新版、校验 SHA-256 与一键更新。
 
           ## 校验说明
           所有附件 SHA-256 见 \`SHA256SUMS.txt\`；更新元数据见 \`update-manifest.json\`。
           EOF
+          fi
+          [ -z "$REL_TITLE" ] && REL_TITLE="Serenty ${TAG}"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG already exists; updating notes and assets idempotently."
-            gh release edit "$TAG" --title "Serenty ${TAG} · 安卓固定签名与三端一键更新" --notes-file "$NOTES_FILE" --latest
+            gh release edit "$TAG" --title "$REL_TITLE" --notes-file "$NOTES_FILE" --latest
             gh release upload "$TAG" release-assets/* --clobber
           else
             gh release create "$TAG" release-assets/* \
-              --title "Serenty ${TAG} · 安卓固定签名与三端一键更新" \
+              --title "$REL_TITLE" \
               --notes-file "$NOTES_FILE" \
               --latest
           fi
