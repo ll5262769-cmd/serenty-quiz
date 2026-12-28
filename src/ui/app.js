@@ -86,6 +86,7 @@
     retestDoneIds: new Set(),
 
     focusIdx: {},
+    activeListIdx: {},
     listPage: 0,
     LIST_PAGE_SIZE: 30,
     zenMode: false,
@@ -279,6 +280,18 @@
 
   let portalBrandTear = null;
   let aboutBrandTear = null;
+  let activeThemeVt = null;
+  let themeMorphTimer = null;
+  let settingsSpyLockUntil = 0;
+
+  const segResizeObserver = (typeof ResizeObserver === 'function')
+    ? new ResizeObserver((entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const seg = entries[i].target;
+          if (seg && seg.offsetWidth > 0) syncSegThumb(seg, false);
+        }
+      })
+    : null;
 
   function ensureSegThumb(segEl) {
     if (!segEl) return null;
@@ -290,6 +303,10 @@
       segEl.insertBefore(th, segEl.firstChild);
     }
     segEl.classList.add('has-thumb');
+    if (segResizeObserver && !segEl.__segObserved) {
+      segEl.__segObserved = true;
+      try { segResizeObserver.observe(segEl); } catch (e) {}
+    }
     return th;
   }
 
@@ -298,8 +315,13 @@
     const th = ensureSegThumb(segEl);
     if (!th) return;
     const active = segEl.querySelector('button.on, button.on-exc, button.on-good, button.on-mid, button.on-poor');
-    if (!active || active.offsetWidth <= 0) {
-      th.classList.remove('is-ready');
+    if (!active || segEl.offsetWidth <= 0 || active.offsetWidth <= 0) {
+      // If container is temporarily hidden (e.g. zenMode), preserve previous measured geometry
+      // and fall back cleanly if it has never been measured yet.
+      if (!th.style.width || th.style.width === '0px') {
+        th.classList.remove('is-ready');
+        segEl.classList.remove('thumb-ready');
+      }
       return;
     }
     if (segEl.classList.contains('eva-tier-seg')) {
@@ -313,6 +335,7 @@
     th.style.width = `${active.offsetWidth}px`;
     th.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
     th.classList.add('is-ready');
+    segEl.classList.add('thumb-ready');
     if (!animate) {
       void th.offsetWidth;
       th.style.transition = '';
@@ -332,7 +355,9 @@
       const th = ensureSegThumb(segEl);
       if (!th) return null;
       const active = segEl.querySelector('button.on, button.on-exc, button.on-good, button.on-mid, button.on-poor');
-      if (!active || active.offsetWidth <= 0) return { segEl, th, ready: false };
+      if (!active || segEl.offsetWidth <= 0 || active.offsetWidth <= 0) {
+        return { segEl, th, ready: false, hasCached: !!(th.style.width && th.style.width !== '0px') };
+      }
       let tone = '';
       if (segEl.classList.contains('eva-tier-seg')) {
         tone = active.classList.contains('on-exc') ? 'exc'
@@ -347,12 +372,19 @@
     for (let i = 0; i < plans.length; i++) {
       const p = plans[i];
       if (!p) continue;
-      if (!p.ready) { p.th.classList.remove('is-ready'); continue; }
+      if (!p.ready) {
+        if (!p.hasCached) {
+          p.th.classList.remove('is-ready');
+          p.segEl.classList.remove('thumb-ready');
+        }
+        continue;
+      }
       if (p.tone) p.th.setAttribute('data-tone', p.tone);
       if (!animate) p.th.style.transition = 'none';
       p.th.style.width = `${p.w}px`;
       p.th.style.transform = `translate3d(${p.x}px, 0, 0)`;
       p.th.classList.add('is-ready');
+      p.segEl.classList.add('thumb-ready');
       if (!animate) needRestore.push(p.th);
       else {
         p.th.classList.add('is-moving');
@@ -493,8 +525,6 @@
     }
   }
 
-  let twilightSwapTimer = null;
-  let twilightEndTimer = null;
   function applyTheme(evt) {
     const dark = rt.prefs.theme === 'dark';
     try { localStorage.setItem('serenty_theme_boot', dark ? 'dark' : 'light'); } catch (e) {}
@@ -514,40 +544,104 @@
       if (fav) fav.setAttribute('href', makeFaviconUri(dark));
       const touch = document.getElementById('app-touch-icon');
       if (touch) touch.setAttribute('href', dark ? './icons/apple-touch-icon-180-dark.png' : './icons/apple-touch-icon-180.png');
-      if (ambientMode !== 'skip' && UQ.particles && UQ.particles.ambientBackdrop) {
-        UQ.particles.ambientBackdrop.onThemeChange(ambientMode === true, dark);
+      if (UQ.particles && UQ.particles.ambientBackdrop) {
+        UQ.particles.ambientBackdrop.onThemeChange(ambientMode === 'smooth', dark);
       }
       if (portalBrandTear && typeof portalBrandTear.onThemeChange === 'function') portalBrandTear.onThemeChange();
       else if (portalBrandTear) portalBrandTear.rebuild();
       if (aboutBrandTear && typeof aboutBrandTear.onThemeChange === 'function') aboutBrandTear.onThemeChange();
       else if (aboutBrandTear) aboutBrandTear.rebuild();
+      if (rt.space === 'portal' && UQ.hrbustModel && typeof UQ.hrbustModel.renderOnce === 'function') {
+        UQ.hrbustModel.renderOnce();
+      }
       syncPortalTopThemeBtn();
     };
     const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const veil = document.getElementById('serenty-twilight-veil');
-    if (twilightSwapTimer) { clearTimeout(twilightSwapTimer); twilightSwapTimer = null; }
-    if (twilightEndTimer) { clearTimeout(twilightEndTimer); twilightEndTimer = null; }
-    if (!reduced && evt && veil) {
-      // Sunset / sunrise GPU horizon veil: ambient backdrop & 3D model stay alive at full FPS!
-      veil.classList.remove('is-sunset', 'is-sunrise');
-      void veil.offsetWidth;
-      veil.classList.add(dark ? 'is-sunset' : 'is-sunrise');
-      if (UQ.particles && UQ.particles.ambientBackdrop) {
-        UQ.particles.ambientBackdrop.onThemeChange(true, dark);
+    const canBurn = !!(UQ.particles && typeof UQ.particles.playPaperBurnTransition === 'function');
+
+    if (evt && evt.target && evt.target.closest) {
+      const btn = evt.target.closest('button');
+      if (btn) {
+        btn.classList.remove('theme-icon-morph');
+        void btn.offsetWidth;
+        btn.classList.add('theme-icon-morph');
+        clearTimeout(btn.__tmTimer);
+        btn.__tmTimer = setTimeout(() => btn.classList.remove('theme-icon-morph'), 420);
       }
-      twilightSwapTimer = setTimeout(() => {
-        twilightSwapTimer = null;
-        commitVarsAndCanvases('skip');
-      }, 175);
-      twilightEndTimer = setTimeout(() => {
-        twilightEndTimer = null;
-        veil.classList.remove('is-sunset', 'is-sunrise');
+    }
+
+    if (UQ.particles && typeof UQ.particles.cancelPaperBurnTransition === 'function') {
+      UQ.particles.cancelPaperBurnTransition();
+    }
+    if (activeThemeVt && typeof activeThemeVt.skipTransition === 'function') {
+      try { activeThemeVt.skipTransition(); } catch (e) {}
+      activeThemeVt = null;
+    }
+    if (themeMorphTimer) { clearTimeout(themeMorphTimer); themeMorphTimer = null; }
+
+    if (!reduced && evt && canBurn) {
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+      let ox = vw - 48;
+      let oy = 28;
+      const srcBtn = (evt.currentTarget && evt.currentTarget.getBoundingClientRect)
+        ? evt.currentTarget
+        : (evt.target && evt.target.closest ? evt.target.closest('button') : null);
+      if (srcBtn && srcBtn.getBoundingClientRect) {
+        const r = srcBtn.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          ox = r.left + r.width * 0.5;
+          oy = r.top + r.height * 0.5;
+        }
+      } else if (typeof evt.clientX === 'number' && typeof evt.clientY === 'number' && (evt.clientX > 0 || evt.clientY > 0)) {
+        ox = evt.clientX;
+        oy = evt.clientY;
+      }
+
+      let pausedAmbient = false;
+      let pausedModel = false;
+      let resumed = false;
+      const resumeAll = () => {
+        if (resumed) return;
+        resumed = true;
+        if (pausedAmbient && UQ.particles && UQ.particles.ambientBackdrop) {
+          UQ.particles.ambientBackdrop.resume();
+        }
+        if (pausedModel && UQ.hrbustModel && typeof UQ.hrbustModel.resume === 'function') {
+          UQ.hrbustModel.resume();
+        }
         if (typeof requestIdleCallback === 'function') requestIdleCallback(syncNative, { timeout: 300 });
         else syncNative();
-      }, 610);
+      };
+
+      UQ.particles.playPaperBurnTransition({
+        ox,
+        oy,
+        toDark: dark,
+        onBeforeStart: () => {
+          if (UQ.particles && UQ.particles.ambientBackdrop) {
+            const st = UQ.particles.ambientBackdrop.getState();
+            if (st && st.enabled && !st.paused) {
+              UQ.particles.ambientBackdrop.pause();
+              pausedAmbient = true;
+            }
+          }
+          if (UQ.hrbustModel && typeof UQ.hrbustModel.getStats === 'function') {
+            const ms = UQ.hrbustModel.getStats();
+            if (ms && ms.running && !ms.paused && typeof UQ.hrbustModel.pause === 'function') {
+              UQ.hrbustModel.pause();
+              pausedModel = true;
+            }
+          }
+        },
+        onCommit: () => {
+          commitVarsAndCanvases('instant');
+        },
+        onFinish: resumeAll
+      });
     } else {
-      if (veil) veil.classList.remove('is-sunset', 'is-sunrise');
-      commitVarsAndCanvases(false);
+      document.documentElement.classList.remove('is-theme-switching', 'is-theme-morph');
+      commitVarsAndCanvases('instant');
       syncNative();
     }
   }
@@ -877,6 +971,11 @@
       if (zenIdleTimer) { clearTimeout(zenIdleTimer); zenIdleTimer = null; }
       const btn = document.querySelector('.zen-exit-btn');
       if (btn) btn.classList.remove('is-idle');
+      const mainCol = document.getElementById('main-col');
+      if (mainCol) {
+        syncAllSegThumbs(mainCol, false);
+        requestAnimationFrame(() => syncAllSegThumbs(mainCol, false));
+      }
     }
   }
 
@@ -985,6 +1084,15 @@
         }
       });
     }
+    // Clear transient reveal/draft UI states so cloze/flashcard/calc start masked on the new round
+    baseIds.forEach(qid => {
+      delete rt.openClozes[qid];
+      delete rt.revealed[qid];
+      delete rt.calcStepShown[qid];
+      delete rt.multiDraft[qid];
+      if (rt.expFoldOpen) delete rt.expFoldOpen[qid];
+      delete rt.feedbackById[qid];
+    });
     // Preserve mastery, wrongCount, inWrongBook, conqueredAt, tabEggs & overall stats!
     rt.focusIdx[tid] = 0;
     rt.listPage = 0;
@@ -1228,7 +1336,7 @@
     if (!ext && (!inWb || wc < 1)) return '';
     const tier = wc >= 4 ? 4 : (wc >= 3 ? 3 : (wc >= 2 ? 2 : 1));
     const lbl = wc >= 4 ? `顽固错题 · 错 ${wc} 次` : `错 ${wc} 次`;
-    return `<span class="wrong-flame-badge ${ext ? 'is-extinguishing' : ''}" data-tier="${tier}" title="${esc(lbl)}" aria-label="${esc(lbl)}"><svg class="wf-svg" viewBox="0 0 16 18" aria-hidden="true"><path fill="currentColor" d="M8.6 0.8C8.8 3.6 6.2 5.4 5.2 7.6C4.7 8.7 4.6 9.8 5.0 10.9C4.1 10.4 3.5 9.5 3.3 8.4C1.8 10.1 1.3 12.2 2.2 14.3C3.2 16.5 5.4 17.6 8.0 17.6C11.7 17.6 14.4 15.0 14.4 11.4C14.4 8.2 12.2 5.6 10.7 3.7C10.0 2.8 9.2 1.8 8.6 0.8Z"/><path fill="rgba(255,244,228,0.68)" d="M8.1 8.5C8.2 9.9 6.8 10.9 6.4 12.1C5.8 13.7 6.8 15.4 8.4 15.4C10.1 15.4 11.2 14.0 11.1 12.3C11.0 10.9 9.5 9.7 8.1 8.5Z"/></svg><span>${wc}</span></span>`;
+    return `<span class="wrong-flame-badge ${ext ? 'is-extinguishing' : ''}" data-tier="${tier}" title="${esc(lbl)}" aria-label="${esc(lbl)}"><svg class="wf-svg" viewBox="0 0 16 18" aria-hidden="true"><path class="wf-outer" fill="currentColor" d="M8.6 0.8C8.8 3.6 6.2 5.4 5.2 7.6C4.7 8.7 4.6 9.8 5.0 10.9C4.1 10.4 3.5 9.5 3.3 8.4C1.8 10.1 1.3 12.2 2.2 14.3C3.2 16.5 5.4 17.6 8.0 17.6C11.7 17.6 14.4 15.0 14.4 11.4C14.4 8.2 12.2 5.6 10.7 3.7C10.0 2.8 9.2 1.8 8.6 0.8Z"/><path class="wf-core" fill="rgba(255,238,196,0.88)" d="M8.1 8.5C8.2 9.9 6.8 10.9 6.4 12.1C5.8 13.7 6.8 15.4 8.4 15.4C10.1 15.4 11.2 14.0 11.1 12.3C11.0 10.9 9.5 9.7 8.1 8.5Z"/><circle class="wf-spark" cx="10.8" cy="3.6" r="1.1" fill="#F2C66D"/></svg><span>${wc}</span></span>`;
   }
 
   function hasExpTeach(q) {
@@ -2091,10 +2199,28 @@
   }
 
   // ===== Render PC Right Workbench & Mobile Left Drawer =====
+  function getCurrentSheetIdx() {
+    if (rt.prefs.viewMode === 'focus') return rt.focusIdx[rt.tab] || 0;
+    const v = rt.activeListIdx && rt.activeListIdx[rt.tab];
+    return typeof v === 'number' ? v : -1;
+  }
+
+  function syncSheetCurHighlight(idx) {
+    ['#pc-workbench', '#workbench-drawer-body', '#sheet-body'].forEach(sel => {
+      const box = document.querySelector(sel);
+      if (!box) return;
+      box.querySelectorAll('.s-dot.cur').forEach(b => b.classList.remove('cur'));
+      if (idx >= 0) {
+        const hit = box.querySelector(`.s-dot[data-val="${idx}"]`);
+        if (hit) hit.classList.add('cur');
+      }
+    });
+  }
+
   function buildWorkbenchInnerHtml(ids, inDrawer) {
     const stats = engine.computeOverallStats(rt.idx, rt.progress);
     const diag = engine.computeTopicDiagnostics(rt.idx, rt.progress);
-    const curIdx = rt.prefs.viewMode === 'focus' ? (rt.focusIdx[rt.tab] || 0) : -1;
+    const curIdx = getCurrentSheetIdx();
     const sheetSlice = ids.slice(0, 120);
 
     const sheetDots = sheetSlice.map((id, i) => {
@@ -2162,28 +2288,34 @@
 
   function updateWorkbenchInPlace(qid, ids) {
     if (!rt.idx || !rt.progress) return;
-    const wb = document.getElementById('pc-workbench');
-    if (!wb) return;
     const stats = engine.computeOverallStats(rt.idx, rt.progress);
-    const pEl = wb.querySelector('[data-wb-stat="progress"]');
-    const aEl = wb.querySelector('[data-wb-stat="acc"]');
-    const wEl = wb.querySelector('[data-wb-stat="wrong"]');
-    if (pEl) pEl.textContent = `${stats.done}/${stats.total}`;
-    if (aEl) aEl.textContent = stats.objAcc === null ? '--' : stats.objAcc + '%';
-    if (wEl) {
-      wEl.textContent = String(stats.wrongBook);
-      wEl.style.color = stats.wrongBook > 0 ? 'var(--red)' : 'var(--green)';
-    }
     const list = ids || rt.lastRenderedIds || [];
     const idx = list.indexOf(qid);
-    if (idx >= 0 && idx < 120) {
-      const dot = wb.querySelector(`.wb-sheet-grid .s-dot[data-val="${idx}"]`);
-      if (dot) {
-        const curIdx = rt.prefs.viewMode === 'focus' ? (rt.focusIdx[rt.tab] || 0) : -1;
-        const dm = getDotMeta(qid);
-        dot.className = `s-dot ${dm.cls} ${dm.lastErr ? 'last-err' : ''} ${idx === curIdx ? 'cur' : ''}`.trim();
+    const curIdx = getCurrentSheetIdx();
+    const targets = [];
+    const wb = document.getElementById('pc-workbench');
+    if (wb) targets.push(wb);
+    const drawer = document.getElementById('workbench-drawer');
+    const drawerBody = document.getElementById('workbench-drawer-body');
+    if (drawer && drawer.classList.contains('open') && drawerBody) targets.push(drawerBody);
+    targets.forEach(host => {
+      const pEl = host.querySelector('[data-wb-stat="progress"]');
+      const aEl = host.querySelector('[data-wb-stat="acc"]');
+      const wEl = host.querySelector('[data-wb-stat="wrong"]');
+      if (pEl) pEl.textContent = `${stats.done}/${stats.total}`;
+      if (aEl) aEl.textContent = stats.objAcc === null ? '--' : stats.objAcc + '%';
+      if (wEl) {
+        wEl.textContent = String(stats.wrongBook);
+        wEl.style.color = stats.wrongBook > 0 ? 'var(--red)' : 'var(--green)';
       }
-    }
+      if (idx >= 0 && idx < 120) {
+        const dot = host.querySelector(`.wb-sheet-grid .s-dot[data-val="${idx}"]`);
+        if (dot) {
+          const dm = getDotMeta(qid);
+          dot.className = `s-dot ${dm.cls} ${dm.lastErr ? 'last-err' : ''} ${idx === curIdx ? 'cur' : ''}`.trim();
+        }
+      }
+    });
   }
 
   function renderHeatmapCard() {
@@ -2263,6 +2395,8 @@
     renderTopbar();
     renderMain(ids);
     renderWorkbench(ids);
+    const wbDr = document.getElementById('workbench-drawer');
+    if (wbDr && wbDr.classList.contains('open')) renderWorkbenchDrawer();
     requestAnimationFrame(() => syncAllSegThumbs(document.getElementById('main-col'), false));
     syncComboEmbers();
     rt.justPickedId = '';
@@ -2689,11 +2823,11 @@
       const slot = map[tid];
       if (!slot) return;
       const lbl = slot.lastLabel || tid;
-      if (slot.kingAt > 0) out.push({ tabId: tid, variant: 'king', label: lbl, acc: slot.lastAcc });
-      if (slot.grubAt > 0) out.push({ tabId: tid, variant: 'grub', label: lbl, acc: slot.lastAcc });
+      if (slot.kingAt > 0) out.push({ tabId: tid, variant: 'king', label: lbl, acc: slot.lastAcc, unlockedAt: Number(slot.kingAt) || 0 });
+      if (slot.grubAt > 0) out.push({ tabId: tid, variant: 'grub', label: lbl, acc: slot.lastAcc, unlockedAt: Number(slot.grubAt) || 0 });
     });
     if (out.length === 0 && prog.easterEggUnlockedAt > 0) {
-      out.push({ tabId: 'exam', variant: 'king', label: '选择题', acc: null });
+      out.push({ tabId: 'exam', variant: 'king', label: '选择题', acc: null, unlockedAt: Number(prog.easterEggUnlockedAt) || 0 });
     }
     return out;
   }
@@ -2718,10 +2852,23 @@
       const fullPack = await store.loadCourse(c.courseId);
       const accent = (fullPack && fullPack.courseMeta && fullPack.courseMeta.accent) || 'navy';
       const exDisp = formatExamDisplay(getCourseExamInfo(c.courseId, fullPack));
-      const eggEntries = active ? getUnlockedEggEntries(p).slice(0, 2) : [];
-      const eggBadges = eggEntries.map(eg =>
-        `<button class="egg-trophy-btn ${eg.variant === 'grub' ? 'is-grub' : ''}" data-act="replay-tab-egg" data-val="${esc(eg.tabId)}" data-variant="${eg.variant}" title="重温${esc(eg.label)}${eg.variant === 'grub' ? '做题蛆' : '做题王'}彩蛋">${eg.variant === 'grub' ? '🐛' : '🏆'} ${esc(eg.variant === 'grub' ? '做题蛆' : '做题王')}</button>`
-      ).join('');
+      const allEggs = getUnlockedEggEntries(p);
+      const kingList = allEggs.filter(eg => eg.variant === 'king').sort((a, b) => (b.unlockedAt || 0) - (a.unlockedAt || 0));
+      const grubList = allEggs.filter(eg => eg.variant === 'grub').sort((a, b) => (b.unlockedAt || 0) - (a.unlockedAt || 0));
+      const badgeParts = [];
+      if (kingList.length > 0) {
+        const latest = kingList[0];
+        const kNames = kingList.map(x => x.label).join('、');
+        const multHtml = kingList.length >= 2 ? `<span class="egg-mult">×${kingList.length}</span>` : '';
+        badgeParts.push(`<button class="egg-trophy-btn" data-act="replay-tab-egg" data-course="${esc(c.courseId)}" data-val="${esc(latest.tabId)}" data-variant="king" title="已累计 ${kingList.length} 座做题王奖杯（${esc(kNames)}）· 点击重温">🏆 做题王${multHtml}</button>`);
+      }
+      if (grubList.length > 0) {
+        const latestG = grubList[0];
+        const gNames = grubList.map(x => x.label).join('、');
+        const multG = grubList.length >= 2 ? `<span class="egg-mult">×${grubList.length}</span>` : '';
+        badgeParts.push(`<button class="egg-trophy-btn is-grub" data-act="replay-tab-egg" data-course="${esc(c.courseId)}" data-val="${esc(latestG.tabId)}" data-variant="grub" title="已触发 ${grubList.length} 次做题蛆彩蛋（${esc(gNames)}）· 点击重温">🐛 做题蛆${multG}</button>`);
+      }
+      const eggBadges = badgeParts.join('');
       let rightAct = `<span class="badge ${active ? 'b-diel' : 'b-topic'}">${active ? '当前' : (c.isBuiltin ? '内置' : '自导')}</span>`;
       if (rt.bookshelfManageMode) {
         rightAct = `<span style="display:inline-flex;gap:5px;align-items:center;">
@@ -2952,7 +3099,7 @@
   function renderSheetModal() {
     const body = document.getElementById('sheet-body');
     const ids = rt.lastRenderedIds || [];
-    const curIdx = rt.prefs.viewMode === 'focus' ? (rt.focusIdx[rt.tab] || 0) : -1;
+    const curIdx = getCurrentSheetIdx();
     body.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12.5px;color:var(--ink2);flex-wrap:wrap;gap:6px;">
       <span>共 ${ids.length} 题</span>
       <button class="pill-btn" data-act="jump-next-todo">跳到下一未做</button>
@@ -3009,7 +3156,7 @@
           <canvas class="brand-tear-canvas" aria-label="Serenty 交互品牌标志"></canvas>
         </div>
         <div style="font-size:11.5px;color:var(--ink3);line-height:1.45;flex:1;min-width:140px;">
-          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.2.0')} · 光轨晶格</b>
+          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.0')} · 固定签名与三端更新</b>
           悬停划过体验相位撕裂，轻点脉冲重组
         </div>
       </div>
@@ -3028,6 +3175,123 @@
         aboutBrandTear = UQ.particles.mountBrandTear(wrap, { isHero: true, onTap: () => triggerHaptic('jelly') });
       });
     }
+  }
+
+  function getUpdatePlatformLabel(st) {
+    if (!st) return '离线网页';
+    if (st.platform === 'windows-tauri') return st.installMode === 'nsis' ? 'Windows 安装版' : 'Windows 便携版';
+    if (st.platform === 'android-webview') return 'Android 原生 APK';
+    if (st.platform === 'pwa') return 'iPhone / 浏览器 PWA';
+    return '单文件离线网页';
+  }
+
+  function renderUpdateCardHtml(st) {
+    const upd = UQ.updater;
+    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.0' });
+    const platLabel = getUpdatePlatformLabel(u);
+    const hasNew = u.status === 'available' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'need_permission' || u.status === 'installing' || u.status === 'restarting' || u.status === 'pwa_ready';
+    const isBusy = u.status === 'checking' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'installing' || u.status === 'restarting';
+    const skipped = (rt.prefs && rt.prefs.skippedUpdateVersion) || '';
+    const isSkipped = u.remoteVersion && skipped === u.remoteVersion && u.status === 'available';
+
+    let badgeHtml = '';
+    if (u.status === 'checking') badgeHtml = '<span class="upd-pill">检查中…</span>';
+    else if (u.status === 'up_to_date') badgeHtml = '<span class="upd-pill is-ok">已是最新</span>';
+    else if (u.status === 'pwa_ready') badgeHtml = '<span class="upd-pill">新版就绪</span>';
+    else if (hasNew) badgeHtml = `<span class="upd-pill">发现 v${esc(u.remoteVersion || '新版')}</span>`;
+    else if (u.status === 'error') badgeHtml = '<span class="upd-pill is-warn">检查失败</span>';
+
+    const sizeTxt = (u.asset && u.asset.size && upd) ? ` · ${upd.formatBytesMB(u.asset.size)}` : '';
+    const modeNote = (u.platform === 'windows-tauri' && u.installMode === 'portable' && !u.canWriteSelfDir)
+      ? `<div class="upd-warn">当前便携版所在目录不可写，请移动到用户目录或点击「发布页」手动下载。</div>`
+      : '';
+    const sigWarn = u.signatureMismatch
+      ? `<div class="upd-warn">检测到签名证书切换（如 debug 签名升至正式固定签名）。无法直接覆盖安装：请先导出整机备份，卸载旧版后再安装新版并恢复。</div>`
+      : '';
+    const skipNote = isSkipped ? `<div style="font-size:11.5px;color:var(--ink3);">你已跳过 v${esc(u.remoteVersion)} 的静默提醒，仍可在此随时更新。</div>` : '';
+    const notesHtml = (hasNew && u.releaseNotes) ? `<div class="upd-notes">${esc(u.releaseNotes)}</div>` : '';
+    const errHtml = u.errorMessage ? `<div class="upd-err">${esc(u.errorMessage)}</div>` : '';
+    const unsupportedHtml = u.status === 'unsupported'
+      ? `<div style="font-size:12px;color:var(--ink3);line-height:1.5;">当前为单文件离线 HTML，可直接前往发布页获取最新版或切换为 Windows / Android / iPhone PWA 版享受一键更新。</div>`
+      : '';
+
+    let progHtml = '';
+    if (u.status === 'downloading' || u.status === 'verifying' || u.status === 'installing' || u.status === 'restarting') {
+      const p = u.progress || {};
+      const pct = (typeof p.percent === 'number' && p.percent >= 0) ? Math.min(100, p.percent) : 32;
+      const dlText = (p.totalBytes > 0 && upd)
+        ? `${upd.formatBytesMB(p.downloadedBytes)} / ${upd.formatBytesMB(p.totalBytes)}`
+        : (p.downloadedBytes > 0 && upd ? upd.formatBytesMB(p.downloadedBytes) : '');
+      progHtml = `<div class="upd-prog-wrap">
+        <div class="upd-prog-bar"><div class="upd-prog-fill" style="width:${pct}%;"></div></div>
+        <div class="upd-prog-txt"><span>${esc(p.message || '正在处理更新…')}</span><span>${esc(dlText || (p.percent >= 0 ? pct + '%' : ''))}</span></div>
+      </div>`;
+    }
+
+    const actions = [];
+    if (u.status === 'downloading') {
+      actions.push(`<button class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="cancel-app-update">取消下载</button>`);
+    } else if (u.status === 'need_permission') {
+      actions.push(`<button class="btn-primary" style="flex:1.2;height:34px;font-size:12.5px;" data-act="open-update-perm">去授权安装权限</button>`);
+      actions.push(`<button class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="install-ready-apk">已授权，立即安装</button>`);
+    } else if (u.status === 'pwa_ready' || (u.status === 'available' && u.platform === 'pwa')) {
+      actions.push(`<button class="btn-primary" style="flex:1.3;height:34px;font-size:12.5px;" data-act="start-app-update" ${isBusy ? 'disabled' : ''}>立即更新并刷新</button>`);
+      if (u.remoteVersion) actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="skip-app-update">跳过此版本</button>`);
+    } else if (u.status === 'available' && !u.signatureMismatch) {
+      actions.push(`<button class="btn-primary" style="flex:1.3;height:34px;font-size:12.5px;" data-act="start-app-update" ${isBusy ? 'disabled' : ''}>立即更新（自动备份${esc(sizeTxt)}）</button>`);
+      actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="skip-app-update">跳过</button>`);
+    } else {
+      actions.push(`<button class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="check-app-update" ${isBusy ? 'disabled' : ''}>${u.status === 'checking' ? '正在检查…' : '检查更新'}</button>`);
+    }
+    actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="export-full-backup">导出整机备份</button>`);
+    if (u.platform === 'web' || u.status === 'error' || u.signatureMismatch) {
+      actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="open-release-page">发布页</button>`);
+    }
+
+    return `<div class="upd-card ${hasNew ? 'has-new' : ''}">
+      <div class="upd-head">
+        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.0')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
+        ${badgeHtml}
+      </div>
+      ${u.autoBackupAt ? `<div style="font-size:11px;color:var(--green);">已于 ${esc(fmtSyncTime(u.autoBackupAt))} 完成自动整机备份</div>` : ''}
+      ${modeNote}${sigWarn}${skipNote}${unsupportedHtml}${notesHtml}${progHtml}${errHtml}
+      <div class="upd-actions">${actions.join('')}</div>
+    </div>`;
+  }
+
+  function renderUpdateModal() {
+    const body = document.getElementById('update-modal-body');
+    if (!body) return;
+    body.innerHTML = renderUpdateCardHtml();
+  }
+
+  function syncUpdateBadges(st) {
+    const u = st || (UQ.updater ? UQ.updater.getState() : null);
+    const show = !!(u && u.hasUnreadBadge);
+    document.querySelectorAll('[data-open="settings-modal"]').forEach(btn => {
+      let dot = btn.querySelector('.upd-dot');
+      if (show && !dot) {
+        dot = document.createElement('span');
+        dot.className = 'upd-dot';
+        dot.setAttribute('aria-label', '发现新版本');
+        btn.appendChild(dot);
+      } else if (!show && dot) {
+        dot.remove();
+      }
+    });
+    const pBtn = document.getElementById('portal-update-btn');
+    if (pBtn) {
+      pBtn.hidden = !show;
+      if (show) pBtn.textContent = `新版 v${u.remoteVersion || ''}`;
+    }
+  }
+
+  function refreshUpdateUi(st) {
+    syncUpdateBadges(st);
+    const slot = document.getElementById('settings-update-slot');
+    if (slot) slot.innerHTML = renderUpdateCardHtml(st);
+    const m = document.getElementById('update-modal');
+    if (m && m.classList.contains('open')) renderUpdateModal();
   }
 
   function renderSettingsModal() {
@@ -3125,8 +3389,9 @@
         ${(() => {
           const eggs = getUnlockedEggEntries(rt.progress);
           if (eggs.length === 0) return '';
+          const kingCount = eggs.filter(eg => eg.variant === 'king').length;
           return `<div class="switch-row" style="flex-wrap:wrap;">
-            <div class="sw-txt"><b>已解锁题型彩蛋</b><small>答完全部某类题型 &gt;90% 做题王 / &lt;60% 做题蛆</small></div>
+            <div class="sw-txt"><b>已解锁题型彩蛋${kingCount >= 2 ? ` · 做题王 ×${kingCount}` : ''}</b><small>答完全部某类题型 &gt;90% 做题王 / &lt;60% 做题蛆</small></div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${eggs.map(eg => `<button class="egg-trophy-btn ${eg.variant === 'grub' ? 'is-grub' : ''}" data-act="replay-tab-egg" data-val="${esc(eg.tabId)}" data-variant="${eg.variant}">${eg.variant === 'grub' ? '🐛' : '🏆'} ${esc(eg.label)}${eg.variant === 'grub' ? '蛆' : '王'}</button>`).join('')}
             </div>
@@ -3143,9 +3408,11 @@
       </div>
 
       <div class="panel-sec" id="set-sec-data">
+        <div class="panel-h">应用更新与整机备份</div>
+        <div id="settings-update-slot" style="margin-bottom:12px;">${renderUpdateCardHtml()}</div>
         <div class="panel-h">当前课程质检摘要</div>
         <div style="padding:10px 12px;border-radius:10px;background:var(--surface2);font-size:12.5px;line-height:1.7;border:1px solid var(--card-border);">
-          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.3.0')}</strong></div>
+          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.0')}</strong></div>
           <div>题库统计：共 <strong>${st.total || 0}</strong> 题（单选 ${st.single || 0} / 多选 ${st.multi || 0} / 判断 ${st.judge || 0} / 填空 ${st.cloze || 0} / 抽背 ${st.flashcard || 0} / 简答计算 ${st.calc || 0}）</div>
           <div>增强覆盖：含傻瓜教学 <strong>${st.expTeach || 0}</strong> 题 · 矢量图 <strong>${st.svgAssets || 0}</strong> 张 · 原图 <strong>${st.imgAssets || 0}</strong> 张 · 校验错误 <strong>${rt.validation ? rt.validation.errors.length : 0}</strong></div>
         </div>
@@ -3199,6 +3466,10 @@
           <span style="opacity:.65;">寓意 ›</span>
         </button>
       </div>`;
+    body.scrollTop = 0;
+    settingsSpyLockUntil = 0;
+    const anchorSeg = body.querySelector('#seg-settings-anchor');
+    if (anchorSeg) anchorSeg.dataset.activeSec = 'set-sec-pref';
     syncAllSegThumbs(body, false);
   }
 
@@ -3225,6 +3496,7 @@
     else if (id === 'bookshelf-modal') renderBookshelfModal();
     else if (id === 'exam-modal') renderExamModal();
     else if (id === 'about-serenty-modal') renderAboutSerentyModal();
+    else if (id === 'update-modal') renderUpdateModal();
     else if (id === 'campus-modal') {
       enterSpace('campus');
       return;
@@ -3861,8 +4133,10 @@
     const curP = campus.getCurrentPeriodIndex();
 
     const roleLabel = (s) => {
-      if (s.role === 'week' || /whichweek|zc|week/i.test(s.name || '')) return '教学周';
-      return ({ area: '教学区', building: '教学楼', room: '教室', week: '教学周', weekday: '星期' })[s.role] || s.name;
+      const roleMap = { area: '教学区', building: '教学楼', room: '教室', week: '教学周', weekday: '星期' };
+      if (s.role && roleMap[s.role]) return roleMap[s.role];
+      if (/whichweek|zc|weekno|weeknum/i.test(s.name || '')) return '教学周';
+      return s.name;
     };
     const controlsHtml = fm && fm.selects.length > 0
       ? `<div class="room-filter-grid">
@@ -4285,6 +4559,7 @@
           </div>
         </div>
         <div class="portal-tools">
+          <button class="v2-btn" id="portal-update-btn" data-open="update-modal" title="发现新版本，点击查看更新" hidden></button>
           <span id="portal-campus-chip" class="v2-chip portal-status-chip ${statusCls}" style="cursor:pointer;" data-open="settings-modal" title="点击切换哈理工/通用高校模式"><span class="live-dot" style="background:${!hrbust ? 'var(--indigo)' : (rt.campus.loggedIn ? 'var(--green)' : (rt.campusTask ? 'var(--amber)' : 'var(--ink3)'))};"></span>${esc(statusTxt)}</span>
           <button class="v2-btn" id="portal-theme-btn" data-act="toggle-theme" title="切换日间/夜间主题">${ic(isDark ? 'sun' : 'moon', 'ic-sm')}<span class="tool-lbl">${isDark ? '日间' : '夜间'}</span></button>
           <button class="v2-btn" data-act="open-focus" title="打开专注星仪番茄钟屏保">${ic('focus', 'ic-sm')}<span class="tool-lbl">专注</span></button>
@@ -5628,10 +5903,20 @@
       return;
     }
     if (act === 'settings-jump-sec') {
+      const body = document.getElementById('settings-body');
       const seg = document.getElementById('seg-settings-anchor');
-      if (seg) setSegActiveInPlace(seg, val, true);
+      if (seg) {
+        seg.dataset.activeSec = val;
+        setSegActiveInPlace(seg, val, true);
+      }
       const sec = document.getElementById(val);
-      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (body && sec) {
+        settingsSpyLockUntil = performance.now() + 750;
+        const anchorBar = body.querySelector('.settings-anchor-bar');
+        const anchorH = (anchorBar ? anchorBar.offsetHeight : 48) + 8;
+        const targetTop = body.scrollTop + (sec.getBoundingClientRect().top - body.getBoundingClientRect().top) - anchorH;
+        body.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+      }
       return;
     }
     if (act === 'copy-room-diag') {
@@ -6191,8 +6476,12 @@
     }
     if (act === 'replay-tab-egg') {
       e.stopPropagation();
+      const targetCid = el.getAttribute('data-course');
       const variant = el.getAttribute('data-variant') === 'grub' ? 'grub' : 'king';
       closeAllModals();
+      if (targetCid && (!rt.course || rt.course.courseMeta.courseId !== targetCid)) {
+        await activateCourse(targetCid, false);
+      }
       checkTabEasterEgg(val, variant);
       return;
     }
@@ -6564,6 +6853,11 @@
         const rec = merge.normRec(rt.progress.records[qid]);
         rec.status = 'unseen'; rec.choice = null;
         rt.progress.records[qid] = rec;
+        delete rt.openClozes[qid];
+        delete rt.revealed[qid];
+        delete rt.calcStepShown[qid];
+        delete rt.multiDraft[qid];
+        if (rt.expFoldOpen) delete rt.expFoldOpen[qid];
         delete rt.feedbackById[qid];
         if (q && (q.kind === 'single' || q.kind === 'multi') && q.allowOptionShuffle !== false) {
           rt.progress.optOrder[qid] = engine.shuffleDifferent(engine.getOptOrder(q, rt.progress));
@@ -6572,7 +6866,7 @@
       rt.focusIdx.wrong = 0;
       renderAll();
       saveProg(false);
-      showToast(`已开启本轮重测（${wIds.length} 题，答对计入连对）`);
+      showToast(`已开启本轮重测（${wIds.length} 题，答案已遮挡，答对熄灭火苗）`);
       return;
     }
     if (act === 'exit-retest') { rt.retestRoundIds = null; rt.retestDoneIds.clear(); rt.pinnedKeepIds.clear(); renderAll(); return; }
@@ -6595,6 +6889,7 @@
       return;
     }
     if (act === 'drill-topic') {
+      closeModal('workbench-drawer');
       if (rt.tab === 'wrong') rt.tab = (rt.idx.tabs && rt.idx.tabs[0]) ? rt.idx.tabs[0].id : 'exam';
       rt.groupFilter = 'all'; rt.sourceFilter = 'all'; rt.topicFilter = val;
       rt.focusIdx[rt.tab] = 0; rt.listPage = 0;
@@ -6603,15 +6898,31 @@
     }
     if (act === 'jump-idx') {
       const idx = parseInt(val, 10);
-      closeModal('sheet-modal');
+      const fromDrawer = !!(el.closest && el.closest('#workbench-drawer'));
+      const fromSheet = !!(el.closest && el.closest('#sheet-modal'));
       if (rt.prefs.viewMode === 'focus') {
-        rt.focusIdx[rt.tab] = idx; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' });
+        rt.focusIdx[rt.tab] = idx;
       } else {
-        const page = Math.floor(idx / rt.LIST_PAGE_SIZE);
-        rt.listPage = page; renderAll();
-        const tid = rt.lastRenderedIds[idx];
-        const card = tid ? document.querySelector(`.q-card[data-id="${tid}"]`) : null;
-        if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.classList.add('pulse-hi'); setTimeout(() => card.classList.remove('pulse-hi'), 1100); }
+        rt.activeListIdx[rt.tab] = idx;
+        rt.listPage = Math.floor(idx / rt.LIST_PAGE_SIZE);
+      }
+      syncSheetCurHighlight(idx);
+      const finishJump = () => {
+        if (fromSheet) closeModal('sheet-modal');
+        if (fromDrawer) closeModal('workbench-drawer');
+        renderAll();
+        if (rt.prefs.viewMode === 'focus') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          const tid = rt.lastRenderedIds[idx];
+          const card = tid ? document.querySelector(`.q-card[data-id="${tid}"]`) : null;
+          if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.classList.add('pulse-hi'); setTimeout(() => card.classList.remove('pulse-hi'), 1100); }
+        }
+      };
+      if (fromDrawer || fromSheet) {
+        setTimeout(finishJump, 150);
+      } else {
+        finishJump();
       }
       return;
     }
@@ -6620,8 +6931,10 @@
       const found = ids.findIndex(qid => getItemDotStatus(qid) === 'todo');
       if (found < 0) { showToast('当前列表已全部完成！'); return; }
       closeModal('sheet-modal');
+      closeModal('workbench-drawer');
       if (rt.prefs.viewMode === 'focus') { rt.focusIdx[rt.tab] = found; renderAll(); }
       else {
+        rt.activeListIdx[rt.tab] = found;
         rt.listPage = Math.floor(found / rt.LIST_PAGE_SIZE); renderAll();
         const card = document.querySelector(`.q-card[data-id="${ids[found]}"]`);
         if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -6748,6 +7061,58 @@
       return;
     }
     if (act === 'print-wrongbook') { buildPrintWrongbook(); return; }
+    if (act === 'check-app-update') {
+      if (UQ.updater) {
+        const st = await UQ.updater.check({ silent: false, store, rt });
+        if (st.status === 'up_to_date') showToast('当前已是最新版本');
+        else if (st.status === 'available') showToast(`发现新版本 v${st.remoteVersion}`);
+        else if (st.status === 'unsupported') showToast('单文件网页请点「发布页」获取新版');
+        else if (st.status === 'error') showToast(st.errorMessage || '检查更新失败');
+      }
+      return;
+    }
+    if (act === 'start-app-update') {
+      if (UQ.updater) {
+        await UQ.updater.startUpdate({ store, rt, flushSave: flushSaveProgNow });
+      }
+      return;
+    }
+    if (act === 'install-ready-apk') {
+      if (UQ.updater) await UQ.updater.installReadyApk();
+      return;
+    }
+    if (act === 'cancel-app-update') {
+      if (UQ.updater) {
+        UQ.updater.cancelUpdate();
+        showToast('已取消更新下载');
+      }
+      return;
+    }
+    if (act === 'skip-app-update') {
+      if (UQ.updater) {
+        await UQ.updater.skipCurrentRemote(store, rt);
+        showToast('已跳过此版本提醒');
+      }
+      return;
+    }
+    if (act === 'open-update-perm') {
+      if (UQ.updater) UQ.updater.openPermissionSettings();
+      return;
+    }
+    if (act === 'open-release-page') {
+      if (UQ.updater) await UQ.updater.openReleasePage();
+      return;
+    }
+    if (act === 'export-full-backup') {
+      if (UQ.updater) {
+        await flushSaveProgNow();
+        const payload = await UQ.updater.buildFullBackupPayload(store, rt);
+        const dayStr = new Date().toISOString().slice(0, 10);
+        const ok = await downloadFile(`Serenty_FullBackup_${dayStr}.json`, JSON.stringify(payload, null, 2));
+        showToast(ok ? '已导出整机备份 JSON' : '已取消保存');
+      }
+      return;
+    }
     if (act === 'reset-all-progress') {
       if (!rt.course) return;
       openConfirmModal({
@@ -6976,24 +7341,64 @@
     window.addEventListener(ev, () => { if (rt.zenMode) pokeZenExitPill(); }, { passive: true });
   });
 
-  // Left-swipe inside #workbench-drawer closes it cleanly (does not conflict with Android edge back)
+  // Left-swipe inside any .drawer-left (#workbench-drawer & #bookshelf-modal) tracks finger & closes smoothly
   (function bindDrawerSwipe() {
-    const drawer = document.getElementById('workbench-drawer');
-    if (!drawer) return;
-    const box = drawer.querySelector('.modal-box');
-    if (!box) return;
-    let x0 = 0, y0 = 0, tracking = false;
-    box.addEventListener('touchstart', (e) => {
-      if (!drawer.classList.contains('open') || !e.touches || e.touches.length !== 1) return;
-      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; tracking = true;
-    }, { passive: true });
-    box.addEventListener('touchend', (e) => {
-      if (!tracking || !e.changedTouches || e.changedTouches.length !== 1) return;
-      tracking = false;
-      const dx = e.changedTouches[0].clientX - x0;
-      const dy = e.changedTouches[0].clientY - y0;
-      if (dx < -54 && Math.abs(dx) > Math.abs(dy) * 1.5) closeModal('workbench-drawer');
-    }, { passive: true });
+    document.querySelectorAll('.modal-mask.drawer-left').forEach(drawer => {
+      const box = drawer.querySelector('.modal-box');
+      if (!box) return;
+      let x0 = 0, y0 = 0, t0 = 0, lastDx = 0, tracking = false, lockedAxis = '';
+      const resetInline = () => {
+        box.style.transition = '';
+        box.style.transform = '';
+        drawer.style.background = '';
+      };
+      box.addEventListener('touchstart', (e) => {
+        if (!drawer.classList.contains('open') || !e.touches || e.touches.length !== 1) return;
+        const tgt = e.target;
+        if (tgt && tgt.closest && tgt.closest('input, textarea, select, [contenteditable="true"]')) return;
+        x0 = e.touches[0].clientX;
+        y0 = e.touches[0].clientY;
+        t0 = performance.now();
+        lastDx = 0;
+        lockedAxis = '';
+        tracking = true;
+      }, { passive: true });
+      box.addEventListener('touchmove', (e) => {
+        if (!tracking || !e.touches || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - x0;
+        const dy = e.touches[0].clientY - y0;
+        if (!lockedAxis) {
+          if (Math.hypot(dx, dy) < 10) return;
+          if (Math.abs(dy) >= Math.abs(dx) * 0.85) { tracking = false; return; }
+          lockedAxis = 'x';
+        }
+        if (dx < 0) {
+          lastDx = dx;
+          box.style.transition = 'none';
+          box.style.transform = `translate3d(${dx}px, 0, 0)`;
+          const ratio = Math.max(0.25, 1 - Math.abs(dx) / Math.max(200, box.offsetWidth || 320));
+          drawer.style.background = `rgba(18, 17, 15, ${(0.42 * ratio).toFixed(3)})`;
+        } else {
+          lastDx = 0;
+          box.style.transform = '';
+          drawer.style.background = '';
+        }
+      }, { passive: true });
+      const endSwipe = (e) => {
+        if (!tracking) return;
+        tracking = false;
+        const touch = e.changedTouches && e.changedTouches[0];
+        const dx = touch ? (touch.clientX - x0) : lastDx;
+        const dy = touch ? (touch.clientY - y0) : 0;
+        const dt = Math.max(1, performance.now() - t0);
+        const vx = dx / dt;
+        const shouldClose = lockedAxis !== 'y' && Math.abs(dx) > Math.abs(dy) * 1.15 && (dx < -54 || (dx < -28 && vx < -0.35));
+        resetInline();
+        if (shouldClose) closeModal(drawer.id);
+      };
+      box.addEventListener('touchend', endSwipe, { passive: true });
+      box.addEventListener('touchcancel', () => { tracking = false; resetInline(); }, { passive: true });
+    });
   })();
 
   // Track conquered fold open state across re-renders
@@ -7001,25 +7406,41 @@
     if (e.target && e.target.id === 'conquered-fold') rt.conqueredFoldOpen = !!e.target.open;
   }, true);
 
-  // Settings modal scroll-spy updates the sticky 3-segment anchor bar
+  // Settings modal scroll-spy updates the sticky 3-segment anchor bar without fighting click-jumps
   (function bindSettingsScrollSpy() {
     const body = document.getElementById('settings-body');
     if (!body) return;
     let spyRaf = 0;
+    const unlockSpy = () => { settingsSpyLockUntil = 0; };
+    body.addEventListener('wheel', unlockSpy, { passive: true });
+    body.addEventListener('touchstart', unlockSpy, { passive: true });
+    body.addEventListener('pointerdown', unlockSpy, { passive: true });
+    body.addEventListener('scrollend', unlockSpy, { passive: true });
     body.addEventListener('scroll', () => {
+      if (performance.now() < settingsSpyLockUntil) return;
       if (spyRaf) return;
       spyRaf = requestAnimationFrame(() => {
         spyRaf = 0;
+        if (performance.now() < settingsSpyLockUntil) return;
         const seg = document.getElementById('seg-settings-anchor');
         if (!seg) return;
-        const top = body.scrollTop + 76;
         const ids = ['set-sec-pref', 'set-sec-motion', 'set-sec-data'];
         let activeId = ids[0];
-        for (let i = 0; i < ids.length; i++) {
-          const sec = document.getElementById(ids[i]);
-          if (sec && sec.offsetTop <= top) activeId = ids[i];
+        if (body.scrollTop + body.clientHeight >= body.scrollHeight - 12) {
+          activeId = ids[ids.length - 1];
+        } else {
+          const bodyRect = body.getBoundingClientRect();
+          const anchorBar = body.querySelector('.settings-anchor-bar');
+          const threshold = (anchorBar ? anchorBar.offsetHeight : 48) + 14;
+          for (let i = 0; i < ids.length; i++) {
+            const sec = document.getElementById(ids[i]);
+            if (sec && (sec.getBoundingClientRect().top - bodyRect.top) <= threshold) activeId = ids[i];
+          }
         }
-        setSegActiveInPlace(seg, activeId, true);
+        if (seg.dataset.activeSec !== activeId) {
+          seg.dataset.activeSec = activeId;
+          setSegActiveInPlace(seg, activeId, true);
+        }
       });
     }, { passive: true });
   })();
@@ -7304,6 +7725,7 @@
     getSplashLayout: () => (UQ.particles && UQ.particles.getLastSplashLayout ? UQ.particles.getLastSplashLayout() : null),
     getBrandTearState: () => (portalBrandTear ? portalBrandTear.getState() : null),
     getAmbientState: () => (UQ.particles && UQ.particles.ambientBackdrop ? UQ.particles.ambientBackdrop.getState() : null),
+    getPaperBurnMetrics: () => (UQ.particles && UQ.particles.getPaperBurnMetrics ? UQ.particles.getPaperBurnMetrics() : null),
     syncAllSegThumbs,
     openCampusModal: (tab) => { enterSpace('campus', { tab }); },
     getCampusState: () => rt.campus,
@@ -7319,7 +7741,14 @@
     advanceTabRound,
     getTabRoundInfo,
     undoLastAnswer,
-    buildPrintWrongbook
+    buildPrintWrongbook,
+    getUpdaterState: () => (UQ.updater ? UQ.updater.getState() : null),
+    checkUpdates: (opts) => (UQ.updater ? UQ.updater.check(Object.assign({ store, rt }, opts || {})) : Promise.resolve(null)),
+    startAppUpdate: () => (UQ.updater ? UQ.updater.startUpdate({ store, rt, flushSave: flushSaveProgNow }) : Promise.resolve(null)),
+    cancelAppUpdate: () => (UQ.updater ? UQ.updater.cancelUpdate() : undefined),
+    skipAppUpdate: () => (UQ.updater ? UQ.updater.skipCurrentRemote(store, rt) : Promise.resolve()),
+    exportFullBackupPayload: () => (UQ.updater ? UQ.updater.buildFullBackupPayload(store, rt) : Promise.resolve(null)),
+    setUpdaterMock: (adapter) => (UQ.updater ? UQ.updater.setMockAdapter(adapter) : undefined)
   };
 
   // ===== Bootstrap (Supports single or multi embedded courses + pinned startup space) =====
@@ -7400,6 +7829,15 @@
     }
     await loadCampusCache();
     enterSpace(startSp, { introScatter: startSp === 'portal' });
+    if (UQ.updater) {
+      UQ.updater.subscribe(refreshUpdateUi);
+      UQ.updater.initInfo().then(() => {
+        syncUpdateBadges();
+        setTimeout(() => {
+          UQ.updater.check({ silent: true, store, rt }).catch(() => {});
+        }, 4500);
+      }).catch(() => {});
+    }
     if (isHrbustMode() && campus.isSupported()) {
       setTimeout(async () => {
         const ok = await ensureCampusSessionQuiet();

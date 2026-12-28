@@ -11,7 +11,7 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$projRoot = Split-Path -Parent $PSScriptRoot
+$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
 $css = [System.IO.File]::ReadAllText((Join-Path $projRoot 'src\styles\app.css'), $utf8NoBom)
 
 $courseIds = @('hvi-2026', 'ps-2026', 'em-2026')
@@ -27,6 +27,7 @@ $jsFiles = @(
   'src\core\merge.js',
   'src\core\bridge-adapters.js',
   'src\core\storage.js',
+  'src\core\updater.js',
   'src\core\campus.js',
   'src\core\engine.js',
   'src\core\particles.js',
@@ -41,10 +42,11 @@ $jsBundle = ($jsFiles | ForEach-Object {
 $faviconSvg = [System.IO.File]::ReadAllText((Join-Path $projRoot 'assets\icons\favicon-adaptive.svg'), $utf8NoBom).Trim()
 $faviconUri = 'data:image/svg+xml;charset=utf-8,' + [Uri]::EscapeDataString($faviconSvg)
 
-function Build-AppHtml([bool]$withPwa, [string]$editionMode = 'hrbust') {
+function Build-AppHtml([bool]$withPwa, [string]$editionMode = 'hrbust', [string]$pwaBuildHash = '') {
   $isGeneric = ($editionMode -eq 'generic')
   $embedJs = if ($isGeneric) { '[]' } else { $coursesArrayJs }
   $defaultCampusMode = if ($isGeneric) { 'generic' } else { 'hrbust' }
+  $pwaHashJs = if ($withPwa -and $pwaBuildHash) { "window.__PWA_BUILD_HASH__ = '$pwaBuildHash';" } else { '' }
   $pwaHead = ''
   $pwaSw = ''
   if ($withPwa) {
@@ -58,13 +60,19 @@ function Build-AppHtml([bool]$withPwa, [string]$editionMode = 'hrbust') {
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
   window.addEventListener('load', function() {
     navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function(reg) {
+      if (reg.waiting && navigator.serviceWorker.controller && window.UQ && window.UQ.updater) {
+        window.UQ.updater.notifyPwaWaiting(reg);
+      }
       reg.addEventListener('updatefound', function() {
         var nw = reg.installing;
         if (!nw) return;
         nw.addEventListener('statechange', function() {
           if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            if (window.UQ && window.UQ.updater && typeof window.UQ.updater.notifyPwaWaiting === 'function') {
+              window.UQ.updater.notifyPwaWaiting(reg);
+            }
             var t = document.getElementById('toast');
-            if (t) { t.textContent = '发现新版本，下次重开自动更新'; t.classList.add('show'); setTimeout(function(){ t.classList.remove('show'); }, 2800); }
+            if (t) { t.textContent = '发现新版本，可在「设置 → 应用更新」点击更新'; t.classList.add('show'); setTimeout(function(){ t.classList.remove('show'); }, 3200); }
           }
         });
       });
@@ -154,8 +162,8 @@ $css
   </div>
 </div>
 
-<!-- Twilight Horizon Theme Transition Veil (Pure GPU transform + opacity) -->
-<div id="serenty-twilight-veil" class="twilight-veil" aria-hidden="true"><i class="tw-zenith"></i><i class="tw-horizon"></i></div>
+<!-- Paper-Burn Theme Transition Overlay Canvas -->
+<canvas id="serenty-burn-canvas" class="burn-fx-canvas" aria-hidden="true"></canvas>
 
 <!-- Filter & Mode Modal (Layer 2) -->
 <div class="modal-mask sheet-bottom" id="filter-modal" role="dialog" aria-modal="true" aria-label="筛选与模式">
@@ -176,7 +184,7 @@ $css
 <div class="modal-mask drawer-left" id="bookshelf-modal" role="dialog" aria-modal="true" aria-label="课程书架">
   <div class="modal-box">
     <div class="modal-hd">
-      <div class="modal-title">Serenty 课程书架（严格隔离）</div>
+      <div class="modal-title">Serenty 课程书架</div>
       <button class="modal-close" data-close="bookshelf-modal" aria-label="关闭">✕</button>
     </div>
     <div class="modal-body" id="bookshelf-body"></div>
@@ -301,6 +309,17 @@ $css
   </div>
 </div>
 
+<!-- In-App Update Center Modal -->
+<div class="modal-mask" id="update-modal" role="dialog" aria-modal="true" aria-label="软件更新中心" style="z-index:168;">
+  <div class="modal-box" style="max-width:460px;">
+    <div class="modal-hd">
+      <div class="modal-title">Serenty 软件更新中心</div>
+      <button class="modal-close" data-close="update-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="update-modal-body"></div>
+  </div>
+</div>
+
 <!-- Keyboard Shortcuts Modal -->
 <div class="modal-mask" id="shortcut-modal" role="dialog" aria-modal="true" aria-label="快捷键速查表">
   <div class="modal-box">
@@ -376,8 +395,10 @@ $css
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.3.0';
+window.__APP_VERSION__ = '2.4.0';
+window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
+$pwaHashJs
 window.__EMBEDDED_COURSES__ = $embedJs;
 </script>
 <script>
@@ -461,8 +482,13 @@ $pwaIconsDir = Join-Path $pwaDir 'icons'
 if (Test-Path -LiteralPath $pwaDir) { Remove-Item -Recurse -Force $pwaDir }
 New-Item -ItemType Directory -Force $pwaIconsDir | Out-Null
 
-$pwaHtml = Build-AppHtml $true 'hrbust'
+$pwaHtmlPre = Build-AppHtml $true 'hrbust' ''
 $pwaIndexPath = Join-Path $pwaDir 'index.html'
+$shaObj = [System.Security.Cryptography.SHA256]::Create()
+$preBytes = $utf8NoBom.GetBytes($pwaHtmlPre)
+$hashHex = ([System.BitConverter]::ToString($shaObj.ComputeHash($preBytes)) -replace '-', '').Substring(0, 8).ToLowerInvariant()
+$shaObj.Dispose()
+$pwaHtml = Build-AppHtml $true 'hrbust' $hashHex
 [System.IO.File]::WriteAllText($pwaIndexPath, $pwaHtml, $utf8NoBom)
 
 $iconSrcDir = Join-Path $projRoot 'assets\icons'
@@ -515,7 +541,16 @@ $manifestJson = @'
 '@
 [System.IO.File]::WriteAllText((Join-Path $pwaDir 'manifest.webmanifest'), $manifestJson, $utf8NoBom)
 
-$hashHex = (Get-FileHash -LiteralPath $pwaIndexPath -Algorithm SHA256).Hash.Substring(0, 8).ToLowerInvariant()
+$pwaVerJson = @"
+{
+  "version": "2.4.0",
+  "buildHash": "$hashHex",
+  "publishedAt": "$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))",
+  "notes": "安卓固定正式签名 + Windows/Android/iPhone PWA 三端一键更新闭环 + 纸张燃烬日夜切换"
+}
+"@
+[System.IO.File]::WriteAllText((Join-Path $pwaDir 'pwa-version.json'), $pwaVerJson, $utf8NoBom)
+
 $swJs = @"
 const CACHE_NAME = 'serenty-pwa-v2-$hashHex';
 const PRECACHE_URLS = [
@@ -534,8 +569,14 @@ const PRECACHE_URLS = [
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS)).then(() => self.skipWaiting())
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS))
   );
+});
+
+self.addEventListener('message', (event) => {
+  if (event && event.data && event.data.type === 'SERENTY_SKIP_WAITING') {
+    self.skipWaiting();
+  }
 });
 
 self.addEventListener('activate', (event) => {
@@ -551,6 +592,10 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('/pwa-version.json')) {
+    event.respondWith(fetch(req, { cache: 'no-store' }));
+    return;
+  }
 
   if (req.mode === 'navigate') {
     event.respondWith(
@@ -584,6 +629,9 @@ self.addEventListener('fetch', (event) => {
 $headersTxt = @"
 /sw.js
   Cache-Control: no-cache
+/pwa-version.json
+  Cache-Control: no-cache
+  Content-Type: application/json; charset=utf-8
 /manifest.webmanifest
   Cache-Control: no-cache
   Content-Type: application/manifest+json; charset=utf-8
@@ -597,13 +645,11 @@ New-PosixZip $pwaDir $pwaZipLocal $null
 $srcZipLocal = Join-Path $distDir 'Serenty_三端源码与云端打包工程.zip'
 New-PosixZip $projRoot $srcZipLocal {
   param($rel)
-  if ($rel -match '^\.git/') { return $true }
-  if ($rel -match '^dist/release/') { return $true }
   if ($rel -match '^shots/') { return $true }
   if ($rel -match '^dist/[^/]+\.html$') { return $true }
   if ($rel -match '^dist/[^/]+\.zip$') { return $true }
   if ($rel -match 'target/|build/|\.gradle/') { return $true }
-  if ($rel -match '\.tmp$|\.log$') { return $true }
+  if ($rel -match '\.tmp$|\.log$|\.(jks|keystore)$') { return $true }
   return $false
 }
 

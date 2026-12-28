@@ -719,11 +719,56 @@
     const action = form ? resolveUrl(form.getAttribute('action') || res.finalUrl, res.finalUrl) : res.finalUrl;
     const method = form ? ((form.getAttribute('method') || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST') : 'POST';
     const hidden = [];
+    const extraInputs = [];
+    const submitButtons = [];
+    let queryAction = '';
+    let submitPair = null;
+
     if (form) {
       form.querySelectorAll('input[type="hidden"][name]').forEach(inp => {
         hidden.push([inp.getAttribute('name'), inp.getAttribute('value') || '']);
       });
+      form.querySelectorAll('input[type="radio"]:checked[name], input[type="checkbox"]:checked[name]').forEach(inp => {
+        extraInputs.push([inp.getAttribute('name'), inp.getAttribute('value') || 'on']);
+      });
+      form.querySelectorAll('input[type="text"][name], input:not([type])[name]').forEach(inp => {
+        const nm = inp.getAttribute('name') || '';
+        if (!nm || /pass|pwd/i.test(nm)) return;
+        extraInputs.push([nm, inp.getAttribute('value') || '']);
+      });
+      form.querySelectorAll('input[type="submit"], button[type="submit"], input[type="button"], button').forEach(btn => {
+        const bName = btn.getAttribute('name') || '';
+        const bVal = btn.getAttribute('value') !== null ? btn.getAttribute('value') : cleanText(btn.textContent);
+        const bType = (btn.getAttribute('type') || btn.tagName || '').toLowerCase();
+        const oc = btn.getAttribute('onclick') || '';
+        const actMatch = oc.match(/(?:action\s*=\s*['"]([^'"]+\.(?:jsdo|do)(?:\?[^'"]*)?)['"]|['"]([^'"]*(?:room|schedule|query)[^'"]*\.(?:jsdo|do)(?:\?[^'"]*)?)['"])/i);
+        const ocAction = actMatch ? resolveUrl(actMatch[1] || actMatch[2], res.finalUrl) : '';
+        if (/查询|搜索|检索|提交|search|query/i.test(bVal + ' ' + bName + ' ' + oc)) {
+          if (ocAction && !queryAction) queryAction = ocAction;
+          if (bName && !submitPair) submitPair = [bName, bVal || ''];
+        }
+        submitButtons.push({
+          type: bType.slice(0, 12),
+          name: bName.slice(0, 24),
+          label: cleanText(bVal).slice(0, 14),
+          hasOnclickAction: !!ocAction
+        });
+      });
     }
+
+    const iframes = [];
+    doc.querySelectorAll('iframe[src], frame[src]').forEach(fr => {
+      const src = fr.getAttribute('src') || '';
+      if (!src || /^javascript:/i.test(src.trim())) return;
+      const abs = resolveUrl(src, res.finalUrl);
+      try {
+        const u = new URL(abs);
+        if (u.host && u.host.toLowerCase() === ALLOWED_HOST) {
+          iframes.push({ url: abs, path: u.pathname });
+        }
+      } catch (e) {}
+    });
+
     const selects = [];
     (form || doc).querySelectorAll('select[name], select[id]').forEach(sel => {
       const name = sel.getAttribute('name') || sel.getAttribute('id') || '';
@@ -747,9 +792,14 @@
     return {
       sourceUrl: res.finalUrl,
       action,
+      queryAction,
       method,
       charset: res.charset || 'utf-8',
       hidden,
+      extraInputs,
+      submitPair,
+      submitButtons: submitButtons.slice(0, 8),
+      iframes: iframes.slice(0, 6),
       selects
     };
   }
@@ -790,65 +840,133 @@
 
   function parseRoomOccupancyDoc(doc) {
     const tables = Array.from(doc.querySelectorAll('table'));
+    const tableSummaries = [];
     let bestTable = null;
+    let bestMatrix = null;
     let bestHeaderRow = 0;
     let bestScore = -1;
+    let fallbackRawTable = null;
+    let fallbackRawScore = -1;
+
+    const roomKwRe = /教室|房间|场地|课室|编号|名称/;
+    const slotKwRe = /大节|节次|1-2|3-4|5-6|7-8|9-10|11-12|01-02|第一|第二|第三|第1|第2|第3|上午|下午|晚上|周一|星期一|周二|星期二/;
+    const periodRowRe = /1-2|3-4|5-6|7-8|9-10|11-12|01-02|第一大节|第二大节|第三大节|第1节|第2节|第1大节|上午|下午|晚上/;
+    const weekdayHeaderRe = /周一|周二|周三|周四|周五|周六|周日|星期一|星期二|星期三|星期四|星期五|星期六|星期日/;
+    const cnWeekShort = ['一', '二', '三', '四', '五', '六', '日'];
+
     for (let i = 0; i < tables.length; i++) {
       const t = tables[i];
-      // Skip pure query-filter tables that hold area/building/whichweek selects,
-      // but KEEP result tables that merely have a pagination <select> inside footer!
+      const matrix = expandTableMatrix(t);
       const selNames = Array.from(t.querySelectorAll('select')).map(s => ((s.getAttribute('name') || '') + ' ' + (s.getAttribute('id') || '')).toLowerCase()).join(' ');
-      if (/whichweek|room|build|area|campus|aid|bid|rid/.test(selNames)) continue;
-      const trs = Array.from(t.querySelectorAll('tr'));
-      if (trs.length < 2) continue;
-      // Check first 4 rows for header (supports colspan title row at row 0!)
-      const scanLimit = Math.min(4, trs.length);
+      const hasQuerySelect = /whichweek|room|build|area|campus|aid|bid|rid/.test(selNames);
+      const cls = (t.getAttribute('class') || '').trim().slice(0, 32);
+      const idAttr = (t.getAttribute('id') || '').trim().slice(0, 24);
+      const maxCols = matrix.reduce((m, row) => Math.max(m, (row || []).length), 0);
+
+      tableSummaries.push({
+        id: idAttr,
+        cls,
+        rows: matrix.length,
+        cols: maxCols,
+        hasSelect: hasQuerySelect,
+        headRows: matrix.slice(0, 2).map(row => (row || []).map(x => cleanText((x && x.text) || '').slice(0, 12)).slice(0, 10))
+      });
+
+      if (hasQuerySelect) continue;
+      if (matrix.length < 2) continue;
+
+      const isKnownListCls = /infolist_tab|datalist|roomtable|schedule/i.test(cls);
+      const rawScore = (isKnownListCls ? 100 : 0) + matrix.length * 2 + maxCols;
+      if (rawScore > fallbackRawScore) {
+        fallbackRawScore = rawScore;
+        fallbackRawTable = t;
+      }
+
+      const scanLimit = Math.min(4, matrix.length);
       for (let hr = 0; hr < scanLimit; hr++) {
-        const cellCount = trs[hr].querySelectorAll('th,td').length;
-        if (cellCount < 3) continue;
-        const hd = cleanText(trs[hr].textContent);
-        const hits = (hd.includes('教室') || hd.includes('房间') ? 2 : 0) +
-          (hd.includes('大节') || hd.includes('节次') || hd.includes('1-2') || hd.includes('3-4') || hd.includes('5-6') ? 3 : 0);
-        if (hits >= 2 && hits * 10 + trs.length > bestScore) {
-          bestScore = hits * 10 + trs.length;
+        const row = matrix[hr] || [];
+        if (row.length < 3) continue;
+        const hd = row.map(x => (x && x.text) || '').join(' ');
+        const prevHd = hr > 0 ? (matrix[hr - 1] || []).map(x => (x && x.text) || '').join(' ') : '';
+        const combinedHd = prevHd + ' ' + hd;
+        const hits = (roomKwRe.test(combinedHd) ? 2 : 0) +
+          (slotKwRe.test(hd) ? 3 : (slotKwRe.test(combinedHd) ? 2 : 0)) +
+          (isKnownListCls ? 2 : 0);
+        const totalScore = hits * 10 + matrix.length;
+        if (hits >= 2 && totalScore > bestScore) {
+          bestScore = totalScore;
           bestTable = t;
+          bestMatrix = matrix;
           bestHeaderRow = hr;
         }
       }
     }
+
     const rooms = [];
-    if (bestTable) {
-      const matrix = expandTableMatrix(bestTable);
-      const hdrRow = matrix[bestHeaderRow] || [];
-      const headerCells = hdrRow.map(x => (x && x.text) || '');
+    if (bestTable && bestMatrix) {
+      const hdrRow = bestMatrix[bestHeaderRow] || [];
+      const prevRow = bestHeaderRow > 0 ? (bestMatrix[bestHeaderRow - 1] || []) : [];
+      const headerCells = hdrRow.map((x, idx) => {
+        const t = cleanText((x && x.text) || '');
+        const p = cleanText((prevRow[idx] && prevRow[idx].text) || '');
+        if (!t) return p;
+        if (p && p !== t && /上午|下午|晚上/.test(p) && !/上午|下午|晚上/.test(t)) return `${p}${t}`;
+        return t;
+      });
       const hdrJoin = headerCells.join(' ');
-      const firstColIsPeriod = !hdrJoin.includes('1-2') && !hdrJoin.includes('3-4') && !hdrJoin.includes('第一大节') &&
-        matrix.slice(bestHeaderRow + 1, bestHeaderRow + 5).some(row => {
+      const weekdayColCount = headerCells.filter(h => weekdayHeaderRe.test(h)).length;
+      const firstColIsPeriod = !/1-2|3-4|01-02|第一大节|第1大节/.test(hdrJoin) &&
+        bestMatrix.slice(bestHeaderRow + 1, bestHeaderRow + 6).some(row => {
           const t0 = (row && row[0] && row[0].text) || '';
-          return /1-2|3-4|5-6|第一大节|第二大节|第1节/.test(t0);
+          return periodRowRe.test(t0);
         });
 
       const isSlotFree = (cell) => {
         if (!cell) return true;
-        const txt = cell.text || '';
+        const txt = cleanText(cell.text || '');
         return !cell.busyHint && (!txt || txt === '空' || txt === '空闲' || txt === '-' || txt === '无' || txt === '○');
       };
 
-      if (firstColIsPeriod && headerCells.length >= 3) {
-        // Case B: transposed matrix (rows = periods, cols = rooms)
-        const periodRows = matrix.slice(bestHeaderRow + 1).filter(row => {
+      if (firstColIsPeriod && weekdayColCount >= 5) {
+        // Case C: single-room weekly matrix (rows = periods, cols = Mon..Sun)
+        const periodRows = bestMatrix.slice(bestHeaderRow + 1).filter(row => {
           const p0 = (row && row[0] && row[0].text) || '';
-          return /节|上午|下午|晚上/.test(p0);
+          return /节|上午|下午|晚上|^[1-6一二三四五六]$/.test(p0.trim());
         });
+        const labelPrefix = cleanText((prevRow[0] && prevRow[0].text) || '');
         for (let c = 1; c < headerCells.length; c++) {
-          const rName = headerCells[c];
-          if (!rName || rName === '教室' || rName === '节次') continue;
+          const dayLbl = headerCells[c];
+          if (!weekdayHeaderRe.test(dayLbl)) continue;
           const slots = periodRows.slice(0, 6).map((row, rIdx) => {
             const cell = row[c] || { text: '', busyHint: false };
             const free = isSlotFree(cell);
             return {
               periodIdx: rIdx,
-              period: (row[0] && row[0].text) || PERIOD_SLOTS[rIdx]?.label || `第${rIdx + 1}节`,
+              period: (row[0] && row[0].text) || (PERIOD_SLOTS[rIdx] && PERIOD_SLOTS[rIdx].label) || `第${rIdx + 1}节`,
+              free,
+              detail: free ? '空闲' : (cell.text || '占用')
+            };
+          });
+          if (slots.length > 0) {
+            const name = labelPrefix && labelPrefix !== '节次' && labelPrefix !== '时间' ? `${labelPrefix} · ${dayLbl}` : dayLbl;
+            rooms.push({ name, slots, allFree: slots.every(s => s.free), isWeeklyDay: true });
+          }
+        }
+      } else if (firstColIsPeriod && headerCells.length >= 3) {
+        // Case B: transposed matrix (rows = periods, cols = rooms)
+        const periodRows = bestMatrix.slice(bestHeaderRow + 1).filter(row => {
+          const p0 = (row && row[0] && row[0].text) || '';
+          return /节|上午|下午|晚上|^[1-6一二三四五六]$/.test(p0.trim());
+        });
+        for (let c = 1; c < headerCells.length; c++) {
+          const rName = headerCells[c];
+          if (!rName || rName === '教室' || rName === '节次' || cnWeekShort.includes(rName)) continue;
+          const slots = periodRows.slice(0, 6).map((row, rIdx) => {
+            const cell = row[c] || { text: '', busyHint: false };
+            const free = isSlotFree(cell);
+            return {
+              periodIdx: rIdx,
+              period: (row[0] && row[0].text) || (PERIOD_SLOTS[rIdx] && PERIOD_SLOTS[rIdx].label) || `第${rIdx + 1}节`,
               free,
               detail: free ? '空闲' : (cell.text || '占用')
             };
@@ -857,8 +975,8 @@
         }
       } else {
         // Case A: rows = rooms, cols = periods
-        for (let r = bestHeaderRow + 1; r < matrix.length; r++) {
-          const row = matrix[r];
+        for (let r = bestHeaderRow + 1; r < bestMatrix.length; r++) {
+          const row = bestMatrix[r];
           if (!row || row.length < 3) continue;
           const rName = (row[0] && row[0].text) || '';
           if (!rName || rName === '教室' || rName === '房间号' || /共\s*\d+\s*条|上一页|下一页/.test(rName)) continue;
@@ -868,7 +986,7 @@
             const free = isSlotFree(cell);
             slots.push({
               periodIdx: c - 1,
-              period: headerCells[c] || PERIOD_SLOTS[c - 1]?.label || `第${c}节`,
+              period: headerCells[c] || (PERIOD_SLOTS[c - 1] && PERIOD_SLOTS[c - 1].label) || `第${c}节`,
               free,
               detail: free ? '空闲' : (cell.text || '占用')
             });
@@ -879,16 +997,28 @@
         }
       }
     }
+
+    const rawTarget = bestTable || fallbackRawTable;
     return {
       rooms,
-      rawTableHtml: sanitizeRawTableHtml(bestTable),
+      rawTableHtml: sanitizeRawTableHtml(rawTarget),
       diagMeta: {
         tableCount: tables.length,
         matchedHeaderRow: bestTable ? bestHeaderRow : -1,
-        headers: bestTable ? (expandTableMatrix(bestTable)[bestHeaderRow] || []).map(x => (x && x.text) || '').slice(0, 10) : [],
-        firstRowSample: bestTable ? (expandTableMatrix(bestTable)[bestHeaderRow + 1] || []).map(x => ((x && x.text) || '').slice(0, 6)).slice(0, 8) : []
+        headers: bestTable ? (bestMatrix[bestHeaderRow] || []).map(x => (x && x.text) || '').slice(0, 10) : [],
+        firstRowSample: bestTable ? (bestMatrix[bestHeaderRow + 1] || []).map(x => ((x && x.text) || '').slice(0, 6)).slice(0, 8) : [],
+        tableSummaries: tableSummaries.slice(0, 6)
       }
     };
+  }
+
+  function safeUrlPath(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || ''), BASE_URL);
+      return u.pathname;
+    } catch (e) {
+      return '';
+    }
   }
 
   function buildRoomDiagnosticSummary(res, formMeta) {
@@ -908,16 +1038,21 @@
       matchedHeaderRow: d.matchedHeaderRow !== undefined ? d.matchedHeaderRow : -1,
       headers: d.headers || [],
       firstRowCols: (d.firstRowSample || []).length,
+      tableSummaries: d.tableSummaries || [],
       formMethod: formMeta ? formMeta.method : '',
+      formActionPath: formMeta ? safeUrlPath(formMeta.action) : '',
+      finalUrlPath: res ? safeUrlPath(res.finalUrl || (formMeta && formMeta.sourceUrl)) : '',
+      hiddenNames: ((formMeta && formMeta.hidden) || []).map(p => String(p[0] || '')).slice(0, 12),
+      submitButtons: (formMeta && formMeta.submitButtons) || [],
+      iframes: ((formMeta && formMeta.iframes) || []).map(f => f.path).slice(0, 6),
       fields: safeFields
     }, null, 2);
   }
 
   function sanitizeRoomParamValue(sel, rawVal) {
     const v = String(rawVal !== undefined && rawVal !== null ? rawVal : '');
-    const opt = (sel.options || []).find(o => String(o.value) === v);
-    const lbl = opt ? String(opt.label || '') : v;
-    if (/^[-—\s]*请选择[-—\s]*$/.test(v) || /^[-—\s]*请选择[-—\s]*$/.test(lbl)) {
+    // Preserve server-native option values (e.g. "-1", "0", ""); only scrub literal Chinese placeholder values
+    if (/^[-—\s]*请选择[-—\s]*$/.test(v)) {
       return '';
     }
     return v;
@@ -1005,41 +1140,90 @@
 
   async function queryRoomsLive(formMeta, selectedValues, opts) {
     const pairs = (formMeta.hidden || []).slice();
+    (formMeta.extraInputs || []).forEach(p => {
+      if (p && p[0]) pairs.push([p[0], p[1]]);
+    });
     (formMeta.selects || []).forEach(s => {
       const raw = (selectedValues && selectedValues[s.name] !== undefined) ? selectedValues[s.name] : s.value;
       pairs.push([s.name, sanitizeRoomParamValue(s, raw)]);
     });
-
-    let targetUrl = formMeta.action || formMeta.sourceUrl;
-    let method = formMeta.method || 'POST';
-    let form = pairs;
-    if (method === 'GET') {
-      const qs = pairs.concat([['_t', String(Date.now())]]).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
-      targetUrl = targetUrl + (targetUrl.includes('?') ? '&' : '?') + qs;
-      form = null;
-    } else {
-      // Cache-buster goes in URL query ONLY — never pollute POST ActionForm body with _t!
-      targetUrl = withCacheBuster(targetUrl);
+    if (formMeta.submitPair && formMeta.submitPair[0]) {
+      pairs.push([formMeta.submitPair[0], formMeta.submitPair[1]]);
     }
 
-    const reqObj = {
-      method,
-      url: targetUrl,
-      form,
-      formCharset: formMeta.charset || 'utf-8',
-      referer: formMeta.sourceUrl,
-      noCache: true
+    const doSubmit = async (rawAction) => {
+      let targetUrl = rawAction || formMeta.sourceUrl;
+      const method = formMeta.method || 'POST';
+      let form = pairs;
+      if (method === 'GET') {
+        const qs = pairs.concat([['_t', String(Date.now())]]).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+        targetUrl = targetUrl + (targetUrl.includes('?') ? '&' : '?') + qs;
+        form = null;
+      } else {
+        targetUrl = withCacheBuster(targetUrl);
+      }
+      const reqObj = {
+        method,
+        url: targetUrl,
+        form,
+        formCharset: formMeta.charset || 'utf-8',
+        referer: formMeta.sourceUrl,
+        noCache: true
+      };
+      if (opts && opts.reqId) reqObj.reqId = opts.reqId;
+      return await requestHtml(reqObj);
     };
-    if (opts && opts.reqId) reqObj.reqId = opts.reqId;
-    const res = await requestHtml(reqObj);
+
+    let res = await doSubmit(formMeta.action || formMeta.sourceUrl);
     if (res.loginRequired) return { ok: false, loginRequired: true };
-    const parsed = parseRoomOccupancyDoc(res.doc);
-    const nextMeta = extractFormMeta(res);
+    let parsed = parseRoomOccupancyDoc(res.doc);
+    let nextMeta = extractFormMeta(res);
+
+    // Follow same-host result iframe automatically if initial response embeds results inside an iframe
+    if (parsed.rooms.length === 0) {
+      const iframeList = (nextMeta.iframes && nextMeta.iframes.length > 0) ? nextMeta.iframes : (formMeta.iframes || []);
+      const hitFrame = iframeList.find(f => /room|schedule|jsdo/i.test(f.path || ''));
+      if (hitFrame && hitFrame.url) {
+        try {
+          const frRes = await requestHtml({
+            method: 'GET',
+            url: withCacheBuster(hitFrame.url),
+            referer: res.finalUrl || formMeta.sourceUrl,
+            noCache: true
+          });
+          if (!frRes.loginRequired) {
+            const frParsed = parseRoomOccupancyDoc(frRes.doc);
+            if (frParsed.rooms.length > 0 || (frParsed.rawTableHtml && !parsed.rawTableHtml)) {
+              res = frRes;
+              parsed = frParsed;
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    // Retry once against button onclick queryAction if primary form action yielded 0 rooms
+    if (parsed.rooms.length === 0 && formMeta.queryAction && formMeta.queryAction !== formMeta.action) {
+      try {
+        const retryRes = await doSubmit(formMeta.queryAction);
+        if (!retryRes.loginRequired) {
+          const retryParsed = parseRoomOccupancyDoc(retryRes.doc);
+          if (retryParsed.rooms.length > 0 || (retryParsed.rawTableHtml && !parsed.rawTableHtml)) {
+            res = retryRes;
+            parsed = retryParsed;
+            const rm = extractFormMeta(retryRes);
+            if (rm.selects.length > 0) nextMeta = rm;
+          }
+        }
+      } catch (e) {}
+    }
+
     return {
       ok: true,
       status: res.status,
       byteLen: (res.html || '').length,
       charset: res.charset || '',
+      finalUrl: res.finalUrl || formMeta.sourceUrl,
       fetchedAt: Date.now(),
       elapsedMs: res.elapsedMs,
       rooms: parsed.rooms,

@@ -24,7 +24,9 @@
         canPickNativeFile: true,
         canSaveNativeFile: true,
         canChooseDataDir: true,
-        canCampusProxy: true
+        canCampusProxy: true,
+        canNativeUpdate: true,
+        canOpenExternalUrl: true
       },
       async init() {
         const info = await invoke('get_storage_info');
@@ -99,6 +101,23 @@
       },
       async campusVaultClear() {
         await invoke('campus_vault_clear');
+      },
+      async updateGetInfo() {
+        return await invoke('update_get_info');
+      },
+      async updateCheck(manifestUrl) {
+        const raw = await invoke('update_check', { manifestUrl: manifestUrl || null });
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      },
+      async updateDownloadAndInstall(req) {
+        return await invoke('update_download_and_install', { req });
+      },
+      updateCancel() {
+        return invoke('update_cancel').catch(() => false);
+      },
+      async openExternalUrl(url) {
+        await invoke('open_external_url', { url: String(url || '') });
+        return true;
       }
     };
   }
@@ -140,7 +159,9 @@
         canPickNativeFile: typeof native.pickJsonFile === 'function',
         canSaveNativeFile: typeof native.saveTextFile === 'function',
         canChooseDataDir: false,
-        canCampusProxy: typeof native.campusHttp === 'function'
+        canCampusProxy: typeof native.campusHttp === 'function',
+        canNativeUpdate: typeof native.updateGetInfo === 'function' && typeof native.updateCheck === 'function',
+        canOpenExternalUrl: typeof native.openExternalUrl === 'function'
       },
       async init() {
         let dataDir = '';
@@ -228,9 +249,50 @@
       },
       async campusVaultClear() {
         await callAsync((reqId) => native.campusVaultClear(reqId));
+      },
+      async updateGetInfo() {
+        if (typeof native.updateGetInfo !== 'function') return null;
+        const raw = native.updateGetInfo();
+        return raw ? JSON.parse(String(raw)) : null;
+      },
+      async updateCheck(manifestUrl) {
+        const raw = await callAsync((reqId) => native.updateCheck(reqId, String(manifestUrl || '')));
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      },
+      async updateDownloadAndInstall(req) {
+        const raw = await callAsync((reqId) => native.updateDownloadAndInstall(reqId, JSON.stringify(req || {})));
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      },
+      async updateInstallReady() {
+        const raw = await callAsync((reqId) => native.updateInstallReady(reqId));
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      },
+      updateCancel() {
+        if (typeof native.updateCancel === 'function') {
+          try { native.updateCancel(); } catch (e) {}
+        }
+      },
+      openInstallPermissionSettings() {
+        if (typeof native.openInstallPermissionSettings === 'function') {
+          try { native.openInstallPermissionSettings(); } catch (e) {}
+        }
+      },
+      async openExternalUrl(url) {
+        if (typeof native.openExternalUrl === 'function') {
+          try { return !!native.openExternalUrl(String(url || '')); } catch (e) { return false; }
+        }
+        return false;
       }
     };
   }
+
+  global.__SERENTY_UPDATE_PROGRESS__ = function (payload) {
+    try {
+      if (global.UQ && global.UQ.updater && typeof global.UQ.updater.handleNativeProgress === 'function') {
+        global.UQ.updater.handleNativeProgress(payload);
+      }
+    } catch (e) {}
+  };
 
   // Register only when running inside a native shell; Web / PWA keeps zero overhead
   if (!global.__QUIZ_BRIDGE__) {

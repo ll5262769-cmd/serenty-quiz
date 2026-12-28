@@ -215,6 +215,9 @@ body.modal-open { overflow: hidden; width: 100%; }
   pointer-events: none;
   display: block;
   opacity: 1;
+  transform: translate3d(0, 0, 0);
+  will-change: transform;
+  contain: strict;
   transition: opacity 260ms var(--ease-apple);
 }
 #serenty-ambient-hud {
@@ -514,63 +517,23 @@ html[data-theme="dark"] #study-toolbar {
 .tb-pin-btn { display: none; }
 @media (min-width: 1024px) { .tb-pin-btn { display: inline-flex; } }
 
-/* ===== Twilight Horizon Theme Transition Veil (Pure GPU transform + opacity) ===== */
-.twilight-veil {
-  position: fixed;
-  inset: 0;
-  z-index: 185;
-  pointer-events: none;
-  opacity: 0;
-  overflow: hidden;
-  contain: strict;
+/* ===== Theme Switch Micro-Motion (Optical Iris View Transition + Graceful Fallback) ===== */
+.theme-icon-morph .ic {
+  animation: themeIconMorph 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
-.twilight-veil i {
-  position: absolute;
-  left: -10%;
-  width: 120%;
-  pointer-events: none;
-  will-change: transform, opacity;
+@keyframes themeIconMorph {
+  0% { transform: scale(0.72) rotate(-52deg); opacity: 0.45; }
+  58% { transform: scale(1.10) rotate(8deg); opacity: 1; }
+  100% { transform: scale(1) rotate(0deg); opacity: 1; }
 }
-.twilight-veil .tw-zenith { top: 0; height: 64%; opacity: 0; }
-.twilight-veil .tw-horizon { bottom: -18%; height: 68%; opacity: 0; transform: translate3d(0, 52%, 0); }
-.twilight-veil.is-sunset .tw-zenith {
-  background: linear-gradient(180deg, rgba(146, 78, 102, 0.34) 0%, rgba(44, 30, 34, 0.24) 60%, transparent 100%);
-  animation: twZenithSunset 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-.twilight-veil.is-sunset .tw-horizon {
-  background: radial-gradient(ellipse 68% 48% at 50% 62%, rgba(217, 119, 87, 0.56) 0%, rgba(234, 174, 108, 0.28) 44%, transparent 78%);
-  animation: twHorizonSunset 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-.twilight-veil.is-sunrise .tw-zenith {
-  background: linear-gradient(180deg, rgba(63, 98, 134, 0.34) 0%, rgba(92, 128, 162, 0.18) 60%, transparent 100%);
-  animation: twZenithSunrise 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-.twilight-veil.is-sunrise .tw-horizon {
-  background: radial-gradient(ellipse 68% 48% at 50% 62%, rgba(242, 206, 138, 0.58) 0%, rgba(245, 240, 224, 0.30) 46%, transparent 78%);
-  animation: twHorizonSunrise 600ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
-}
-.twilight-veil.is-sunset, .twilight-veil.is-sunrise { opacity: 1; }
-@keyframes twZenithSunset {
-  0% { opacity: 0; transform: translate3d(0, -14%, 0); }
-  36% { opacity: 1; transform: translate3d(0, 0, 0); }
-  100% { opacity: 0; transform: translate3d(0, 6%, 0); }
-}
-@keyframes twHorizonSunset {
-  0% { opacity: 0; transform: translate3d(0, 56%, 0); }
-  32% { opacity: 1; transform: translate3d(0, -6%, 0); }
-  66% { opacity: 0.72; transform: translate3d(0, 8%, 0); }
-  100% { opacity: 0; transform: translate3d(0, 48%, 0); }
-}
-@keyframes twZenithSunrise {
-  0% { opacity: 0; transform: translate3d(0, -10%, 0); }
-  32% { opacity: 0.95; transform: translate3d(0, 0, 0); }
-  100% { opacity: 0; transform: translate3d(0, -16%, 0); }
-}
-@keyframes twHorizonSunrise {
-  0% { opacity: 0; transform: translate3d(0, 54%, 0); }
-  34% { opacity: 1; transform: translate3d(0, -12%, 0); }
-  70% { opacity: 0.65; transform: translate3d(0, -24%, 0); }
-  100% { opacity: 0; transform: translate3d(0, -40%, 0); }
+html.is-theme-morph body,
+html.is-theme-morph .topbar,
+html.is-theme-morph .q-card,
+html.is-theme-morph .wb-card,
+html.is-theme-morph .modal-box,
+html.is-theme-morph .door-card,
+html.is-theme-morph .campus-topbar {
+  transition: background-color 340ms cubic-bezier(0.22, 1, 0.36, 1), color 340ms cubic-bezier(0.22, 1, 0.36, 1), border-color 340ms cubic-bezier(0.22, 1, 0.36, 1) !important;
 }
 
 /* ===== Layout Shell (Responsive Mobile / Maximized Wide-Screen Workbench) ===== */
@@ -1003,12 +966,12 @@ html[data-theme="dark"] .tier-seg::before {
   background: var(--accent); color: #FFFFFF;
   box-shadow: 0 1px 4px rgba(201, 100, 66, 0.24);
 }
-.tier-seg.has-thumb button.on {
+.tier-seg.thumb-ready button.on {
   background: transparent;
   box-shadow: none;
   color: #FFFFFF;
 }
-html[data-theme="dark"] .tier-seg.has-thumb button.on { background: transparent; color: #FFFFFF; }
+html[data-theme="dark"] .tier-seg.thumb-ready button.on { background: transparent; color: #FFFFFF; }
 
 .exp-body { padding: 14px 16px; font-size: var(--exp-fs); line-height: 1.72; color: var(--ink); }
 .exp-body strong { color: var(--ink); font-weight: 700; }
@@ -1041,7 +1004,7 @@ html[data-theme="dark"] .tier-seg.has-thumb button.on { background: transparent;
   background: var(--card); border: 1px solid var(--line);
 }
 
-/* Copper Wrong-Count Flame Badge (GPU transform + opacity only) */
+/* Copper Wrong-Count Flame Badge (3-layer living combustion, GPU transform + opacity only) */
 .wrong-flame-badge {
   display: inline-flex; align-items: center; gap: 2px;
   height: 18px; padding: 0 6px; border-radius: 999px;
@@ -1052,30 +1015,71 @@ html[data-theme="dark"] .tier-seg.has-thumb button.on { background: transparent;
   position: relative; overflow: visible;
   transform-origin: center bottom;
 }
-.wrong-flame-badge .wf-svg { width: 12px; height: 14px; display: block; transform-origin: center bottom; }
-.wrong-flame-badge[data-tier="2"] .wf-svg { animation: flameFlicker 1.9s ease-in-out infinite; }
-.wrong-flame-badge[data-tier="3"] { background: rgba(201, 100, 66, 0.18); border-color: rgba(201, 100, 66, 0.44); box-shadow: 0 0 8px rgba(201, 100, 66, 0.22); }
-.wrong-flame-badge[data-tier="3"] .wf-svg { transform: scale(1.12); animation: flameFlickerStrong 1.25s ease-in-out infinite; }
-.wrong-flame-badge[data-tier="4"] { background: rgba(196, 69, 54, 0.20); border-color: rgba(196, 69, 54, 0.56); color: var(--red); box-shadow: 0 0 11px rgba(217, 119, 87, 0.36); }
-.wrong-flame-badge[data-tier="4"] .wf-svg { transform: scale(1.22); animation: flameFlickerHot 0.9s ease-in-out infinite; }
+.wrong-flame-badge .wf-svg { width: 12px; height: 14px; display: block; overflow: visible; }
+.wrong-flame-badge .wf-outer { transform-box: fill-box; transform-origin: 50% 92%; }
+.wrong-flame-badge .wf-core { transform-box: fill-box; transform-origin: 50% 92%; }
+.wrong-flame-badge .wf-spark { transform-box: fill-box; transform-origin: center center; opacity: 0; }
+.wrong-flame-badge[data-tier="1"] .wf-outer { animation: flameBurnSoft 2.0s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="1"] .wf-core { animation: flameCorePulse 1.6s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="2"] { background: rgba(201, 100, 66, 0.15); border-color: rgba(201, 100, 66, 0.36); }
+.wrong-flame-badge[data-tier="2"] .wf-outer { animation: flameBurnMid 1.35s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="2"] .wf-core { animation: flameCorePulse 1.1s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="2"] .wf-spark { animation: flameSparkRise 2.3s ease-out infinite; }
+.wrong-flame-badge[data-tier="3"] { background: rgba(201, 100, 66, 0.19); border-color: rgba(201, 100, 66, 0.46); animation: flameGlowBreath 1.8s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="3"] .wf-outer { animation: flameBurnStrong 1.0s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="3"] .wf-core { animation: flameCorePulse 0.9s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="3"] .wf-spark { animation: flameSparkRise 1.65s ease-out infinite; }
+.wrong-flame-badge[data-tier="4"] { background: rgba(196, 69, 54, 0.21); border-color: rgba(196, 69, 54, 0.56); color: var(--red); animation: flameGlowHot 1.25s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="4"] .wf-outer { animation: flameBurnHot 0.78s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="4"] .wf-core { animation: flameCorePulse 0.72s ease-in-out infinite; }
+.wrong-flame-badge[data-tier="4"] .wf-spark { animation: flameSparkRise 1.2s ease-out infinite; }
 .wrong-flame-badge.is-extinguishing { animation: flameExtinguish 480ms ease-out forwards; }
-@keyframes flameFlicker {
-  0%, 100% { transform: scale(1) rotate(0deg); opacity: 0.9; }
-  50% { transform: scale(1.06, 1.12) rotate(-3deg); opacity: 1; }
+@keyframes flameBurnSoft {
+  0%, 100% { transform: scale(1, 1) rotate(-1.5deg); opacity: 0.92; }
+  45% { transform: scale(1.04, 1.08) rotate(2deg); opacity: 1; }
+  75% { transform: scale(0.98, 1.03) rotate(-1deg); opacity: 0.95; }
 }
-@keyframes flameFlickerStrong {
-  0%, 100% { transform: scale(1.10, 1.08) rotate(-2deg); opacity: 0.92; }
-  50% { transform: scale(1.16, 1.24) rotate(3deg); opacity: 1; }
+@keyframes flameBurnMid {
+  0%, 100% { transform: scale(1.02, 1.0) rotate(-3deg); opacity: 0.92; }
+  33% { transform: scale(1.07, 1.13) rotate(3.5deg); opacity: 1; }
+  68% { transform: scale(0.99, 1.06) rotate(-2deg); opacity: 0.95; }
 }
-@keyframes flameFlickerHot {
-  0%, 100% { transform: scale(1.18, 1.14) rotate(-4deg); opacity: 0.92; }
-  35% { transform: scale(1.24, 1.32) rotate(3deg); opacity: 1; }
-  70% { transform: scale(1.20, 1.22) rotate(-2deg); opacity: 0.95; }
+@keyframes flameBurnStrong {
+  0%, 100% { transform: scale(1.08, 1.06) rotate(-4deg); opacity: 0.93; }
+  30% { transform: scale(1.16, 1.22) rotate(4deg); opacity: 1; }
+  62% { transform: scale(1.04, 1.14) rotate(-3deg); opacity: 0.96; }
+}
+@keyframes flameBurnHot {
+  0%, 100% { transform: scale(1.14, 1.12) rotate(-5deg); opacity: 0.93; }
+  28% { transform: scale(1.24, 1.30) rotate(4.5deg); opacity: 1; }
+  58% { transform: scale(1.10, 1.18) rotate(-3.5deg); opacity: 0.97; }
+  82% { transform: scale(1.20, 1.26) rotate(2.5deg); opacity: 1; }
+}
+@keyframes flameCorePulse {
+  0%, 100% { transform: scale(0.92, 0.90); opacity: 0.72; }
+  50% { transform: scale(1.08, 1.16); opacity: 1; }
+}
+@keyframes flameSparkRise {
+  0% { transform: translate3d(0, 2px, 0) scale(0.5); opacity: 0; }
+  18% { opacity: 0.95; }
+  65% { transform: translate3d(2px, -5px, 0) scale(0.85); opacity: 0.55; }
+  100% { transform: translate3d(-1px, -10px, 0) scale(0.2); opacity: 0; }
+}
+@keyframes flameGlowBreath {
+  0%, 100% { box-shadow: 0 0 4px rgba(201, 100, 66, 0.16); }
+  50% { box-shadow: 0 0 10px rgba(201, 100, 66, 0.34); }
+}
+@keyframes flameGlowHot {
+  0%, 100% { box-shadow: 0 0 6px rgba(217, 119, 87, 0.24); }
+  50% { box-shadow: 0 0 14px rgba(217, 119, 87, 0.48); }
 }
 @keyframes flameExtinguish {
   0% { opacity: 1; transform: scale(1.15); }
   50% { opacity: 0.55; transform: translate3d(0, -6px, 0) scale(0.9); }
   100% { opacity: 0; transform: translate3d(0, -14px, 0) scale(0.6); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wrong-flame-badge, .wrong-flame-badge .wf-outer, .wrong-flame-badge .wf-core, .wrong-flame-badge .wf-spark { animation: none !important; }
 }
 
 /* 3-part Teach Cards (Calm editorial blocks) */
@@ -1252,7 +1256,14 @@ html[data-theme="dark"] .s-dot.lv-bad3 { background: #DE7860; border-color: #F09
   border-left: 6px solid transparent;
   border-top-right-radius: 6px;
 }
-.s-dot.cur { box-shadow: 0 0 0 2px var(--accent); border-color: var(--accent); font-weight: 800; color: var(--accent); }
+.s-dot:active { transform: scale(0.93); border-color: var(--accent); }
+.s-dot.cur {
+  border-width: 2px;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(201, 100, 66, 0.24);
+  font-weight: 800;
+  color: var(--accent);
+}
 .s-dot.ok.cur, .s-dot.lv-ok2.cur, .s-dot.lv-ok3.cur, .s-dot.bad.cur, .s-dot.lv-bad2.cur, .s-dot.lv-bad3.cur { color: #FFFFFF; }
 html[data-theme="dark"] .s-dot.lv-ok3.cur { color: #10241D; }
 html[data-theme="dark"] .s-dot.lv-bad3.cur { color: #24100C; }
@@ -1586,6 +1597,12 @@ html[data-theme="dark"] .s-dot.lv-bad3.cur { color: #24100C; }
   background: var(--amber-soft); border: 1px solid var(--amber-line);
   color: var(--amber); font-size: 11.5px; font-weight: 700;
   white-space: nowrap; flex-shrink: 0;
+}
+.egg-trophy-btn .egg-mult {
+  font-variant-numeric: tabular-nums;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  margin-left: 1px;
 }
 .toggle-btn {
   width: 48px; height: 26px; border-radius: 999px; flex-shrink: 0;
@@ -2192,9 +2209,37 @@ body[data-space="campus"] .zen-exit-btn { display: none !important; }
 body[data-space="study"] #portal-view,
 body[data-space="study"] #campus-view { display: none !important; }
 
-/* View Transitions radial theme reveal (locked layering + zero mid-transition tint bugs) */
-::view-transition-old(root) { animation: none; mix-blend-mode: normal; z-index: 1; }
-::view-transition-new(root) { animation: none; mix-blend-mode: normal; z-index: 9999; }
+/* Paper-Burn Dual-Layer View Transitions (GPU evenodd organic contour + live ember canvas) */
+.burn-fx-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 99990;
+  display: none;
+  contain: strict;
+}
+.burn-fx-canvas.is-active { display: block; }
+.burn-fx-canvas.is-vt-layer { view-transition-name: serenty-burn-fx; }
+::view-transition-group(root) { z-index: 1; animation: none; }
+::view-transition-old(root) {
+  z-index: 2;
+  animation: none;
+  mix-blend-mode: normal;
+  clip-path: var(--burn-clip, none);
+}
+::view-transition-new(root) { z-index: 1; animation: none; mix-blend-mode: normal; }
+::view-transition-group(serenty-burn-fx) { z-index: 10; animation: none; }
+::view-transition-old(serenty-burn-fx) { display: none; }
+::view-transition-new(serenty-burn-fx) { z-index: 10; animation: none; mix-blend-mode: normal; }
+::view-transition,
+::view-transition-group(*),
+::view-transition-image-pair(*),
+::view-transition-old(*),
+::view-transition-new(*) {
+  pointer-events: none;
+}
 html.is-theme-switching *,
 html.is-theme-switching *::before,
 html.is-theme-switching *::after {
@@ -3116,6 +3161,126 @@ html[data-typing-trail="off"] .typing-trail-layer { display: none !important; }
   .campus-nav-tab:hover { color: var(--ink); }
 }
 
+/* v2.4.0 Update Center Card & Badge */
+.upd-card {
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: var(--surface2);
+  border: 1px solid var(--card-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.upd-card.has-new {
+  border-color: var(--accent-line);
+  background: linear-gradient(180deg, var(--accent-soft) 0%, var(--surface2) 72%);
+}
+.upd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.upd-ver-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 700;
+}
+.upd-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-line);
+  color: var(--accent);
+}
+.upd-pill.is-ok {
+  background: rgba(52, 132, 98, 0.12);
+  border-color: rgba(52, 132, 98, 0.30);
+  color: var(--green);
+}
+.upd-pill.is-warn {
+  background: var(--amber-soft);
+  border-color: var(--amber-line);
+  color: var(--amber);
+}
+.upd-notes {
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--ink2);
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow-y: auto;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+}
+.upd-warn {
+  font-size: 12px;
+  line-height: 1.5;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--amber-soft);
+  border: 1px solid var(--amber-line);
+  color: var(--amber);
+}
+.upd-err {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--red, #C04A3A);
+}
+.upd-prog-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.upd-prog-bar {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--line);
+  overflow: hidden;
+}
+.upd-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 160ms linear;
+}
+.upd-prog-txt {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--ink2);
+  font-variant-numeric: tabular-nums;
+}
+.upd-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.upd-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--surface);
+  pointer-events: none;
+}
+[data-open="settings-modal"],
+#portal-update-btn {
+  position: relative;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .spin-slow, .spin-med, .space-entering { animation: none !important; }
   .typing-trail-layer, #serenty-ambient-canvas, #serenty-ambient-hud { display: none !important; }
@@ -3184,8 +3349,8 @@ html[data-typing-trail="off"] .typing-trail-layer { display: none !important; }
   </div>
 </div>
 
-<!-- Twilight Horizon Theme Transition Veil (Pure GPU transform + opacity) -->
-<div id="serenty-twilight-veil" class="twilight-veil" aria-hidden="true"><i class="tw-zenith"></i><i class="tw-horizon"></i></div>
+<!-- Paper-Burn Theme Transition Overlay Canvas -->
+<canvas id="serenty-burn-canvas" class="burn-fx-canvas" aria-hidden="true"></canvas>
 
 <!-- Filter & Mode Modal (Layer 2) -->
 <div class="modal-mask sheet-bottom" id="filter-modal" role="dialog" aria-modal="true" aria-label="筛选与模式">
@@ -3206,7 +3371,7 @@ html[data-typing-trail="off"] .typing-trail-layer { display: none !important; }
 <div class="modal-mask drawer-left" id="bookshelf-modal" role="dialog" aria-modal="true" aria-label="课程书架">
   <div class="modal-box">
     <div class="modal-hd">
-      <div class="modal-title">Serenty 课程书架（严格隔离）</div>
+      <div class="modal-title">Serenty 课程书架</div>
       <button class="modal-close" data-close="bookshelf-modal" aria-label="关闭">✕</button>
     </div>
     <div class="modal-body" id="bookshelf-body"></div>
@@ -3331,6 +3496,17 @@ html[data-typing-trail="off"] .typing-trail-layer { display: none !important; }
   </div>
 </div>
 
+<!-- In-App Update Center Modal -->
+<div class="modal-mask" id="update-modal" role="dialog" aria-modal="true" aria-label="软件更新中心" style="z-index:168;">
+  <div class="modal-box" style="max-width:460px;">
+    <div class="modal-hd">
+      <div class="modal-title">Serenty 软件更新中心</div>
+      <button class="modal-close" data-close="update-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="update-modal-body"></div>
+  </div>
+</div>
+
 <!-- Keyboard Shortcuts Modal -->
 <div class="modal-mask" id="shortcut-modal" role="dialog" aria-modal="true" aria-label="快捷键速查表">
   <div class="modal-box">
@@ -3406,8 +3582,10 @@ html[data-typing-trail="off"] .typing-trail-layer { display: none !important; }
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.3.0';
+window.__APP_VERSION__ = '2.4.0';
+window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = 'generic';
+
 window.__EMBEDDED_COURSES__ = [];
 </script>
 <script>
@@ -4251,7 +4429,9 @@ window.__EMBEDDED_COURSES__ = [];
         canPickNativeFile: true,
         canSaveNativeFile: true,
         canChooseDataDir: true,
-        canCampusProxy: true
+        canCampusProxy: true,
+        canNativeUpdate: true,
+        canOpenExternalUrl: true
       },
       async init() {
         const info = await invoke('get_storage_info');
@@ -4326,6 +4506,23 @@ window.__EMBEDDED_COURSES__ = [];
       },
       async campusVaultClear() {
         await invoke('campus_vault_clear');
+      },
+      async updateGetInfo() {
+        return await invoke('update_get_info');
+      },
+      async updateCheck(manifestUrl) {
+        const raw = await invoke('update_check', { manifestUrl: manifestUrl || null });
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      },
+      async updateDownloadAndInstall(req) {
+        return await invoke('update_download_and_install', { req });
+      },
+      updateCancel() {
+        return invoke('update_cancel').catch(() => false);
+      },
+      async openExternalUrl(url) {
+        await invoke('open_external_url', { url: String(url || '') });
+        return true;
       }
     };
   }
@@ -4367,7 +4564,9 @@ window.__EMBEDDED_COURSES__ = [];
         canPickNativeFile: typeof native.pickJsonFile === 'function',
         canSaveNativeFile: typeof native.saveTextFile === 'function',
         canChooseDataDir: false,
-        canCampusProxy: typeof native.campusHttp === 'function'
+        canCampusProxy: typeof native.campusHttp === 'function',
+        canNativeUpdate: typeof native.updateGetInfo === 'function' && typeof native.updateCheck === 'function',
+        canOpenExternalUrl: typeof native.openExternalUrl === 'function'
       },
       async init() {
         let dataDir = '';
@@ -4455,9 +4654,50 @@ window.__EMBEDDED_COURSES__ = [];
       },
       async campusVaultClear() {
         await callAsync((reqId) => native.campusVaultClear(reqId));
+      },
+      async updateGetInfo() {
+        if (typeof native.updateGetInfo !== 'function') return null;
+        const raw = native.updateGetInfo();
+        return raw ? JSON.parse(String(raw)) : null;
+      },
+      async updateCheck(manifestUrl) {
+        const raw = await callAsync((reqId) => native.updateCheck(reqId, String(manifestUrl || '')));
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      },
+      async updateDownloadAndInstall(req) {
+        const raw = await callAsync((reqId) => native.updateDownloadAndInstall(reqId, JSON.stringify(req || {})));
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      },
+      async updateInstallReady() {
+        const raw = await callAsync((reqId) => native.updateInstallReady(reqId));
+        return typeof raw === 'string' ? JSON.parse(raw) : raw;
+      },
+      updateCancel() {
+        if (typeof native.updateCancel === 'function') {
+          try { native.updateCancel(); } catch (e) {}
+        }
+      },
+      openInstallPermissionSettings() {
+        if (typeof native.openInstallPermissionSettings === 'function') {
+          try { native.openInstallPermissionSettings(); } catch (e) {}
+        }
+      },
+      async openExternalUrl(url) {
+        if (typeof native.openExternalUrl === 'function') {
+          try { return !!native.openExternalUrl(String(url || '')); } catch (e) { return false; }
+        }
+        return false;
       }
     };
   }
+
+  global.__SERENTY_UPDATE_PROGRESS__ = function (payload) {
+    try {
+      if (global.UQ && global.UQ.updater && typeof global.UQ.updater.handleNativeProgress === 'function') {
+        global.UQ.updater.handleNativeProgress(payload);
+      }
+    } catch (e) {}
+  };
 
   // Register only when running inside a native shell; Web / PWA keeps zero overhead
   if (!global.__QUIZ_BRIDGE__) {
@@ -4518,7 +4758,9 @@ window.__EMBEDDED_COURSES__ = [];
     customTimetable: [],
     customExams: [],
     examSchedules: {},
-    dailyTotals: {}
+    dailyTotals: {},
+    skippedUpdateVersion: '',
+    lastUpdateCheckAt: 0
   };
 
   function clonePrefs(src) {
@@ -4541,6 +4783,8 @@ window.__EMBEDDED_COURSES__ = [];
       ? Object.assign({}, out.examSchedules) : {};
     out.dailyTotals = (out.dailyTotals && typeof out.dailyTotals === 'object' && !Array.isArray(out.dailyTotals))
       ? Object.assign({}, out.dailyTotals) : {};
+    out.skippedUpdateVersion = typeof out.skippedUpdateVersion === 'string' ? out.skippedUpdateVersion.trim().slice(0, 32) : '';
+    out.lastUpdateCheckAt = Number(out.lastUpdateCheckAt) || 0;
     return out;
   }
 
@@ -4921,6 +5165,555 @@ window.__EMBEDDED_COURSES__ = [];
   }
 
   UQ.storage = { createStorageAdapter, DEFAULT_PREFS, DEFAULT_EXAM_SCHEDULES };
+})(window);
+
+
+// === src\core\updater.js ===
+(function (global) {
+  'use strict';
+  const UQ = (global.UQ = global.UQ || {});
+
+  const DEFAULT_REPO = 'll5262769-cmd/serenty-quiz';
+  const SIX_HOURS_MS = 6 * 60 * 60 * 1000;
+
+  let mockAdapter = null;
+  let listeners = new Set();
+
+  const state = {
+    status: 'idle', // idle | checking | up_to_date | available | downloading | verifying | need_permission | installing | restarting | pwa_ready | error | unsupported
+    platform: 'web',
+    installMode: 'web',
+    canWriteSelfDir: true,
+    currentVersion: String(global.__APP_VERSION__ || '2.4.0'),
+    currentVersionCode: 0,
+    certSha256: '',
+    repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
+    manifestUrl: '',
+    manifest: null,
+    remoteVersion: '',
+    remoteVersionCode: 0,
+    releaseNotes: '',
+    releasePageUrl: '',
+    asset: null,
+    signatureMismatch: false,
+    progress: { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' },
+    errorMessage: '',
+    lastCheckedAt: 0,
+    hasUnreadBadge: false,
+    apkReady: false,
+    pwaWaitingReg: null,
+    pwaRemoteHash: '',
+    pwaCurrentHash: String(global.__PWA_BUILD_HASH__ || ''),
+    autoBackupAt: 0
+  };
+
+  function emit() {
+    const snap = getState();
+    listeners.forEach(fn => {
+      try { fn(snap); } catch (e) {}
+    });
+  }
+
+  function subscribe(fn) {
+    if (typeof fn === 'function') listeners.add(fn);
+    return () => listeners.delete(fn);
+  }
+
+  function getState() {
+    return Object.assign({}, state, {
+      progress: Object.assign({}, state.progress),
+      asset: state.asset ? Object.assign({}, state.asset) : null
+    });
+  }
+
+  function normalizeVer(v) {
+    return String(v || '').trim().replace(/^v/i, '');
+  }
+
+  function compareSemver(a, b) {
+    const pa = normalizeVer(a).split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+    const pb = normalizeVer(b).split('-')[0].split('.').map(n => parseInt(n, 10) || 0);
+    const len = Math.max(pa.length, pb.length, 3);
+    for (let i = 0; i < len; i++) {
+      const x = pa[i] || 0;
+      const y = pb[i] || 0;
+      if (x > y) return 1;
+      if (x < y) return -1;
+    }
+    return 0;
+  }
+
+  function formatBytesMB(bytes) {
+    const n = Number(bytes) || 0;
+    if (n <= 0) return '0.0 MB';
+    return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function isPwaContext() {
+    return !!(
+      !mockAdapter &&
+      !(global.__QUIZ_BRIDGE__ && global.__QUIZ_BRIDGE__.capabilities && global.__QUIZ_BRIDGE__.capabilities.canNativeUpdate) &&
+      (global.location && /^https?:$/i.test(global.location.protocol)) &&
+      (global.__PWA_BUILD_HASH__ || (global.navigator && global.navigator.serviceWorker))
+    );
+  }
+
+  function getActiveBridge() {
+    if (mockAdapter) return mockAdapter;
+    const br = global.__QUIZ_BRIDGE__;
+    if (br && br.capabilities && br.capabilities.canNativeUpdate) return br;
+    return null;
+  }
+
+  function setMockAdapter(adapter) {
+    mockAdapter = adapter || null;
+    if (!mockAdapter) {
+      state.status = 'idle';
+      state.signatureMismatch = false;
+      state.hasUnreadBadge = false;
+      state.errorMessage = '';
+      state.asset = null;
+      state.manifest = null;
+      state.remoteVersion = '';
+      state.apkReady = false;
+      state.progress = { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' };
+    }
+    emit();
+  }
+
+  async function buildFullBackupPayload(store, rt) {
+    const courses = await store.listCourses();
+    const progressByCourse = {};
+    const customCourses = [];
+    for (let i = 0; i < courses.length; i++) {
+      const c = courses[i];
+      if (!c || !c.courseId) continue;
+      const prog = await store.loadProgress(c.courseId);
+      if (prog) progressByCourse[c.courseId] = prog;
+      if (!c.isBuiltin) {
+        const pack = await store.loadCourse(c.courseId);
+        if (pack) customCourses.push(pack);
+      }
+    }
+    if (rt && rt.course && rt.progress && rt.course.courseMeta && rt.course.courseMeta.courseId) {
+      progressByCourse[rt.course.courseMeta.courseId] = rt.progress;
+    }
+    return {
+      format: 'serenty-full-backup-v1',
+      schemaVersion: 1,
+      appVersion: String(global.__APP_VERSION__ || '2.4.0'),
+      exportedAt: Date.now(),
+      prefs: Object.assign({}, (rt && rt.prefs) || {}),
+      progressByCourse,
+      customCourses
+    };
+  }
+
+  async function saveAutoPreUpdateBackup(store, rt) {
+    try {
+      const payload = await buildFullBackupPayload(store, rt);
+      const raw = JSON.stringify(payload);
+      const br = store.getBridge && store.getBridge();
+      if (br && typeof br.kvSet === 'function') {
+        await br.kvSet('meta/auto_pre_update_backup', raw);
+      } else if (global.localStorage) {
+        try { global.localStorage.setItem('serenty_auto_pre_update_backup', raw); } catch (e) {}
+      }
+      state.autoBackupAt = payload.exportedAt;
+      return payload;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function initInfo() {
+    const br = getActiveBridge();
+    const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
+    state.repo = repo;
+    state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
+    state.currentVersion = String(global.__APP_VERSION__ || '2.4.0');
+
+    if (br && typeof br.updateGetInfo === 'function') {
+      try {
+        const info = await br.updateGetInfo();
+        if (info) {
+          state.platform = info.platform || br.platform || 'native';
+          state.currentVersion = String(info.currentVersion || state.currentVersion);
+          state.currentVersionCode = Number(info.versionCode) || 0;
+          state.certSha256 = String(info.certSha256 || '').toUpperCase();
+          state.installMode = info.installMode || (state.platform === 'android-webview' ? 'apk' : 'portable');
+          state.canWriteSelfDir = info.canWriteSelfDir !== false;
+          state.repo = String(info.repo || repo);
+          state.manifestUrl = String(info.manifestUrl || `https://github.com/${state.repo}/releases/latest/download/update-manifest.json`);
+          state.releasePageUrl = `https://github.com/${state.repo}/releases/latest`;
+        }
+      } catch (e) {}
+      emit();
+      return getState();
+    }
+
+    if (isPwaContext()) {
+      state.platform = 'pwa';
+      state.installMode = 'pwa';
+      state.manifestUrl = './pwa-version.json';
+      emit();
+      return getState();
+    }
+
+    state.platform = 'web';
+    state.installMode = 'offline-html';
+    state.manifestUrl = '';
+    emit();
+    return getState();
+  }
+
+  function pickAssetForPlatform(manifest) {
+    if (!manifest || typeof manifest !== 'object') return null;
+    if (state.platform === 'windows-tauri') {
+      const win = manifest.windows || {};
+      if (state.installMode === 'nsis' && win.nsis && win.nsis.url) {
+        return Object.assign({ mode: 'nsis' }, win.nsis);
+      }
+      if (win.portable && win.portable.url) {
+        return Object.assign({ mode: 'portable' }, win.portable);
+      }
+      if (win.nsis && win.nsis.url) {
+        return Object.assign({ mode: 'nsis' }, win.nsis);
+      }
+      return null;
+    }
+    if (state.platform === 'android-webview') {
+      const and = manifest.android || null;
+      return (and && and.url) ? Object.assign({ mode: 'apk' }, and) : null;
+    }
+    return null;
+  }
+
+  async function check(opts) {
+    const o = opts || {};
+    const silent = !!o.silent;
+    const rt = o.rt || null;
+    const store = o.store || null;
+
+    if (state.status === 'downloading' || state.status === 'verifying' || state.status === 'installing') {
+      return getState();
+    }
+
+    await initInfo();
+    const skippedVer = normalizeVer((rt && rt.prefs && rt.prefs.skippedUpdateVersion) || '');
+
+    if (silent) {
+      if (global.navigator && global.navigator.onLine === false) return getState();
+      const last = Number((rt && rt.prefs && rt.prefs.lastUpdateCheckAt) || 0);
+      if (last > 0 && (Date.now() - last) < SIX_HOURS_MS) return getState();
+    }
+
+    if (state.platform === 'web' && !mockAdapter) {
+      state.status = 'unsupported';
+      state.errorMessage = '';
+      emit();
+      return getState();
+    }
+
+    state.status = 'checking';
+    state.errorMessage = '';
+    state.signatureMismatch = false;
+    emit();
+
+    try {
+      if (state.platform === 'pwa' && !mockAdapter) {
+        const res = await fetch('./pwa-version.json?t=' + Date.now(), { cache: 'no-store' });
+        if (!res.ok) throw new Error('拉取版本清单失败（HTTP ' + res.status + '）');
+        const pv = await res.json();
+        const now = Date.now();
+        state.lastCheckedAt = now;
+        if (rt && rt.prefs && store) {
+          rt.prefs.lastUpdateCheckAt = now;
+          store.saveGlobalPrefs(rt.prefs).catch(() => {});
+        }
+        const remVer = normalizeVer(pv && pv.version);
+        const remHash = String((pv && pv.buildHash) || '');
+        state.remoteVersion = remVer;
+        state.pwaRemoteHash = remHash;
+        state.releaseNotes = String((pv && pv.notes) || '');
+        const hasNew = (compareSemver(remVer, state.currentVersion) > 0) ||
+          (!!state.pwaCurrentHash && !!remHash && remHash !== state.pwaCurrentHash);
+        if (hasNew) {
+          state.status = 'available';
+          state.hasUnreadBadge = !(silent && skippedVer && skippedVer === remVer);
+          if (global.navigator && global.navigator.serviceWorker) {
+            try {
+              const reg = await global.navigator.serviceWorker.getRegistration();
+              if (reg) {
+                await reg.update();
+                if (reg.waiting) state.pwaWaitingReg = reg;
+              }
+            } catch (e) {}
+          }
+        } else {
+          state.status = 'up_to_date';
+          state.hasUnreadBadge = false;
+        }
+        emit();
+        return getState();
+      }
+
+      const br = getActiveBridge();
+      if (!br || typeof br.updateCheck !== 'function') {
+        state.status = 'unsupported';
+        emit();
+        return getState();
+      }
+
+      const manifest = await br.updateCheck(state.manifestUrl);
+      const now = Date.now();
+      state.lastCheckedAt = now;
+      state.manifest = manifest;
+      if (rt && rt.prefs && store) {
+        rt.prefs.lastUpdateCheckAt = now;
+        store.saveGlobalPrefs(rt.prefs).catch(() => {});
+      }
+
+      const remVer = normalizeVer(manifest && manifest.version);
+      if (!remVer) throw new Error('更新清单缺少版本号');
+      state.remoteVersion = remVer;
+      state.releaseNotes = String((manifest && manifest.notes) || '');
+      state.releasePageUrl = String((manifest && manifest.releaseUrl) || state.releasePageUrl);
+
+      const asset = pickAssetForPlatform(manifest);
+      state.asset = asset;
+      const remCode = Number(asset && asset.versionCode) || 0;
+      state.remoteVersionCode = remCode;
+
+      let hasNew = compareSemver(remVer, state.currentVersion) > 0;
+      if (state.platform === 'android-webview' && remCode > state.currentVersionCode && state.currentVersionCode > 0) {
+        hasNew = true;
+      }
+
+      if (hasNew && asset) {
+        state.status = 'available';
+        if (state.platform === 'android-webview') {
+          const remoteCert = String(asset.certSha256 || '').trim().toUpperCase();
+          if (remoteCert && state.certSha256 && remoteCert !== state.certSha256) {
+            state.signatureMismatch = true;
+          }
+        }
+        state.hasUnreadBadge = !(silent && skippedVer && skippedVer === remVer);
+      } else {
+        state.status = 'up_to_date';
+        state.hasUnreadBadge = false;
+      }
+      emit();
+      return getState();
+    } catch (err) {
+      state.status = 'error';
+      state.errorMessage = (err && err.message) ? err.message : String(err);
+      emit();
+      return getState();
+    }
+  }
+
+  function handleNativeProgress(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    state.progress = {
+      stage: String(payload.stage || ''),
+      downloadedBytes: Number(payload.downloadedBytes) || 0,
+      totalBytes: Number(payload.totalBytes) || 0,
+      percent: typeof payload.percent === 'number' ? payload.percent : -1,
+      message: String(payload.message || '')
+    };
+    if (state.progress.stage === 'downloading') state.status = 'downloading';
+    else if (state.progress.stage === 'verifying') state.status = 'verifying';
+    else if (state.progress.stage === 'need_permission') { state.status = 'need_permission'; state.apkReady = true; }
+    else if (state.progress.stage === 'installing') state.status = 'installing';
+    else if (state.progress.stage === 'cancelled') state.status = 'available';
+    else if (state.progress.stage === 'error') {
+      state.status = 'error';
+      state.errorMessage = state.progress.message || '更新失败';
+    }
+    emit();
+  }
+
+  function notifyPwaWaiting(reg) {
+    state.pwaWaitingReg = reg || null;
+    if (state.status !== 'downloading' && state.status !== 'installing') {
+      state.status = 'pwa_ready';
+      state.hasUnreadBadge = true;
+    }
+    emit();
+  }
+
+  async function startUpdate(opts) {
+    const o = opts || {};
+    const store = o.store || null;
+    const rt = o.rt || null;
+    const flushSave = o.flushSave || null;
+
+    if (typeof flushSave === 'function') {
+      try { await flushSave(); } catch (e) {}
+    }
+    if (store && rt) {
+      await saveAutoPreUpdateBackup(store, rt);
+    }
+
+    if (state.platform === 'pwa' && !mockAdapter) {
+      if (state.pwaWaitingReg && state.pwaWaitingReg.waiting) {
+        const sw = state.pwaWaitingReg.waiting;
+        global.navigator.serviceWorker.addEventListener('controllerchange', () => {
+          global.location.reload();
+        }, { once: true });
+        sw.postMessage({ type: 'SERENTY_SKIP_WAITING' });
+        state.status = 'restarting';
+        emit();
+        return getState();
+      }
+      if (global.navigator && global.navigator.serviceWorker) {
+        const reg = await global.navigator.serviceWorker.getRegistration();
+        if (reg) {
+          await reg.update();
+          if (reg.waiting) {
+            state.pwaWaitingReg = reg;
+            global.navigator.serviceWorker.addEventListener('controllerchange', () => {
+              global.location.reload();
+            }, { once: true });
+            reg.waiting.postMessage({ type: 'SERENTY_SKIP_WAITING' });
+            state.status = 'restarting';
+            emit();
+            return getState();
+          }
+        }
+      }
+      global.location.reload();
+      return getState();
+    }
+
+    const br = getActiveBridge();
+    if (!br || typeof br.updateDownloadAndInstall !== 'function' || !state.asset) {
+      state.status = 'error';
+      state.errorMessage = '当前环境不支持自动下载更新，请前往发布页手动下载';
+      emit();
+      return getState();
+    }
+
+    if (state.platform === 'windows-tauri' && state.installMode === 'portable' && !state.canWriteSelfDir) {
+      state.status = 'error';
+      state.errorMessage = '当前便携版所在目录不可写，请移动到用户目录或前往发布页下载';
+      emit();
+      return getState();
+    }
+
+    state.status = 'downloading';
+    state.errorMessage = '';
+    state.progress = { stage: 'downloading', downloadedBytes: 0, totalBytes: Number(state.asset.size) || 0, percent: 0, message: '已自动备份进度，正在准备下载…' };
+    emit();
+
+    try {
+      const res = await br.updateDownloadAndInstall({
+        url: state.asset.url,
+        sha256: state.asset.sha256,
+        mode: state.asset.mode || state.installMode,
+        fileName: state.asset.fileName || ''
+      });
+      if (res && res.status === 'need_permission') {
+        state.status = 'need_permission';
+        state.apkReady = true;
+      } else if (res && res.status === 'restarting') {
+        state.status = 'restarting';
+      } else if (res && res.status === 'installing') {
+        state.status = 'installing';
+      }
+      emit();
+      return getState();
+    } catch (err) {
+      const msg = (err && err.message) ? err.message : String(err);
+      if (msg.indexOf('取消') >= 0) {
+        state.status = 'available';
+        state.errorMessage = '';
+      } else {
+        state.status = 'error';
+        state.errorMessage = msg;
+      }
+      state.progress = { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' };
+      emit();
+      return getState();
+    }
+  }
+
+  async function installReadyApk() {
+    const br = getActiveBridge();
+    if (!br || typeof br.updateInstallReady !== 'function') return getState();
+    try {
+      const res = await br.updateInstallReady();
+      if (res && res.status === 'need_permission') {
+        state.status = 'need_permission';
+      } else {
+        state.status = 'installing';
+      }
+      emit();
+    } catch (err) {
+      state.status = 'error';
+      state.errorMessage = (err && err.message) ? err.message : String(err);
+      emit();
+    }
+    return getState();
+  }
+
+  function cancelUpdate() {
+    const br = getActiveBridge();
+    if (br && typeof br.updateCancel === 'function') br.updateCancel();
+    state.status = state.asset ? 'available' : 'idle';
+    state.progress = { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' };
+    state.errorMessage = '';
+    emit();
+  }
+
+  async function skipCurrentRemote(store, rt) {
+    if (!state.remoteVersion) return;
+    if (rt && rt.prefs && store) {
+      rt.prefs.skippedUpdateVersion = state.remoteVersion;
+      await store.saveGlobalPrefs(rt.prefs);
+    }
+    state.hasUnreadBadge = false;
+    emit();
+  }
+
+  function openPermissionSettings() {
+    const br = getActiveBridge();
+    if (br && typeof br.openInstallPermissionSettings === 'function') {
+      br.openInstallPermissionSettings();
+    }
+  }
+
+  async function openReleasePage(customUrl) {
+    const url = String(customUrl || state.releasePageUrl || `https://github.com/${state.repo}/releases/latest`);
+    const br = getActiveBridge();
+    if (br && typeof br.openExternalUrl === 'function') {
+      const ok = await br.openExternalUrl(url);
+      if (ok) return true;
+    }
+    try { global.open(url, '_blank', 'noopener,noreferrer'); } catch (e) {}
+    return true;
+  }
+
+  UQ.updater = {
+    getState,
+    subscribe,
+    compareSemver,
+    formatBytesMB,
+    initInfo,
+    check,
+    startUpdate,
+    installReadyApk,
+    cancelUpdate,
+    skipCurrentRemote,
+    openPermissionSettings,
+    openReleasePage,
+    handleNativeProgress,
+    notifyPwaWaiting,
+    buildFullBackupPayload,
+    saveAutoPreUpdateBackup,
+    setMockAdapter
+  };
 })(window);
 
 
@@ -5646,11 +6439,56 @@ window.__EMBEDDED_COURSES__ = [];
     const action = form ? resolveUrl(form.getAttribute('action') || res.finalUrl, res.finalUrl) : res.finalUrl;
     const method = form ? ((form.getAttribute('method') || 'POST').toUpperCase() === 'GET' ? 'GET' : 'POST') : 'POST';
     const hidden = [];
+    const extraInputs = [];
+    const submitButtons = [];
+    let queryAction = '';
+    let submitPair = null;
+
     if (form) {
       form.querySelectorAll('input[type="hidden"][name]').forEach(inp => {
         hidden.push([inp.getAttribute('name'), inp.getAttribute('value') || '']);
       });
+      form.querySelectorAll('input[type="radio"]:checked[name], input[type="checkbox"]:checked[name]').forEach(inp => {
+        extraInputs.push([inp.getAttribute('name'), inp.getAttribute('value') || 'on']);
+      });
+      form.querySelectorAll('input[type="text"][name], input:not([type])[name]').forEach(inp => {
+        const nm = inp.getAttribute('name') || '';
+        if (!nm || /pass|pwd/i.test(nm)) return;
+        extraInputs.push([nm, inp.getAttribute('value') || '']);
+      });
+      form.querySelectorAll('input[type="submit"], button[type="submit"], input[type="button"], button').forEach(btn => {
+        const bName = btn.getAttribute('name') || '';
+        const bVal = btn.getAttribute('value') !== null ? btn.getAttribute('value') : cleanText(btn.textContent);
+        const bType = (btn.getAttribute('type') || btn.tagName || '').toLowerCase();
+        const oc = btn.getAttribute('onclick') || '';
+        const actMatch = oc.match(/(?:action\s*=\s*['"]([^'"]+\.(?:jsdo|do)(?:\?[^'"]*)?)['"]|['"]([^'"]*(?:room|schedule|query)[^'"]*\.(?:jsdo|do)(?:\?[^'"]*)?)['"])/i);
+        const ocAction = actMatch ? resolveUrl(actMatch[1] || actMatch[2], res.finalUrl) : '';
+        if (/查询|搜索|检索|提交|search|query/i.test(bVal + ' ' + bName + ' ' + oc)) {
+          if (ocAction && !queryAction) queryAction = ocAction;
+          if (bName && !submitPair) submitPair = [bName, bVal || ''];
+        }
+        submitButtons.push({
+          type: bType.slice(0, 12),
+          name: bName.slice(0, 24),
+          label: cleanText(bVal).slice(0, 14),
+          hasOnclickAction: !!ocAction
+        });
+      });
     }
+
+    const iframes = [];
+    doc.querySelectorAll('iframe[src], frame[src]').forEach(fr => {
+      const src = fr.getAttribute('src') || '';
+      if (!src || /^javascript:/i.test(src.trim())) return;
+      const abs = resolveUrl(src, res.finalUrl);
+      try {
+        const u = new URL(abs);
+        if (u.host && u.host.toLowerCase() === ALLOWED_HOST) {
+          iframes.push({ url: abs, path: u.pathname });
+        }
+      } catch (e) {}
+    });
+
     const selects = [];
     (form || doc).querySelectorAll('select[name], select[id]').forEach(sel => {
       const name = sel.getAttribute('name') || sel.getAttribute('id') || '';
@@ -5674,9 +6512,14 @@ window.__EMBEDDED_COURSES__ = [];
     return {
       sourceUrl: res.finalUrl,
       action,
+      queryAction,
       method,
       charset: res.charset || 'utf-8',
       hidden,
+      extraInputs,
+      submitPair,
+      submitButtons: submitButtons.slice(0, 8),
+      iframes: iframes.slice(0, 6),
       selects
     };
   }
@@ -5717,65 +6560,133 @@ window.__EMBEDDED_COURSES__ = [];
 
   function parseRoomOccupancyDoc(doc) {
     const tables = Array.from(doc.querySelectorAll('table'));
+    const tableSummaries = [];
     let bestTable = null;
+    let bestMatrix = null;
     let bestHeaderRow = 0;
     let bestScore = -1;
+    let fallbackRawTable = null;
+    let fallbackRawScore = -1;
+
+    const roomKwRe = /教室|房间|场地|课室|编号|名称/;
+    const slotKwRe = /大节|节次|1-2|3-4|5-6|7-8|9-10|11-12|01-02|第一|第二|第三|第1|第2|第3|上午|下午|晚上|周一|星期一|周二|星期二/;
+    const periodRowRe = /1-2|3-4|5-6|7-8|9-10|11-12|01-02|第一大节|第二大节|第三大节|第1节|第2节|第1大节|上午|下午|晚上/;
+    const weekdayHeaderRe = /周一|周二|周三|周四|周五|周六|周日|星期一|星期二|星期三|星期四|星期五|星期六|星期日/;
+    const cnWeekShort = ['一', '二', '三', '四', '五', '六', '日'];
+
     for (let i = 0; i < tables.length; i++) {
       const t = tables[i];
-      // Skip pure query-filter tables that hold area/building/whichweek selects,
-      // but KEEP result tables that merely have a pagination <select> inside footer!
+      const matrix = expandTableMatrix(t);
       const selNames = Array.from(t.querySelectorAll('select')).map(s => ((s.getAttribute('name') || '') + ' ' + (s.getAttribute('id') || '')).toLowerCase()).join(' ');
-      if (/whichweek|room|build|area|campus|aid|bid|rid/.test(selNames)) continue;
-      const trs = Array.from(t.querySelectorAll('tr'));
-      if (trs.length < 2) continue;
-      // Check first 4 rows for header (supports colspan title row at row 0!)
-      const scanLimit = Math.min(4, trs.length);
+      const hasQuerySelect = /whichweek|room|build|area|campus|aid|bid|rid/.test(selNames);
+      const cls = (t.getAttribute('class') || '').trim().slice(0, 32);
+      const idAttr = (t.getAttribute('id') || '').trim().slice(0, 24);
+      const maxCols = matrix.reduce((m, row) => Math.max(m, (row || []).length), 0);
+
+      tableSummaries.push({
+        id: idAttr,
+        cls,
+        rows: matrix.length,
+        cols: maxCols,
+        hasSelect: hasQuerySelect,
+        headRows: matrix.slice(0, 2).map(row => (row || []).map(x => cleanText((x && x.text) || '').slice(0, 12)).slice(0, 10))
+      });
+
+      if (hasQuerySelect) continue;
+      if (matrix.length < 2) continue;
+
+      const isKnownListCls = /infolist_tab|datalist|roomtable|schedule/i.test(cls);
+      const rawScore = (isKnownListCls ? 100 : 0) + matrix.length * 2 + maxCols;
+      if (rawScore > fallbackRawScore) {
+        fallbackRawScore = rawScore;
+        fallbackRawTable = t;
+      }
+
+      const scanLimit = Math.min(4, matrix.length);
       for (let hr = 0; hr < scanLimit; hr++) {
-        const cellCount = trs[hr].querySelectorAll('th,td').length;
-        if (cellCount < 3) continue;
-        const hd = cleanText(trs[hr].textContent);
-        const hits = (hd.includes('教室') || hd.includes('房间') ? 2 : 0) +
-          (hd.includes('大节') || hd.includes('节次') || hd.includes('1-2') || hd.includes('3-4') || hd.includes('5-6') ? 3 : 0);
-        if (hits >= 2 && hits * 10 + trs.length > bestScore) {
-          bestScore = hits * 10 + trs.length;
+        const row = matrix[hr] || [];
+        if (row.length < 3) continue;
+        const hd = row.map(x => (x && x.text) || '').join(' ');
+        const prevHd = hr > 0 ? (matrix[hr - 1] || []).map(x => (x && x.text) || '').join(' ') : '';
+        const combinedHd = prevHd + ' ' + hd;
+        const hits = (roomKwRe.test(combinedHd) ? 2 : 0) +
+          (slotKwRe.test(hd) ? 3 : (slotKwRe.test(combinedHd) ? 2 : 0)) +
+          (isKnownListCls ? 2 : 0);
+        const totalScore = hits * 10 + matrix.length;
+        if (hits >= 2 && totalScore > bestScore) {
+          bestScore = totalScore;
           bestTable = t;
+          bestMatrix = matrix;
           bestHeaderRow = hr;
         }
       }
     }
+
     const rooms = [];
-    if (bestTable) {
-      const matrix = expandTableMatrix(bestTable);
-      const hdrRow = matrix[bestHeaderRow] || [];
-      const headerCells = hdrRow.map(x => (x && x.text) || '');
+    if (bestTable && bestMatrix) {
+      const hdrRow = bestMatrix[bestHeaderRow] || [];
+      const prevRow = bestHeaderRow > 0 ? (bestMatrix[bestHeaderRow - 1] || []) : [];
+      const headerCells = hdrRow.map((x, idx) => {
+        const t = cleanText((x && x.text) || '');
+        const p = cleanText((prevRow[idx] && prevRow[idx].text) || '');
+        if (!t) return p;
+        if (p && p !== t && /上午|下午|晚上/.test(p) && !/上午|下午|晚上/.test(t)) return `${p}${t}`;
+        return t;
+      });
       const hdrJoin = headerCells.join(' ');
-      const firstColIsPeriod = !hdrJoin.includes('1-2') && !hdrJoin.includes('3-4') && !hdrJoin.includes('第一大节') &&
-        matrix.slice(bestHeaderRow + 1, bestHeaderRow + 5).some(row => {
+      const weekdayColCount = headerCells.filter(h => weekdayHeaderRe.test(h)).length;
+      const firstColIsPeriod = !/1-2|3-4|01-02|第一大节|第1大节/.test(hdrJoin) &&
+        bestMatrix.slice(bestHeaderRow + 1, bestHeaderRow + 6).some(row => {
           const t0 = (row && row[0] && row[0].text) || '';
-          return /1-2|3-4|5-6|第一大节|第二大节|第1节/.test(t0);
+          return periodRowRe.test(t0);
         });
 
       const isSlotFree = (cell) => {
         if (!cell) return true;
-        const txt = cell.text || '';
+        const txt = cleanText(cell.text || '');
         return !cell.busyHint && (!txt || txt === '空' || txt === '空闲' || txt === '-' || txt === '无' || txt === '○');
       };
 
-      if (firstColIsPeriod && headerCells.length >= 3) {
-        // Case B: transposed matrix (rows = periods, cols = rooms)
-        const periodRows = matrix.slice(bestHeaderRow + 1).filter(row => {
+      if (firstColIsPeriod && weekdayColCount >= 5) {
+        // Case C: single-room weekly matrix (rows = periods, cols = Mon..Sun)
+        const periodRows = bestMatrix.slice(bestHeaderRow + 1).filter(row => {
           const p0 = (row && row[0] && row[0].text) || '';
-          return /节|上午|下午|晚上/.test(p0);
+          return /节|上午|下午|晚上|^[1-6一二三四五六]$/.test(p0.trim());
         });
+        const labelPrefix = cleanText((prevRow[0] && prevRow[0].text) || '');
         for (let c = 1; c < headerCells.length; c++) {
-          const rName = headerCells[c];
-          if (!rName || rName === '教室' || rName === '节次') continue;
+          const dayLbl = headerCells[c];
+          if (!weekdayHeaderRe.test(dayLbl)) continue;
           const slots = periodRows.slice(0, 6).map((row, rIdx) => {
             const cell = row[c] || { text: '', busyHint: false };
             const free = isSlotFree(cell);
             return {
               periodIdx: rIdx,
-              period: (row[0] && row[0].text) || PERIOD_SLOTS[rIdx]?.label || `第${rIdx + 1}节`,
+              period: (row[0] && row[0].text) || (PERIOD_SLOTS[rIdx] && PERIOD_SLOTS[rIdx].label) || `第${rIdx + 1}节`,
+              free,
+              detail: free ? '空闲' : (cell.text || '占用')
+            };
+          });
+          if (slots.length > 0) {
+            const name = labelPrefix && labelPrefix !== '节次' && labelPrefix !== '时间' ? `${labelPrefix} · ${dayLbl}` : dayLbl;
+            rooms.push({ name, slots, allFree: slots.every(s => s.free), isWeeklyDay: true });
+          }
+        }
+      } else if (firstColIsPeriod && headerCells.length >= 3) {
+        // Case B: transposed matrix (rows = periods, cols = rooms)
+        const periodRows = bestMatrix.slice(bestHeaderRow + 1).filter(row => {
+          const p0 = (row && row[0] && row[0].text) || '';
+          return /节|上午|下午|晚上|^[1-6一二三四五六]$/.test(p0.trim());
+        });
+        for (let c = 1; c < headerCells.length; c++) {
+          const rName = headerCells[c];
+          if (!rName || rName === '教室' || rName === '节次' || cnWeekShort.includes(rName)) continue;
+          const slots = periodRows.slice(0, 6).map((row, rIdx) => {
+            const cell = row[c] || { text: '', busyHint: false };
+            const free = isSlotFree(cell);
+            return {
+              periodIdx: rIdx,
+              period: (row[0] && row[0].text) || (PERIOD_SLOTS[rIdx] && PERIOD_SLOTS[rIdx].label) || `第${rIdx + 1}节`,
               free,
               detail: free ? '空闲' : (cell.text || '占用')
             };
@@ -5784,8 +6695,8 @@ window.__EMBEDDED_COURSES__ = [];
         }
       } else {
         // Case A: rows = rooms, cols = periods
-        for (let r = bestHeaderRow + 1; r < matrix.length; r++) {
-          const row = matrix[r];
+        for (let r = bestHeaderRow + 1; r < bestMatrix.length; r++) {
+          const row = bestMatrix[r];
           if (!row || row.length < 3) continue;
           const rName = (row[0] && row[0].text) || '';
           if (!rName || rName === '教室' || rName === '房间号' || /共\s*\d+\s*条|上一页|下一页/.test(rName)) continue;
@@ -5795,7 +6706,7 @@ window.__EMBEDDED_COURSES__ = [];
             const free = isSlotFree(cell);
             slots.push({
               periodIdx: c - 1,
-              period: headerCells[c] || PERIOD_SLOTS[c - 1]?.label || `第${c}节`,
+              period: headerCells[c] || (PERIOD_SLOTS[c - 1] && PERIOD_SLOTS[c - 1].label) || `第${c}节`,
               free,
               detail: free ? '空闲' : (cell.text || '占用')
             });
@@ -5806,16 +6717,28 @@ window.__EMBEDDED_COURSES__ = [];
         }
       }
     }
+
+    const rawTarget = bestTable || fallbackRawTable;
     return {
       rooms,
-      rawTableHtml: sanitizeRawTableHtml(bestTable),
+      rawTableHtml: sanitizeRawTableHtml(rawTarget),
       diagMeta: {
         tableCount: tables.length,
         matchedHeaderRow: bestTable ? bestHeaderRow : -1,
-        headers: bestTable ? (expandTableMatrix(bestTable)[bestHeaderRow] || []).map(x => (x && x.text) || '').slice(0, 10) : [],
-        firstRowSample: bestTable ? (expandTableMatrix(bestTable)[bestHeaderRow + 1] || []).map(x => ((x && x.text) || '').slice(0, 6)).slice(0, 8) : []
+        headers: bestTable ? (bestMatrix[bestHeaderRow] || []).map(x => (x && x.text) || '').slice(0, 10) : [],
+        firstRowSample: bestTable ? (bestMatrix[bestHeaderRow + 1] || []).map(x => ((x && x.text) || '').slice(0, 6)).slice(0, 8) : [],
+        tableSummaries: tableSummaries.slice(0, 6)
       }
     };
+  }
+
+  function safeUrlPath(rawUrl) {
+    try {
+      const u = new URL(String(rawUrl || ''), BASE_URL);
+      return u.pathname;
+    } catch (e) {
+      return '';
+    }
   }
 
   function buildRoomDiagnosticSummary(res, formMeta) {
@@ -5835,16 +6758,21 @@ window.__EMBEDDED_COURSES__ = [];
       matchedHeaderRow: d.matchedHeaderRow !== undefined ? d.matchedHeaderRow : -1,
       headers: d.headers || [],
       firstRowCols: (d.firstRowSample || []).length,
+      tableSummaries: d.tableSummaries || [],
       formMethod: formMeta ? formMeta.method : '',
+      formActionPath: formMeta ? safeUrlPath(formMeta.action) : '',
+      finalUrlPath: res ? safeUrlPath(res.finalUrl || (formMeta && formMeta.sourceUrl)) : '',
+      hiddenNames: ((formMeta && formMeta.hidden) || []).map(p => String(p[0] || '')).slice(0, 12),
+      submitButtons: (formMeta && formMeta.submitButtons) || [],
+      iframes: ((formMeta && formMeta.iframes) || []).map(f => f.path).slice(0, 6),
       fields: safeFields
     }, null, 2);
   }
 
   function sanitizeRoomParamValue(sel, rawVal) {
     const v = String(rawVal !== undefined && rawVal !== null ? rawVal : '');
-    const opt = (sel.options || []).find(o => String(o.value) === v);
-    const lbl = opt ? String(opt.label || '') : v;
-    if (/^[-—\s]*请选择[-—\s]*$/.test(v) || /^[-—\s]*请选择[-—\s]*$/.test(lbl)) {
+    // Preserve server-native option values (e.g. "-1", "0", ""); only scrub literal Chinese placeholder values
+    if (/^[-—\s]*请选择[-—\s]*$/.test(v)) {
       return '';
     }
     return v;
@@ -5932,41 +6860,90 @@ window.__EMBEDDED_COURSES__ = [];
 
   async function queryRoomsLive(formMeta, selectedValues, opts) {
     const pairs = (formMeta.hidden || []).slice();
+    (formMeta.extraInputs || []).forEach(p => {
+      if (p && p[0]) pairs.push([p[0], p[1]]);
+    });
     (formMeta.selects || []).forEach(s => {
       const raw = (selectedValues && selectedValues[s.name] !== undefined) ? selectedValues[s.name] : s.value;
       pairs.push([s.name, sanitizeRoomParamValue(s, raw)]);
     });
-
-    let targetUrl = formMeta.action || formMeta.sourceUrl;
-    let method = formMeta.method || 'POST';
-    let form = pairs;
-    if (method === 'GET') {
-      const qs = pairs.concat([['_t', String(Date.now())]]).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
-      targetUrl = targetUrl + (targetUrl.includes('?') ? '&' : '?') + qs;
-      form = null;
-    } else {
-      // Cache-buster goes in URL query ONLY — never pollute POST ActionForm body with _t!
-      targetUrl = withCacheBuster(targetUrl);
+    if (formMeta.submitPair && formMeta.submitPair[0]) {
+      pairs.push([formMeta.submitPair[0], formMeta.submitPair[1]]);
     }
 
-    const reqObj = {
-      method,
-      url: targetUrl,
-      form,
-      formCharset: formMeta.charset || 'utf-8',
-      referer: formMeta.sourceUrl,
-      noCache: true
+    const doSubmit = async (rawAction) => {
+      let targetUrl = rawAction || formMeta.sourceUrl;
+      const method = formMeta.method || 'POST';
+      let form = pairs;
+      if (method === 'GET') {
+        const qs = pairs.concat([['_t', String(Date.now())]]).map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&');
+        targetUrl = targetUrl + (targetUrl.includes('?') ? '&' : '?') + qs;
+        form = null;
+      } else {
+        targetUrl = withCacheBuster(targetUrl);
+      }
+      const reqObj = {
+        method,
+        url: targetUrl,
+        form,
+        formCharset: formMeta.charset || 'utf-8',
+        referer: formMeta.sourceUrl,
+        noCache: true
+      };
+      if (opts && opts.reqId) reqObj.reqId = opts.reqId;
+      return await requestHtml(reqObj);
     };
-    if (opts && opts.reqId) reqObj.reqId = opts.reqId;
-    const res = await requestHtml(reqObj);
+
+    let res = await doSubmit(formMeta.action || formMeta.sourceUrl);
     if (res.loginRequired) return { ok: false, loginRequired: true };
-    const parsed = parseRoomOccupancyDoc(res.doc);
-    const nextMeta = extractFormMeta(res);
+    let parsed = parseRoomOccupancyDoc(res.doc);
+    let nextMeta = extractFormMeta(res);
+
+    // Follow same-host result iframe automatically if initial response embeds results inside an iframe
+    if (parsed.rooms.length === 0) {
+      const iframeList = (nextMeta.iframes && nextMeta.iframes.length > 0) ? nextMeta.iframes : (formMeta.iframes || []);
+      const hitFrame = iframeList.find(f => /room|schedule|jsdo/i.test(f.path || ''));
+      if (hitFrame && hitFrame.url) {
+        try {
+          const frRes = await requestHtml({
+            method: 'GET',
+            url: withCacheBuster(hitFrame.url),
+            referer: res.finalUrl || formMeta.sourceUrl,
+            noCache: true
+          });
+          if (!frRes.loginRequired) {
+            const frParsed = parseRoomOccupancyDoc(frRes.doc);
+            if (frParsed.rooms.length > 0 || (frParsed.rawTableHtml && !parsed.rawTableHtml)) {
+              res = frRes;
+              parsed = frParsed;
+            }
+          }
+        } catch (e) {}
+      }
+    }
+
+    // Retry once against button onclick queryAction if primary form action yielded 0 rooms
+    if (parsed.rooms.length === 0 && formMeta.queryAction && formMeta.queryAction !== formMeta.action) {
+      try {
+        const retryRes = await doSubmit(formMeta.queryAction);
+        if (!retryRes.loginRequired) {
+          const retryParsed = parseRoomOccupancyDoc(retryRes.doc);
+          if (retryParsed.rooms.length > 0 || (retryParsed.rawTableHtml && !parsed.rawTableHtml)) {
+            res = retryRes;
+            parsed = retryParsed;
+            const rm = extractFormMeta(retryRes);
+            if (rm.selects.length > 0) nextMeta = rm;
+          }
+        }
+      } catch (e) {}
+    }
+
     return {
       ok: true,
       status: res.status,
       byteLen: (res.html || '').length,
       charset: res.charset || '',
+      finalUrl: res.finalUrl || formMeta.sourceUrl,
       fetchedAt: Date.now(),
       elapsedMs: res.elapsedMs,
       rooms: parsed.rooms,
@@ -8484,7 +9461,7 @@ window.__EMBEDDED_COURSES__ = [];
     let pts = [];
     let crispLightCanvas = null, crispDarkCanvas = null, maskCanvas = null, maskCtx = null;
     let crispMeta = { iconSize: 30, iconX: 2, iconY: 7, fontSize: 21, wordX: 40, wordY: 22 };
-    let pointer = { x: -9999, y: -9999, active: false, lastTs: 0, isTouch: false };
+    let pointer = { x: -9999, y: -9999, active: false, lastTs: 0, isTouch: false, lastTouchTs: 0 };
     let pulseT = -1, pulseX = 0, pulseY = 0;
     let maxDisp = 0;
     let raf = 0, lastTs = 0, idleSince = 0;
@@ -8697,219 +9674,252 @@ window.__EMBEDDED_COURSES__ = [];
     function tick(now) {
       raf = 0;
       if (dead) return;
-      const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
-      lastTs = now;
-      const t = now / 1000;
-      const dark = isDark();
-      const pal = getPalFor(dark);
+      try {
+        const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+        lastTs = now;
+        const t = now / 1000;
+        const dark = isDark();
+        const pal = getPalFor(dark);
 
-      // Watchdog: force release stale touch/webview pointer so logo NEVER stays erased
-      if (pointer.active && pointer.isTouch && (now - pointer.lastTs) > 900) {
+        // Watchdog: force release stale touch/webview pointer so logo NEVER stays erased
+        if (pointer.active && pointer.isTouch && (now - pointer.lastTs) > 900) {
+          pointer.active = false;
+          pointer.x = -9999;
+          pointer.y = -9999;
+        }
+
+        const repulseR = isHero ? 56 : 40;
+        const repulseR2 = repulseR * repulseR;
+        if (pulseT >= 0) {
+          pulseT += dt;
+          if (pulseT > 0.65) pulseT = -1;
+        }
+        const hasPulse = pulseT >= 0;
+
+        let curMax = 0;
+        const displaced = [];
+
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          pt.vx += (pt.tx - pt.x) * 0.21;
+          pt.vy += (pt.ty - pt.y) * 0.21;
+
+          if (pointer.active && Number.isFinite(pointer.x) && Number.isFinite(pointer.y)) {
+            const dx = pt.x - pointer.x;
+            const dy = pt.y - pointer.y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < repulseR2 && d2 > 0.01) {
+              const d = Math.sqrt(d2);
+              const k = (repulseR - d) / repulseR;
+              const band = Math.sin((pt.ty - PAD) * 0.45 + t * 24) >= 0 ? 1 : -1;
+              pt.vx += band * k * (isHero ? 11.5 : 7.8) + (dx / d) * k * 2.2;
+              pt.vy += (dy / d) * k * 2.8;
+            }
+          }
+
+          if (hasPulse) {
+            const pdx = pt.x - pulseX;
+            const pdy = pt.y - pulseY;
+            const pd = Math.hypot(pdx, pdy) || 1;
+            const ringR = pulseT * (isHero ? 240 : 175);
+            const diff = Math.abs(pd - ringR);
+            if (diff < 22) {
+              const pf = (1 - diff / 22) * (isHero ? 6.8 : 4.6) * (1 - pulseT / 0.65);
+              pt.vx += (pdx / pd) * pf;
+              pt.vy += (pdy / pd) * pf;
+            }
+          }
+
+          pt.vx *= 0.78;
+          pt.vy *= 0.78;
+          pt.x += pt.vx;
+          pt.y += pt.vy;
+
+          const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
+          if (disp > curMax) curMax = disp;
+          if (disp > 2.0 && displaced.length < 72) displaced.push(pt);
+        }
+
+        ctx.clearRect(0, 0, bufW, bufH);
+        const isActiveFx = pointer.active || hasPulse || curMax > 0.42;
+        const crispCanvas = activeCrisp();
+
+        if (crispCanvas && maskCanvas && maskCtx) {
+          if (!isActiveFx) {
+            ctx.drawImage(crispCanvas, 0, 0, bufW, bufH);
+          } else {
+            maskCtx.globalCompositeOperation = 'source-over';
+            maskCtx.clearRect(0, 0, bufW, bufH);
+            maskCtx.drawImage(crispCanvas, 0, 0, bufW, bufH);
+            maskCtx.globalCompositeOperation = 'destination-out';
+            if (pointer.active && Number.isFinite(pointer.x) && Number.isFinite(pointer.y)) {
+              const holeR = Math.max(1, repulseR * 0.96);
+              const mg = maskCtx.createRadialGradient(pointer.x, pointer.y, holeR * 0.14, pointer.x, pointer.y, holeR);
+              mg.addColorStop(0, 'rgba(0,0,0,1)');
+              mg.addColorStop(0.60, 'rgba(0,0,0,0.92)');
+              mg.addColorStop(1, 'rgba(0,0,0,0)');
+              maskCtx.fillStyle = mg;
+              maskCtx.beginPath();
+              maskCtx.arc(pointer.x, pointer.y, holeR, 0, Math.PI * 2);
+              maskCtx.fill();
+            }
+            if (hasPulse) {
+              const pr = Math.max(0.5, pulseT * (isHero ? 240 : 175));
+              maskCtx.strokeStyle = `rgba(0,0,0,${Math.max(0, 0.85 * (1 - pulseT / 0.65)).toFixed(3)})`;
+              maskCtx.lineWidth = 26;
+              maskCtx.beginPath();
+              maskCtx.arc(pulseX, pulseY, pr, 0, Math.PI * 2);
+              maskCtx.stroke();
+            }
+            maskCtx.globalCompositeOperation = 'source-over';
+            ctx.drawImage(maskCanvas, 0, 0, bufW, bufH);
+          }
+        }
+
+        if (isActiveFx) {
+          const meltR = repulseR * 1.12;
+          const meltR2 = meltR * meltR;
+          const pr = hasPulse ? Math.max(0.5, pulseT * (isHero ? 240 : 175)) : -999;
+          for (let i = 0; i < pts.length; i++) {
+            const pt = pts[i];
+            const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
+            let nearPtr = false;
+            if (pointer.active && Number.isFinite(pointer.x) && Number.isFinite(pointer.y)) {
+              const ddx = pt.tx - pointer.x;
+              const ddy = pt.ty - pointer.y;
+              nearPtr = (ddx * ddx + ddy * ddy) < meltR2;
+            }
+            const nearPulse = hasPulse && Math.abs(Math.hypot(pt.tx - pulseX, pt.ty - pulseY) - pr) < 26;
+            if (!nearPtr && !nearPulse && disp < 0.4) continue;
+
+            if (disp > 2.0) {
+              ctx.fillStyle = rgbStr(pal.accent, 0.44);
+              ctx.fillRect(pt.x - 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
+              ctx.fillStyle = rgbStr(pal.gold, 0.44);
+              ctx.fillRect(pt.x + 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
+            }
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, Math.max(0.3, pt.sz * (disp > 2.8 ? 1.14 : 1)), 0, Math.PI * 2);
+            ctx.fillStyle = rgbStr(dark ? pt.colDark : pt.colLight, (pt.role === 'sub' ? 0.72 : 0.96));
+            ctx.fill();
+          }
+
+          if (displaced.length > 2) {
+            ctx.beginPath();
+            for (let i = 0; i < displaced.length; i++) {
+              const p1 = displaced[i];
+              for (let j = i + 1; j < displaced.length; j++) {
+                const p2 = displaced[j];
+                if (Math.hypot(p1.x - p2.x, p1.y - p2.y) < 18) {
+                  ctx.moveTo(p1.x, p1.y);
+                  ctx.lineTo(p2.x, p2.y);
+                }
+              }
+            }
+            ctx.strokeStyle = rgbStr(pal.accent, dark ? 0.42 : 0.30);
+            ctx.lineWidth = 0.7;
+            ctx.stroke();
+          }
+
+          if (pointer.active && Number.isFinite(pointer.x)) {
+            ctx.beginPath();
+            ctx.moveTo(pointer.x, PAD + 2);
+            ctx.lineTo(pointer.x, PAD + ch - 2);
+            ctx.strokeStyle = rgbStr(pal.gold, dark ? 0.38 : 0.28);
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+
+          if (hasPulse) {
+            const ringRad = Math.max(0.5, pulseT * (isHero ? 200 : 145));
+            ctx.beginPath();
+            ctx.arc(pulseX, pulseY, ringRad, 0, Math.PI * 2);
+            ctx.strokeStyle = rgbStr(pal.accent, (1 - pulseT / 0.65) * 0.48);
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          }
+        }
+
+        maxDisp = Math.max(curMax, maxDisp * 0.92);
+
+        if (!pointer.active && !hasPulse && curMax < 0.22) {
+          if (!idleSince) idleSince = now;
+          if (now - idleSince > 350) {
+            for (let i = 0; i < pts.length; i++) {
+              pts[i].x = pts[i].tx; pts[i].y = pts[i].ty;
+              pts[i].vx = 0; pts[i].vy = 0;
+            }
+            drawCalm();
+            return;
+          }
+        } else {
+          idleSince = 0;
+        }
+
+        raf = requestAnimationFrame(tick);
+      } catch (err) {
+        pulseT = -1;
         pointer.active = false;
         pointer.x = -9999;
         pointer.y = -9999;
+        drawCalm();
+        return;
       }
-
-      const repulseR = isHero ? 56 : 40;
-      const repulseR2 = repulseR * repulseR;
-      const hasPulse = pulseT >= 0;
-      if (hasPulse) {
-        pulseT += dt;
-        if (pulseT > 0.65) pulseT = -1;
-      }
-
-      let curMax = 0;
-      const displaced = [];
-
-      for (let i = 0; i < pts.length; i++) {
-        const pt = pts[i];
-        pt.vx += (pt.tx - pt.x) * 0.21;
-        pt.vy += (pt.ty - pt.y) * 0.21;
-
-        if (pointer.active) {
-          const dx = pt.x - pointer.x;
-          const dy = pt.y - pointer.y;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < repulseR2 && d2 > 0.01) {
-            const d = Math.sqrt(d2);
-            const k = (repulseR - d) / repulseR;
-            const band = Math.sin((pt.ty - PAD) * 0.45 + t * 24) >= 0 ? 1 : -1;
-            pt.vx += band * k * (isHero ? 11.5 : 7.8) + (dx / d) * k * 2.2;
-            pt.vy += (dy / d) * k * 2.8;
-          }
-        }
-
-        if (hasPulse) {
-          const pdx = pt.x - pulseX;
-          const pdy = pt.y - pulseY;
-          const pd = Math.hypot(pdx, pdy) || 1;
-          const ringR = pulseT * (isHero ? 240 : 175);
-          const diff = Math.abs(pd - ringR);
-          if (diff < 22) {
-            const pf = (1 - diff / 22) * (isHero ? 6.8 : 4.6) * (1 - pulseT / 0.65);
-            pt.vx += (pdx / pd) * pf;
-            pt.vy += (pdy / pd) * pf;
-          }
-        }
-
-        pt.vx *= 0.78;
-        pt.vy *= 0.78;
-        pt.x += pt.vx;
-        pt.y += pt.vy;
-
-        const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
-        if (disp > curMax) curMax = disp;
-        if (disp > 2.0 && displaced.length < 72) displaced.push(pt);
-      }
-
-      ctx.clearRect(0, 0, bufW, bufH);
-      const isActiveFx = pointer.active || hasPulse || curMax > 0.42;
-      const crispCanvas = activeCrisp();
-
-      if (crispCanvas && maskCanvas && maskCtx) {
-        if (!isActiveFx) {
-          ctx.drawImage(crispCanvas, 0, 0, bufW, bufH);
-        } else {
-          maskCtx.globalCompositeOperation = 'source-over';
-          maskCtx.clearRect(0, 0, bufW, bufH);
-          maskCtx.drawImage(crispCanvas, 0, 0, bufW, bufH);
-          maskCtx.globalCompositeOperation = 'destination-out';
-          if (pointer.active) {
-            const holeR = repulseR * 0.96;
-            const mg = maskCtx.createRadialGradient(pointer.x, pointer.y, holeR * 0.14, pointer.x, pointer.y, holeR);
-            mg.addColorStop(0, 'rgba(0,0,0,1)');
-            mg.addColorStop(0.60, 'rgba(0,0,0,0.92)');
-            mg.addColorStop(1, 'rgba(0,0,0,0)');
-            maskCtx.fillStyle = mg;
-            maskCtx.beginPath();
-            maskCtx.arc(pointer.x, pointer.y, holeR, 0, Math.PI * 2);
-            maskCtx.fill();
-          }
-          if (hasPulse) {
-            const pr = pulseT * (isHero ? 240 : 175);
-            maskCtx.strokeStyle = `rgba(0,0,0,${Math.max(0, 0.85 * (1 - pulseT / 0.65)).toFixed(3)})`;
-            maskCtx.lineWidth = 26;
-            maskCtx.beginPath();
-            maskCtx.arc(pulseX, pulseY, pr, 0, Math.PI * 2);
-            maskCtx.stroke();
-          }
-          maskCtx.globalCompositeOperation = 'source-over';
-          ctx.drawImage(maskCanvas, 0, 0, bufW, bufH);
-        }
-      }
-
-      if (isActiveFx) {
-        const meltR = repulseR * 1.12;
-        const meltR2 = meltR * meltR;
-        const pr = hasPulse ? pulseT * (isHero ? 240 : 175) : -999;
-        for (let i = 0; i < pts.length; i++) {
-          const pt = pts[i];
-          const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
-          let nearPtr = false;
-          if (pointer.active) {
-            const ddx = pt.tx - pointer.x;
-            const ddy = pt.ty - pointer.y;
-            nearPtr = (ddx * ddx + ddy * ddy) < meltR2;
-          }
-          const nearPulse = hasPulse && Math.abs(Math.hypot(pt.tx - pulseX, pt.ty - pulseY) - pr) < 26;
-          if (!nearPtr && !nearPulse && disp < 0.4) continue;
-
-          if (disp > 2.0) {
-            ctx.fillStyle = rgbStr(pal.accent, 0.44);
-            ctx.fillRect(pt.x - 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
-            ctx.fillStyle = rgbStr(pal.gold, 0.44);
-            ctx.fillRect(pt.x + 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
-          }
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, pt.sz * (disp > 2.8 ? 1.14 : 1), 0, Math.PI * 2);
-          ctx.fillStyle = rgbStr(dark ? pt.colDark : pt.colLight, (pt.role === 'sub' ? 0.72 : 0.96));
-          ctx.fill();
-        }
-
-        if (displaced.length > 2) {
-          ctx.beginPath();
-          for (let i = 0; i < displaced.length; i++) {
-            const p1 = displaced[i];
-            for (let j = i + 1; j < displaced.length; j++) {
-              const p2 = displaced[j];
-              if (Math.hypot(p1.x - p2.x, p1.y - p2.y) < 18) {
-                ctx.moveTo(p1.x, p1.y);
-                ctx.lineTo(p2.x, p2.y);
-              }
-            }
-          }
-          ctx.strokeStyle = rgbStr(pal.accent, dark ? 0.42 : 0.30);
-          ctx.lineWidth = 0.7;
-          ctx.stroke();
-        }
-
-        if (pointer.active) {
-          ctx.beginPath();
-          ctx.moveTo(pointer.x, PAD + 2);
-          ctx.lineTo(pointer.x, PAD + ch - 2);
-          ctx.strokeStyle = rgbStr(pal.gold, dark ? 0.38 : 0.28);
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        }
-
-        if (hasPulse) {
-          ctx.beginPath();
-          ctx.arc(pulseX, pulseY, pulseT * (isHero ? 200 : 145), 0, Math.PI * 2);
-          ctx.strokeStyle = rgbStr(pal.accent, (1 - pulseT / 0.65) * 0.48);
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        }
-      }
-
-      maxDisp = Math.max(curMax, maxDisp * 0.92);
-
-      if (!pointer.active && !hasPulse && curMax < 0.22) {
-        if (!idleSince) idleSince = now;
-        if (now - idleSince > 350) {
-          for (let i = 0; i < pts.length; i++) {
-            pts[i].x = pts[i].tx; pts[i].y = pts[i].ty;
-            pts[i].vx = 0; pts[i].vy = 0;
-          }
-          drawCalm();
-          return;
-        }
-      } else {
-        idleSince = 0;
-      }
-
-      raf = requestAnimationFrame(tick);
     }
 
     function onMove(e) {
+      const now = performance.now();
       const rect = wrapEl.getBoundingClientRect();
-      pointer.x = (e.clientX - rect.left) + PAD;
-      pointer.y = (e.clientY - rect.top) + PAD;
+      const nx = (e.clientX - rect.left) + PAD;
+      const ny = (e.clientY - rect.top) + PAD;
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+      const isSynthTouch = !!(e.pointerType && e.pointerType !== 'mouse') || (now - pointer.lastTouchTs) < 900;
+      if (isSynthTouch && e.pointerType !== 'mouse') pointer.lastTouchTs = now;
+      pointer.x = nx;
+      pointer.y = ny;
       pointer.active = true;
-      pointer.isTouch = (e.pointerType && e.pointerType !== 'mouse');
-      pointer.lastTs = performance.now();
+      pointer.isTouch = isSynthTouch;
+      pointer.lastTs = now;
       wake();
     }
     function onLeave() {
       releasePointer();
     }
     function onUp(e) {
-      if (!e || e.pointerType !== 'mouse') releasePointer();
+      if (!e || e.pointerType !== 'mouse') {
+        pointer.lastTouchTs = performance.now();
+        releasePointer();
+      }
     }
     function onDown(e) {
+      const now = performance.now();
       const rect = wrapEl.getBoundingClientRect();
-      pointer.x = (e.clientX - rect.left) + PAD;
-      pointer.y = (e.clientY - rect.top) + PAD;
-      pointer.isTouch = (e.pointerType && e.pointerType !== 'mouse');
-      pointer.lastTs = performance.now();
-      if (!pointer.isTouch) pointer.active = true;
+      const nx = (e.clientX - rect.left) + PAD;
+      const ny = (e.clientY - rect.top) + PAD;
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+      const isSynthTouch = !!(e.pointerType && e.pointerType !== 'mouse') || (now - pointer.lastTouchTs) < 900;
+      if (isSynthTouch) pointer.lastTouchTs = now;
+      pointer.x = nx;
+      pointer.y = ny;
+      pointer.isTouch = isSynthTouch;
+      pointer.lastTs = now;
+      if (!isSynthTouch) pointer.active = true;
       pulseT = 0;
-      pulseX = pointer.x;
-      pulseY = pointer.y;
+      pulseX = nx;
+      pulseY = ny;
       if (typeof onTap === 'function') onTap();
       wake();
     }
+    function onTouchStart() {
+      pointer.lastTouchTs = performance.now();
+      pointer.isTouch = true;
+    }
     function onTouchEnd() {
+      pointer.lastTouchTs = performance.now();
       releasePointer();
+    }
+    function onVisibilityChange() {
+      if (!dead && !document.hidden && !raf) drawCalm();
     }
 
     wrapEl.addEventListener('pointermove', onMove);
@@ -8917,8 +9927,10 @@ window.__EMBEDDED_COURSES__ = [];
     wrapEl.addEventListener('pointerup', onUp);
     wrapEl.addEventListener('pointerleave', onLeave);
     wrapEl.addEventListener('pointercancel', onLeave);
+    wrapEl.addEventListener('touchstart', onTouchStart, { passive: true });
     wrapEl.addEventListener('touchend', onTouchEnd, { passive: true });
     wrapEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     rebuild(true);
 
@@ -8940,8 +9952,10 @@ window.__EMBEDDED_COURSES__ = [];
         wrapEl.removeEventListener('pointerup', onUp);
         wrapEl.removeEventListener('pointerleave', onLeave);
         wrapEl.removeEventListener('pointercancel', onLeave);
+        wrapEl.removeEventListener('touchstart', onTouchStart);
         wrapEl.removeEventListener('touchend', onTouchEnd);
         wrapEl.removeEventListener('touchcancel', onTouchEnd);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
         if (wrapEl.__brandTear === api) delete wrapEl.__brandTear;
       }
     };
@@ -8957,7 +9971,8 @@ window.__EMBEDDED_COURSES__ = [];
     let enabled = true, paused = false, raf = 0, lastTs = 0, ready = false;
     let themeMix = isDark() ? 1 : 0; // 0 = light, 1 = dark
     let themeAnim = null;
-    const ptr = { x: -9999, y: -9999, active: false, lastTs: 0 };
+    const ptr = { x: -9999, y: -9999, tx: -9999, ty: -9999, active: false, lastTs: 0 };
+    const proxBuckets = [[], [], []];
     const pulses = Array.from({ length: 10 }, (_, i) => ({
       horiz: i % 2 === 0,
       idx: i,
@@ -9147,14 +10162,23 @@ window.__EMBEDDED_COURSES__ = [];
         }
       }
 
-      // Pointer proximity glowing grid intersections (auto-skip after 1.8s idle)
-      if (ptr.active && (now - ptr.lastTs) < 1800) {
-        const proxR = w < 560 ? 110 : 185;
+      // Pointer proximity glowing grid intersections (smoothly interpolated + 3-bucket batched fill)
+      const idleAge = now - ptr.lastTs;
+      if (ptr.active && idleAge < 1750) {
+        const follow = 1 - Math.exp(-24 * dt);
+        ptr.x += (ptr.tx - ptr.x) * follow;
+        ptr.y += (ptr.ty - ptr.y) * follow;
+        const proxR = w < 560 ? 114 : 188;
         const c0 = Math.max(1, Math.floor((ptr.x - proxR) / pitch));
         const c1 = Math.min(cols, Math.ceil((ptr.x + proxR) / pitch));
         const r0 = Math.max(1, Math.floor((ptr.y - proxR) / pitch));
         const r1 = Math.min(rows, Math.ceil((ptr.y + proxR) / pitch));
-        const fade = Math.max(0, Math.min(1, 1 - (now - ptr.lastTs - 1200) / 600));
+        let fade = 1;
+        if (idleAge > 1100) {
+          const u = Math.min(1, (idleAge - 1100) / 650);
+          fade = 1 - u * u * (3 - 2 * u); // smoothstep
+        }
+        proxBuckets[0].length = proxBuckets[1].length = proxBuckets[2].length = 0;
         for (let r = r0; r <= r1; r++) {
           const gy = r * pitch;
           for (let c = c0; c <= c1; c++) {
@@ -9162,12 +10186,25 @@ window.__EMBEDDED_COURSES__ = [];
             const d = Math.hypot(gx - ptr.x, gy - ptr.y);
             if (d < proxR) {
               const k = (1 - d / proxR) * fade;
-              ctx.beginPath();
-              ctx.arc(gx, gy, 1.3 + k * 2.1, 0, Math.PI * 2);
-              ctx.fillStyle = rgbStr(pal.accent, (dark ? 0.58 : 0.42) * k);
-              ctx.fill();
+              const rad = 1.3 + k * 2.15;
+              const bi = k >= 0.62 ? 2 : (k >= 0.30 ? 1 : 0);
+              proxBuckets[bi].push(gx, gy, rad);
             }
           }
+        }
+        const baseA = dark ? 0.58 : 0.42;
+        const alphas = [baseA * 0.24, baseA * 0.56, baseA * 0.94];
+        for (let b = 0; b < 3; b++) {
+          const arr = proxBuckets[b];
+          if (!arr.length) continue;
+          ctx.beginPath();
+          for (let j = 0; j < arr.length; j += 3) {
+            const gx = arr[j], gy = arr[j + 1], rad = arr[j + 2];
+            ctx.moveTo(gx + rad, gy);
+            ctx.arc(gx, gy, rad, 0, Math.PI * 2);
+          }
+          ctx.fillStyle = rgbStr(pal.accent, alphas[b]);
+          ctx.fill();
         }
       }
     }
@@ -9219,8 +10256,25 @@ window.__EMBEDDED_COURSES__ = [];
         if (resizeRaf) return;
         resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; resize(); });
       }, { passive: true });
-      global.addEventListener('pointermove', (e) => {
-        ptr.x = e.clientX; ptr.y = e.clientY; ptr.active = true; ptr.lastTs = performance.now();
+      const updatePtr = (x, y) => {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        const now = performance.now();
+        if (!ptr.active || (now - ptr.lastTs) > 1400) {
+          ptr.x = x; ptr.y = y;
+        }
+        ptr.tx = x; ptr.ty = y;
+        ptr.active = true;
+        ptr.lastTs = now;
+      };
+      global.addEventListener('pointerdown', (e) => { updatePtr(e.clientX, e.clientY); }, { passive: true });
+      global.addEventListener('pointermove', (e) => { updatePtr(e.clientX, e.clientY); }, { passive: true });
+      global.addEventListener('touchstart', (e) => {
+        const t0 = e.touches && e.touches[0];
+        if (t0) updatePtr(t0.clientX, t0.clientY);
+      }, { passive: true });
+      global.addEventListener('touchmove', (e) => {
+        const t0 = e.touches && e.touches[0];
+        if (t0) updatePtr(t0.clientX, t0.clientY);
       }, { passive: true });
       global.addEventListener('pointerleave', () => { ptr.active = false; }, { passive: true });
       document.addEventListener('visibilitychange', () => {
@@ -9628,6 +10682,816 @@ window.__EMBEDDED_COURSES__ = [];
     return api;
   }
 
+  // ===== 9. Paper-Burn Theme Transition Engine (60fps ViewTransition + Evenodd Organic Contour) =====
+  const paperBurn = (function () {
+    let cv = null, ctx = null;
+    let raf = 0;
+    let activeSession = null;
+    let pendingReplay = null;
+    let ashPool = [];
+    let xs = null, ys = null;
+    let sprites = null;
+    let lastMetrics = {
+      active: false,
+      frames: 0,
+      avgFrameMs: 0,
+      maxFrameMs: 0,
+      peakNonEmpty: 0,
+      usedVT: false,
+      lastDir: ''
+    };
+
+    function makeSprite(drawFn) {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const g = c.getContext('2d');
+      drawFn(g);
+      return c;
+    }
+
+    function ensureSprites() {
+      if (sprites) return sprites;
+      const warmFlame = makeSprite((g) => {
+        const g1 = g.createRadialGradient(32, 34, 1, 32, 34, 28);
+        g1.addColorStop(0, 'rgba(218,96,44,0.42)');
+        g1.addColorStop(0.55, 'rgba(196,76,34,0.16)');
+        g1.addColorStop(1, 'rgba(196,76,34,0)');
+        g.fillStyle = g1;
+        g.fillRect(0, 0, 64, 64);
+
+        const g2 = g.createRadialGradient(32, 42, 1, 32, 42, 18);
+        g2.addColorStop(0, 'rgba(255,206,118,0.65)');
+        g2.addColorStop(0.55, 'rgba(232,126,56,0.24)');
+        g2.addColorStop(1, 'rgba(232,126,56,0)');
+        g.fillStyle = g2;
+        g.fillRect(0, 0, 64, 64);
+
+        const g3 = g.createRadialGradient(32, 48, 0.5, 32, 48, 9);
+        g3.addColorStop(0, 'rgba(255,246,214,0.80)');
+        g3.addColorStop(0.6, 'rgba(255,224,152,0.18)');
+        g3.addColorStop(1, 'rgba(255,224,152,0)');
+        g.fillStyle = g3;
+        g.fillRect(0, 0, 64, 64);
+      });
+
+      const blueFlame = makeSprite((g) => {
+        const g1 = g.createRadialGradient(32, 30, 1, 32, 30, 30);
+        g1.addColorStop(0, 'rgba(118,134,216,0.36)');
+        g1.addColorStop(0.55, 'rgba(138,118,204,0.14)');
+        g1.addColorStop(1, 'rgba(138,118,204,0)');
+        g.fillStyle = g1;
+        g.fillRect(0, 0, 64, 64);
+
+        const g2 = g.createRadialGradient(32, 40, 1, 32, 40, 19);
+        g2.addColorStop(0, 'rgba(94,144,232,0.54)');
+        g2.addColorStop(0.55, 'rgba(130,142,224,0.18)');
+        g2.addColorStop(1, 'rgba(130,142,224,0)');
+        g.fillStyle = g2;
+        g.fillRect(0, 0, 64, 64);
+
+        const g3 = g.createRadialGradient(32, 49, 0.5, 32, 49, 9);
+        g3.addColorStop(0, 'rgba(255,244,216,0.78)');
+        g3.addColorStop(0.6, 'rgba(234,186,122,0.22)');
+        g3.addColorStop(1, 'rgba(234,186,122,0)');
+        g.fillStyle = g3;
+        g.fillRect(0, 0, 64, 64);
+      });
+
+      const smokeDark = makeSprite((g) => {
+        const g1 = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+        g1.addColorStop(0, 'rgba(54,42,36,0.24)');
+        g1.addColorStop(0.55, 'rgba(72,58,50,0.09)');
+        g1.addColorStop(1, 'rgba(72,58,50,0)');
+        g.fillStyle = g1;
+        g.fillRect(0, 0, 64, 64);
+      });
+
+      const smokeLight = makeSprite((g) => {
+        const g1 = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+        g1.addColorStop(0, 'rgba(98,102,126,0.20)');
+        g1.addColorStop(0.55, 'rgba(128,126,144,0.07)');
+        g1.addColorStop(1, 'rgba(128,126,144,0)');
+        g.fillStyle = g1;
+        g.fillRect(0, 0, 64, 64);
+      });
+
+      sprites = { warmFlame, blueFlame, smokeDark, smokeLight };
+      return sprites;
+    }
+
+    function ensureCanvas() {
+      if (!cv || !document.body.contains(cv)) {
+        cv = document.getElementById('serenty-burn-canvas');
+        if (!cv) {
+          cv = document.createElement('canvas');
+          cv.id = 'serenty-burn-canvas';
+          cv.className = 'burn-fx-canvas';
+          cv.setAttribute('aria-hidden', 'true');
+          document.body.appendChild(cv);
+        }
+        ctx = cv.getContext('2d');
+      }
+      return cv;
+    }
+
+    function clearCanvasDom() {
+      document.documentElement.style.removeProperty('--burn-clip');
+      if (cv) {
+        cv.classList.remove('is-vt-layer', 'is-active');
+        if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+      }
+    }
+
+    function clearPendingReplay() {
+      if (!pendingReplay) return;
+      if (pendingReplay.timer) { clearTimeout(pendingReplay.timer); pendingReplay.timer = 0; }
+      if (typeof pendingReplay.cleanup === 'function') {
+        try { pendingReplay.cleanup(); } catch (e) {}
+      }
+      pendingReplay = null;
+    }
+
+    function detachInteractGuard(session) {
+      if (session && typeof session.guardOff === 'function') {
+        try { session.guardOff(); } catch (e) {}
+        session.guardOff = null;
+      }
+    }
+
+    function finishSession(session, forceClearCanvas) {
+      if (!session || session.finished) return;
+      session.finished = true;
+      detachInteractGuard(session);
+      if (session.holdAnim) {
+        try { session.holdAnim.cancel(); } catch (e) {}
+        session.holdAnim = null;
+      }
+      if (session.vt) {
+        try { session.vt.skipTransition(); } catch (e) {}
+        session.vt = null;
+      }
+      document.documentElement.style.removeProperty('--burn-clip');
+      document.documentElement.classList.remove('is-theme-switching');
+      if (cv) cv.classList.remove('is-vt-layer');
+      if (typeof session.onFinish === 'function') {
+        try { session.onFinish(); } catch (e) {}
+      }
+      if (forceClearCanvas) {
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        ashPool.length = 0;
+        if (cv) {
+          cv.classList.remove('is-active');
+          if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+        }
+        lastMetrics.active = false;
+        if (activeSession === session) activeSession = null;
+      }
+    }
+
+    function cancel() {
+      clearPendingReplay();
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      const s = activeSession;
+      activeSession = null;
+      ashPool.length = 0;
+      if (s) {
+        finishSession(s, true);
+      } else {
+        clearCanvasDom();
+        document.documentElement.classList.remove('is-theme-switching', 'is-theme-morph');
+        lastMetrics.active = false;
+      }
+    }
+
+    function spawnAsh(x, y, outAng, toDark, isSpark, maxPool) {
+      if (ashPool.length >= maxPool) return;
+      const spd = isSpark ? rand(20, 62) : rand(10, 36);
+      const vx = Math.cos(outAng) * spd * 0.44 + rand(-14, 14);
+      const vy = Math.sin(outAng) * spd * 0.20 - rand(20, 56);
+      if (isSpark) {
+        ashPool.push({
+          spark: true,
+          x, y, vx, vy,
+          life: rand(0.40, 0.85),
+          t: 0,
+          size: rand(1.0, 2.1),
+          col: toDark
+            ? (Math.random() < 0.45 ? [255, 228, 170] : [224, 109, 63])
+            : (Math.random() < 0.48 ? [255, 244, 210] : [126, 164, 232]),
+          phase: rand(0, 6.28)
+        });
+      } else {
+        ashPool.push({
+          spark: false,
+          x, y, vx, vy,
+          life: rand(0.55, 1.15),
+          t: 0,
+          w: rand(2.6, 6.2),
+          h: rand(1.6, 4.0),
+          rot: rand(0, 6.28),
+          vrot: rand(-4.2, 4.2),
+          col: toDark
+            ? (Math.random() < 0.65 ? [38, 28, 22] : [92, 62, 42])
+            : (Math.random() < 0.65 ? [146, 150, 158] : [206, 198, 186]),
+          phase: rand(0, 6.28)
+        });
+      }
+    }
+
+    function stepAsh(dt, W, H) {
+      if (!ashPool.length || !ctx) return;
+      for (let i = ashPool.length - 1; i >= 0; i--) {
+        const pt = ashPool[i];
+        pt.t += dt;
+        if (pt.t >= pt.life) {
+          ashPool.splice(i, 1);
+          continue;
+        }
+        const p = pt.t / pt.life;
+        pt.vx += Math.sin(pt.t * 6.5 + pt.phase) * 32 * dt;
+        pt.vy += (pt.spark ? -26 : -14) * dt;
+        const damp = Math.pow(0.96, dt * 60);
+        pt.vx *= damp;
+        pt.vy *= damp;
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        if (pt.x < -20 || pt.x > W + 20 || pt.y < -20 || pt.y > H + 20) {
+          ashPool.splice(i, 1);
+          continue;
+        }
+        const alpha = (1 - p * p) * (pt.spark ? 0.90 : 0.68);
+        if (pt.spark) {
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.size * (1 - p * 0.45), 0, Math.PI * 2);
+          ctx.fillStyle = rgbStr(pt.col, alpha);
+          ctx.fill();
+        } else {
+          pt.rot += pt.vrot * dt;
+          const cw = pt.w * 0.5;
+          const ch = pt.h * 0.5;
+          ctx.save();
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(pt.rot);
+          ctx.beginPath();
+          ctx.moveTo(-cw, -ch * 0.6);
+          ctx.lineTo(cw * 0.85, -ch);
+          ctx.lineTo(cw, ch * 0.75);
+          ctx.lineTo(-cw * 0.7, ch);
+          ctx.closePath();
+          ctx.fillStyle = rgbStr(pt.col, alpha);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    function computeContour(ox, oy, baseR, p, tSec, phases, count) {
+      if (!xs || xs.length !== count) {
+        xs = new Float32Array(count);
+        ys = new Float32Array(count);
+      }
+      const nAmp = Math.min(1, p * 3.8);
+      const p1 = phases[0], p2 = phases[1], p3 = phases[2], p4 = phases[3], p5 = phases[4];
+      for (let i = 0; i < count; i++) {
+        const theta = (i / count) * Math.PI * 2;
+        const phi = theta + 0.06 * Math.sin(2 * theta + p1);
+        const raw =
+          0.115 * Math.sin(3 * phi + p1) +
+          0.068 * Math.cos(5 * phi - p2 + tSec * 0.85) +
+          0.042 * Math.sin(9 * phi + p3 - tSec * 1.25) +
+          0.024 * Math.cos(15 * phi + p4 + tSec * 1.75) +
+          0.015 * Math.sin(23 * phi + p5 - tSec * 2.1) +
+          0.009 * Math.cos(35 * phi + p1 * 1.7) -
+          Math.sin(theta) * 0.055;
+        const rFactor = 1 + nAmp * (0.28 * Math.tanh(raw / 0.28));
+        const r = Math.max(2, baseR * rFactor);
+        xs[i] = ox + Math.cos(theta) * r;
+        ys[i] = oy + Math.sin(theta) * r;
+      }
+    }
+
+    function buildEvenOddPath(W, H, count) {
+      let s = `path(evenodd, "M-2 -2H${W + 4}V${H + 4}H-2ZM${xs[0].toFixed(1)} ${ys[0].toFixed(1)}`;
+      for (let i = 1; i < count; i++) {
+        s += `L${xs[i].toFixed(1)} ${ys[i].toFixed(1)}`;
+      }
+      s += 'Z")';
+      return s;
+    }
+
+    function drawBurningEdge(W, H, count, p, tSec, phases, toDark, maxPool) {
+      const fadeOut = p > 0.88 ? Math.max(0, 1 - (p - 0.88) / 0.12) : 1;
+      const flameVis = Math.min(1, p * 4.8) * fadeOut;
+      const sp = ensureSprites();
+
+      const holePath = new Path2D();
+      holePath.moveTo(xs[0], ys[0]);
+      for (let i = 1; i < count; i++) holePath.lineTo(xs[i], ys[i]);
+      holePath.closePath();
+
+      const outerPath = new Path2D();
+      outerPath.rect(-2, -2, W + 4, H + 4);
+      outerPath.moveTo(xs[0], ys[0]);
+      for (let i = 1; i < count; i++) outerPath.lineTo(xs[i], ys[i]);
+      outerPath.closePath();
+
+      // Layer 1: Outer-only scorched paper halo (clipped strictly outside the hole)
+      ctx.save();
+      ctx.clip(outerPath, 'evenodd');
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      if (toDark) {
+        ctx.strokeStyle = `rgba(178,128,76,${(0.15 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 28;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(124,68,34,${(0.26 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 13;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(58,30,16,${(0.54 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 4.6;
+        ctx.stroke(holePath);
+      } else {
+        ctx.strokeStyle = `rgba(186,134,82,${(0.15 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 24;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(218,162,98,${(0.22 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 10;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(16,12,10,${(0.62 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 4.2;
+        ctx.stroke(holePath);
+      }
+      ctx.restore();
+
+      // Layer 2: Inner-only floating paper drop shadow (clipped strictly inside the hole)
+      ctx.save();
+      ctx.clip(holePath);
+      ctx.translate(0, 2);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      if (toDark) {
+        ctx.strokeStyle = `rgba(0,0,0,${(0.28 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 11;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(0,0,0,${(0.42 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 4.2;
+        ctx.stroke(holePath);
+      } else {
+        ctx.strokeStyle = `rgba(38,28,20,${(0.11 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 12;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(32,22,14,${(0.22 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 4.6;
+        ctx.stroke(holePath);
+      }
+      ctx.restore();
+
+      // Layer 3: Razor-thin charred paper curl edge
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = toDark
+        ? `rgba(36,20,12,${(0.90 * fadeOut).toFixed(3)})`
+        : `rgba(34,28,26,${(0.86 * fadeOut).toFixed(3)})`;
+      ctx.lineWidth = toDark ? 2.0 : 1.8;
+      ctx.stroke(holePath);
+
+      // Layer 4: Intermittent breathing incandescent ember filaments (2 batched strokes)
+      const emberMid = new Path2D();
+      const emberHot = new Path2D();
+      let hasMid = false, hasHot = false;
+      for (let i = 0; i < count; i++) {
+        const j = (i + 1) % count;
+        const x0 = xs[i], y0 = ys[i];
+        const x1 = xs[j], y1 = ys[j];
+        if ((x0 < -36 && x1 < -36) || (x0 > W + 36 && x1 > W + 36) ||
+            (y0 < -36 && y1 < -36) || (y0 > H + 36 && y1 > H + 36)) {
+          continue;
+        }
+        const hot = 0.5 + 0.5 * Math.sin(i * 0.34 + tSec * 6.8 + phases[1]) * Math.cos(i * 0.17 - tSec * 3.9 + phases[3]);
+        if (hot > 0.44) {
+          emberMid.moveTo(x0, y0);
+          emberMid.lineTo(x1, y1);
+          hasMid = true;
+          if (hot > 0.64) {
+            emberHot.moveTo(x0, y0);
+            emberHot.lineTo(x1, y1);
+            hasHot = true;
+          }
+        }
+      }
+      if (hasMid) {
+        ctx.strokeStyle = toDark
+          ? `rgba(226,112,56,${(0.78 * fadeOut).toFixed(3)})`
+          : `rgba(104,144,224,${(0.62 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = toDark ? 2.6 : 2.4;
+        ctx.stroke(emberMid);
+      }
+      if (hasHot) {
+        ctx.strokeStyle = toDark
+          ? `rgba(255,228,160,${(0.92 * fadeOut).toFixed(3)})`
+          : `rgba(255,240,202,${(0.90 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 1.3;
+        ctx.stroke(emberHot);
+      }
+      ctx.restore();
+
+      // Layer 5: Feathered wispy smoke & flame sprites (ZERO triangles, ZERO shadowBlur)
+      let visibleVerts = 0;
+      const stride = W < 680 ? 5 : 4;
+      const mainFlame = toDark ? sp.warmFlame : sp.blueFlame;
+      const accentFlame = toDark ? sp.blueFlame : sp.warmFlame;
+      const smokeImg = toDark ? sp.smokeDark : sp.smokeLight;
+      ctx.save();
+      for (let i = 0; i < count; i++) {
+        const px = xs[i], py = ys[i];
+        if (px < -32 || px > W + 32 || py < -36 || py > H + 36) continue;
+        visibleVerts++;
+        if (flameVis <= 0.04 || (i % stride) !== 0) continue;
+        const cluster = 0.5 + 0.5 * Math.sin(i * 0.48 + tSec * 4.2 + phases[2]) * Math.cos(i * 0.21 - tSec * 2.8 + phases[0]);
+        if (cluster <= 0.30) continue;
+        const theta = (i / count) * Math.PI * 2;
+        const upBias = 0.84 + 0.30 * Math.max(0, -Math.sin(theta));
+        const flk = 0.5 + 0.5 * Math.sin(i * 1.9 + tSec * 12.5 + phases[4]);
+        const sway = Math.sin(i * 1.3 + tSec * 8.4 + phases[1]) * 4.5 * upBias;
+
+        // Rising wispy smoke puff behind the flame
+        const smW = (24 + 22 * cluster) * upBias;
+        const smH = (28 + 26 * cluster) * upBias;
+        ctx.globalAlpha = (0.14 + 0.10 * flk) * flameVis;
+        ctx.drawImage(smokeImg, px + sway * 1.2 - smW * 0.5, py - smH * 0.82 - 8 * upBias, smW, smH);
+
+        // Main soft feathered flame plume
+        const fw = (16 + 18 * cluster) * upBias;
+        const fh = (24 + 26 * cluster) * (0.85 + 0.3 * flk) * upBias;
+        ctx.globalAlpha = (0.44 + 0.34 * flk) * flameVis;
+        ctx.drawImage(mainFlame, px + sway * 0.5 - fw * 0.5, py - fh * 0.78, fw, fh);
+
+        // Subtle dual-tone hot core accent on peak licks
+        if (flk > 0.62) {
+          const cw = fw * 0.58;
+          const ch = fh * 0.62;
+          ctx.globalAlpha = (toDark ? 0.22 : 0.34) * flameVis;
+          ctx.drawImage(accentFlame, px + sway * 0.25 - cw * 0.5, py - ch * 0.74, cw, ch);
+        }
+
+        if (Math.random() < 0.055 * flameVis) {
+          spawnAsh(px, py - 2, -Math.PI * 0.5 + rand(-0.6, 0.6), toDark, Math.random() < 0.50, maxPool);
+        }
+      }
+      ctx.restore();
+      return visibleVerts;
+    }
+
+    function play(opts) {
+      cancel();
+      const o = opts || {};
+      const toDark = !!o.toDark;
+      const onCommit = o.onCommit || (() => {});
+      const onBeforeStart = o.onBeforeStart || (() => {});
+      const onFinish = o.onFinish || (() => {});
+      const W = Math.max(240, global.innerWidth || 1024);
+      const H = Math.max(320, global.innerHeight || 768);
+      const ox = Number.isFinite(o.ox) ? o.ox : W - 48;
+      const oy = Number.isFinite(o.oy) ? o.oy : 28;
+      const isMob = W < 680;
+      const count = isMob ? 120 : 180;
+      const maxPool = isMob ? 26 : 44;
+      const maxCorner = Math.hypot(Math.max(ox, W - ox), Math.max(oy, H - oy));
+      const maxR = maxCorner / 0.70 + 72;
+      const burnDurMs = 1420;
+      const phases = [rand(0, 6.28), rand(0, 6.28), rand(0, 6.28), rand(0, 6.28), rand(0, 6.28)];
+
+      const dpr = W >= 1024 ? 1 : Math.min(global.devicePixelRatio || 1, 1.25);
+      ensureCanvas();
+      ensureSprites();
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      ashPool.length = 0;
+
+      lastMetrics = {
+        active: true,
+        frames: 0,
+        avgFrameMs: 0,
+        maxFrameMs: 0,
+        peakNonEmpty: 0,
+        usedVT: false,
+        lastDir: toDark ? 'day->night' : 'night->day'
+      };
+
+      const canVT = typeof document.startViewTransition === 'function';
+      const session = {
+        vt: null,
+        holdAnim: null,
+        onFinish,
+        finished: false,
+        armedAt: performance.now() + 55,
+        guardOff: null,
+        frameSum: 0,
+        frameMax: 0,
+        frameCnt: 0
+      };
+      activeSession = session;
+
+      function runAshTailLoop(lastTs, maxTailMs) {
+        if (activeSession !== session) return;
+        const limitMs = maxTailMs || 620;
+        const tailStart = performance.now();
+        function tailTick(now) {
+          if (activeSession !== session) return;
+          const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+          lastTs = now;
+          ctx.clearRect(0, 0, W, H);
+          stepAsh(dt, W, H);
+          if (ashPool.length > 0 && (now - tailStart) < limitMs) {
+            raf = requestAnimationFrame(tailTick);
+          } else {
+            raf = 0;
+            ashPool.length = 0;
+            ctx.clearRect(0, 0, W, H);
+            cv.classList.remove('is-active');
+            lastMetrics.active = false;
+            if (activeSession === session) activeSession = null;
+          }
+        }
+        raf = requestAnimationFrame(tailTick);
+      }
+
+      function yieldForInteraction(s) {
+        if (!s || s.finished) return;
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        finishSession(s, false);
+        if (ashPool.length > 0) {
+          runAshTailLoop(performance.now(), 320);
+        } else {
+          if (cv) {
+            cv.classList.remove('is-active');
+            if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+          }
+          lastMetrics.active = false;
+          if (activeSession === s) activeSession = null;
+        }
+      }
+
+      function findScrollable(el) {
+        let cur = el;
+        while (cur && cur !== document.body && cur !== document.documentElement) {
+          try {
+            const st = getComputedStyle(cur);
+            if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && cur.scrollHeight > cur.clientHeight + 1) {
+              return cur;
+            }
+          } catch (e) {}
+          cur = cur.parentElement;
+        }
+        return document.scrollingElement || document.documentElement;
+      }
+
+      function attachInteractGuard(s) {
+        const ACT_SEL = 'button, a, input, textarea, select, label, summary, [data-act], [role="button"], .door-card, .opt-btn, .search-hit, .course-card, .exam-list-row';
+        const isRootTarget = (t) => (!t || t === document.documentElement || t === document.body);
+        const onPointerDown = (e) => {
+          if (activeSession !== s || s.finished) return;
+          if (performance.now() < s.armedAt) return;
+          if (e.isPrimary === false) return;
+          if (!isRootTarget(e.target)) return;
+
+          yieldForInteraction(s);
+          const under = document.elementFromPoint(e.clientX, e.clientY);
+          if (under && /^(INPUT|TEXTAREA|SELECT)$/.test(under.tagName)) {
+            try { under.focus(); } catch (err) {}
+          }
+          if (under && under.id === 'hrbust-canvas') {
+            try {
+              under.dispatchEvent(new PointerEvent('pointerdown', {
+                bubbles: true,
+                cancelable: true,
+                clientX: e.clientX,
+                clientY: e.clientY,
+                pointerId: e.pointerId || 1,
+                pointerType: e.pointerType || 'mouse',
+                button: e.button || 0,
+                buttons: e.buttons || 1
+              }));
+            } catch (err) {}
+          }
+
+          if (e.button === 0 || e.pointerType === 'touch') {
+            clearPendingReplay();
+            const rec = { x: e.clientX, y: e.clientY, target: under, handled: false, timer: 0, cleanup: null };
+            const fireTarget = (cx, cy) => {
+              const hit = document.elementFromPoint(cx, cy) || rec.target;
+              const actEl = (hit && hit.closest) ? (hit.closest(ACT_SEL) || hit) : hit;
+              if (actEl && !isRootTarget(actEl) && typeof actEl.click === 'function') {
+                actEl.click();
+              }
+            };
+            const onCapClick = (ce) => {
+              if (rec.handled) { clearPendingReplay(); return; }
+              if (!isRootTarget(ce.target)) { rec.handled = true; clearPendingReplay(); return; }
+              if (Math.hypot(ce.clientX - rec.x, ce.clientY - rec.y) > 14) {
+                rec.handled = true; clearPendingReplay(); return;
+              }
+              rec.handled = true;
+              try { ce.stopImmediatePropagation(); ce.preventDefault(); } catch (err) {}
+              clearPendingReplay();
+              fireTarget(ce.clientX, ce.clientY);
+            };
+            const onUp = (ue) => {
+              if (rec.handled) return;
+              if (Math.hypot(ue.clientX - rec.x, ue.clientY - rec.y) > 14) {
+                rec.handled = true;
+                clearPendingReplay();
+                return;
+              }
+              rec.timer = setTimeout(() => {
+                if (rec.handled) return;
+                rec.handled = true;
+                clearPendingReplay();
+                fireTarget(ue.clientX, ue.clientY);
+              }, 45);
+            };
+            const expireTimer = setTimeout(() => {
+              if (!rec.handled) clearPendingReplay();
+            }, 350);
+            rec.cleanup = () => {
+              clearTimeout(expireTimer);
+              global.removeEventListener('click', onCapClick, true);
+              global.removeEventListener('pointerup', onUp, true);
+            };
+            pendingReplay = rec;
+            global.addEventListener('click', onCapClick, true);
+            global.addEventListener('pointerup', onUp, { capture: true, once: true });
+          }
+        };
+
+        const onWheel = (e) => {
+          if (activeSession !== s || s.finished) return;
+          if (performance.now() < s.armedAt) return;
+          if (!isRootTarget(e.target)) return;
+          yieldForInteraction(s);
+          const under = document.elementFromPoint(e.clientX, e.clientY);
+          const sc = findScrollable(under);
+          if (sc && typeof sc.scrollBy === 'function') {
+            try { sc.scrollBy(e.deltaX || 0, e.deltaY || 0); } catch (err) {}
+          }
+        };
+
+        global.addEventListener('pointerdown', onPointerDown, true);
+        global.addEventListener('wheel', onWheel, { capture: true, passive: true });
+        s.guardOff = () => {
+          global.removeEventListener('pointerdown', onPointerDown, true);
+          global.removeEventListener('wheel', onWheel, true);
+        };
+      }
+
+      if (!canVT) {
+        // Graceful fallback without View Transitions: instant theme commit + gentle color morph + ember wave
+        document.documentElement.classList.add('is-theme-morph');
+        try { onBeforeStart(); } catch (e) {}
+        try { onCommit(); } catch (e) {}
+        cv.classList.add('is-active');
+        const t0 = performance.now();
+        let last = t0;
+        const fbDur = 780;
+        function fbTick(now) {
+          if (activeSession !== session) return;
+          const dt = Math.min(0.05, Math.max(0.004, (now - last) / 1000));
+          const fMs = now - last;
+          last = now;
+          if (session.frameCnt > 0) {
+            session.frameSum += fMs;
+            if (fMs > session.frameMax) session.frameMax = fMs;
+          }
+          session.frameCnt++;
+          const p = Math.min(1, (now - t0) / fbDur);
+          const baseR = 24 + (maxCorner + 40) * (1 - Math.pow(1 - p, 2.4));
+          ctx.clearRect(0, 0, W, H);
+          computeContour(ox, oy, baseR, p, (now - t0) / 1000, phases, count);
+          const vis = drawBurningEdge(W, H, count, p, (now - t0) / 1000, phases, toDark, maxPool);
+          if (vis > lastMetrics.peakNonEmpty) lastMetrics.peakNonEmpty = vis;
+          stepAsh(dt, W, H);
+          if (p < 1) {
+            raf = requestAnimationFrame(fbTick);
+          } else {
+            lastMetrics.frames = session.frameCnt;
+            lastMetrics.avgFrameMs = +(session.frameSum / Math.max(1, session.frameCnt - 1)).toFixed(2);
+            lastMetrics.maxFrameMs = +session.frameMax.toFixed(2);
+            document.documentElement.classList.remove('is-theme-morph');
+            finishSession(session, false);
+            runAshTailLoop(now, 620);
+          }
+        }
+        raf = requestAnimationFrame(fbTick);
+        return;
+      }
+
+      // Full View Transitions Dual-Layer Paper Burn
+      lastMetrics.usedVT = true;
+      try { onBeforeStart(); } catch (e) {}
+      cv.classList.add('is-active', 'is-vt-layer');
+      document.documentElement.classList.remove('is-theme-morph');
+      document.documentElement.classList.add('is-theme-switching');
+      document.documentElement.style.setProperty('--burn-clip', `path(evenodd, "M-2 -2H${W + 4}V${H + 4}H-2Z")`);
+      attachInteractGuard(session);
+
+      let vt = null;
+      try {
+        vt = document.startViewTransition(() => {
+          onCommit();
+        });
+      } catch (e) {
+        document.documentElement.classList.remove('is-theme-switching');
+        document.documentElement.style.removeProperty('--burn-clip');
+        cv.classList.remove('is-vt-layer', 'is-active');
+        try { onCommit(); } catch (e2) {}
+        finishSession(session, true);
+        return;
+      }
+
+      session.vt = vt;
+      vt.ready.then(() => {
+        document.documentElement.classList.remove('is-theme-switching');
+        if (activeSession !== session || session.finished) return;
+        try {
+          session.holdAnim = document.documentElement.animate(
+            { opacity: [1, 1] },
+            { duration: burnDurMs + 500, pseudoElement: '::view-transition-old(root)' }
+          );
+        } catch (e) {}
+
+        const t0 = performance.now();
+        let last = t0;
+        function tick(now) {
+          if (activeSession !== session || session.finished) return;
+          const dt = Math.min(0.05, Math.max(0.004, (now - last) / 1000));
+          const fMs = now - last;
+          last = now;
+          if (session.frameCnt > 0) {
+            session.frameSum += fMs;
+            if (fMs > session.frameMax) session.frameMax = fMs;
+          }
+          session.frameCnt++;
+
+          const elapsed = now - t0;
+          const p = Math.min(1, elapsed / burnDurMs);
+          let baseR;
+          if (p <= 0.13) {
+            const q = p / 0.13;
+            baseR = 36 * (q * q * (3 - 2 * q));
+          } else {
+            const u = (p - 0.13) / 0.87;
+            const ease = u < 0.5 ? 2.0 * u * u : 1 - Math.pow(-2 * u + 2, 2.15) / 2;
+            baseR = 36 + (maxR - 36) * ease;
+          }
+
+          computeContour(ox, oy, baseR, p, elapsed / 1000, phases, count);
+          document.documentElement.style.setProperty('--burn-clip', buildEvenOddPath(W, H, count));
+          ctx.clearRect(0, 0, W, H);
+          const vis = drawBurningEdge(W, H, count, p, elapsed / 1000, phases, toDark, maxPool);
+          if (vis > lastMetrics.peakNonEmpty) lastMetrics.peakNonEmpty = vis;
+          stepAsh(dt, W, H);
+
+          if (p < 1) {
+            raf = requestAnimationFrame(tick);
+          } else {
+            lastMetrics.frames = session.frameCnt;
+            lastMetrics.avgFrameMs = +(session.frameSum / Math.max(1, session.frameCnt - 1)).toFixed(2);
+            lastMetrics.maxFrameMs = +session.frameMax.toFixed(2);
+            finishSession(session, false);
+            runAshTailLoop(now, 620);
+          }
+        }
+        raf = requestAnimationFrame(tick);
+      }).catch(() => {
+        finishSession(session, true);
+      });
+
+      vt.finished.then(() => {
+        if (!session.finished) {
+          finishSession(session, true);
+        }
+      }).catch(() => {
+        if (!session.finished) {
+          finishSession(session, true);
+        }
+      });
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && activeSession) cancel();
+    });
+
+    return {
+      play,
+      cancel,
+      getMetrics: () => Object.assign({}, lastMetrics)
+    };
+  })();
+
   UQ.particles = {
     setEnabled(val) {
       fxEnabled = !!val;
@@ -9645,6 +11509,9 @@ window.__EMBEDDED_COURSES__ = [];
     burstStar,
     burstWrongClear,
     setComboEmbers,
+    playPaperBurnTransition: paperBurn.play,
+    cancelPaperBurnTransition: paperBurn.cancel,
+    getPaperBurnMetrics: paperBurn.getMetrics,
     closeActiveOverlay,
     hasActiveOverlay: () => !!activeOverlay
   };
@@ -10570,9 +12437,9 @@ window.__EMBEDDED_COURSES__ = [];
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
-      tYaw += dx * 0.0085;
+      tYaw -= dx * 0.0085;
       tPitch = Math.max(-0.22, Math.min(0.88, tPitch + dy * 0.0065));
-      vYaw = dx * 0.003;
+      vYaw = -dx * 0.003;
       vPitch = dy * 0.002;
       lastInteract = performance.now();
     };
@@ -11331,6 +13198,7 @@ window.__EMBEDDED_COURSES__ = [];
     retestDoneIds: new Set(),
 
     focusIdx: {},
+    activeListIdx: {},
     listPage: 0,
     LIST_PAGE_SIZE: 30,
     zenMode: false,
@@ -11524,6 +13392,18 @@ window.__EMBEDDED_COURSES__ = [];
 
   let portalBrandTear = null;
   let aboutBrandTear = null;
+  let activeThemeVt = null;
+  let themeMorphTimer = null;
+  let settingsSpyLockUntil = 0;
+
+  const segResizeObserver = (typeof ResizeObserver === 'function')
+    ? new ResizeObserver((entries) => {
+        for (let i = 0; i < entries.length; i++) {
+          const seg = entries[i].target;
+          if (seg && seg.offsetWidth > 0) syncSegThumb(seg, false);
+        }
+      })
+    : null;
 
   function ensureSegThumb(segEl) {
     if (!segEl) return null;
@@ -11535,6 +13415,10 @@ window.__EMBEDDED_COURSES__ = [];
       segEl.insertBefore(th, segEl.firstChild);
     }
     segEl.classList.add('has-thumb');
+    if (segResizeObserver && !segEl.__segObserved) {
+      segEl.__segObserved = true;
+      try { segResizeObserver.observe(segEl); } catch (e) {}
+    }
     return th;
   }
 
@@ -11543,8 +13427,13 @@ window.__EMBEDDED_COURSES__ = [];
     const th = ensureSegThumb(segEl);
     if (!th) return;
     const active = segEl.querySelector('button.on, button.on-exc, button.on-good, button.on-mid, button.on-poor');
-    if (!active || active.offsetWidth <= 0) {
-      th.classList.remove('is-ready');
+    if (!active || segEl.offsetWidth <= 0 || active.offsetWidth <= 0) {
+      // If container is temporarily hidden (e.g. zenMode), preserve previous measured geometry
+      // and fall back cleanly if it has never been measured yet.
+      if (!th.style.width || th.style.width === '0px') {
+        th.classList.remove('is-ready');
+        segEl.classList.remove('thumb-ready');
+      }
       return;
     }
     if (segEl.classList.contains('eva-tier-seg')) {
@@ -11558,6 +13447,7 @@ window.__EMBEDDED_COURSES__ = [];
     th.style.width = `${active.offsetWidth}px`;
     th.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
     th.classList.add('is-ready');
+    segEl.classList.add('thumb-ready');
     if (!animate) {
       void th.offsetWidth;
       th.style.transition = '';
@@ -11577,7 +13467,9 @@ window.__EMBEDDED_COURSES__ = [];
       const th = ensureSegThumb(segEl);
       if (!th) return null;
       const active = segEl.querySelector('button.on, button.on-exc, button.on-good, button.on-mid, button.on-poor');
-      if (!active || active.offsetWidth <= 0) return { segEl, th, ready: false };
+      if (!active || segEl.offsetWidth <= 0 || active.offsetWidth <= 0) {
+        return { segEl, th, ready: false, hasCached: !!(th.style.width && th.style.width !== '0px') };
+      }
       let tone = '';
       if (segEl.classList.contains('eva-tier-seg')) {
         tone = active.classList.contains('on-exc') ? 'exc'
@@ -11592,12 +13484,19 @@ window.__EMBEDDED_COURSES__ = [];
     for (let i = 0; i < plans.length; i++) {
       const p = plans[i];
       if (!p) continue;
-      if (!p.ready) { p.th.classList.remove('is-ready'); continue; }
+      if (!p.ready) {
+        if (!p.hasCached) {
+          p.th.classList.remove('is-ready');
+          p.segEl.classList.remove('thumb-ready');
+        }
+        continue;
+      }
       if (p.tone) p.th.setAttribute('data-tone', p.tone);
       if (!animate) p.th.style.transition = 'none';
       p.th.style.width = `${p.w}px`;
       p.th.style.transform = `translate3d(${p.x}px, 0, 0)`;
       p.th.classList.add('is-ready');
+      p.segEl.classList.add('thumb-ready');
       if (!animate) needRestore.push(p.th);
       else {
         p.th.classList.add('is-moving');
@@ -11738,8 +13637,6 @@ window.__EMBEDDED_COURSES__ = [];
     }
   }
 
-  let twilightSwapTimer = null;
-  let twilightEndTimer = null;
   function applyTheme(evt) {
     const dark = rt.prefs.theme === 'dark';
     try { localStorage.setItem('serenty_theme_boot', dark ? 'dark' : 'light'); } catch (e) {}
@@ -11759,40 +13656,104 @@ window.__EMBEDDED_COURSES__ = [];
       if (fav) fav.setAttribute('href', makeFaviconUri(dark));
       const touch = document.getElementById('app-touch-icon');
       if (touch) touch.setAttribute('href', dark ? './icons/apple-touch-icon-180-dark.png' : './icons/apple-touch-icon-180.png');
-      if (ambientMode !== 'skip' && UQ.particles && UQ.particles.ambientBackdrop) {
-        UQ.particles.ambientBackdrop.onThemeChange(ambientMode === true, dark);
+      if (UQ.particles && UQ.particles.ambientBackdrop) {
+        UQ.particles.ambientBackdrop.onThemeChange(ambientMode === 'smooth', dark);
       }
       if (portalBrandTear && typeof portalBrandTear.onThemeChange === 'function') portalBrandTear.onThemeChange();
       else if (portalBrandTear) portalBrandTear.rebuild();
       if (aboutBrandTear && typeof aboutBrandTear.onThemeChange === 'function') aboutBrandTear.onThemeChange();
       else if (aboutBrandTear) aboutBrandTear.rebuild();
+      if (rt.space === 'portal' && UQ.hrbustModel && typeof UQ.hrbustModel.renderOnce === 'function') {
+        UQ.hrbustModel.renderOnce();
+      }
       syncPortalTopThemeBtn();
     };
     const reduced = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const veil = document.getElementById('serenty-twilight-veil');
-    if (twilightSwapTimer) { clearTimeout(twilightSwapTimer); twilightSwapTimer = null; }
-    if (twilightEndTimer) { clearTimeout(twilightEndTimer); twilightEndTimer = null; }
-    if (!reduced && evt && veil) {
-      // Sunset / sunrise GPU horizon veil: ambient backdrop & 3D model stay alive at full FPS!
-      veil.classList.remove('is-sunset', 'is-sunrise');
-      void veil.offsetWidth;
-      veil.classList.add(dark ? 'is-sunset' : 'is-sunrise');
-      if (UQ.particles && UQ.particles.ambientBackdrop) {
-        UQ.particles.ambientBackdrop.onThemeChange(true, dark);
+    const canBurn = !!(UQ.particles && typeof UQ.particles.playPaperBurnTransition === 'function');
+
+    if (evt && evt.target && evt.target.closest) {
+      const btn = evt.target.closest('button');
+      if (btn) {
+        btn.classList.remove('theme-icon-morph');
+        void btn.offsetWidth;
+        btn.classList.add('theme-icon-morph');
+        clearTimeout(btn.__tmTimer);
+        btn.__tmTimer = setTimeout(() => btn.classList.remove('theme-icon-morph'), 420);
       }
-      twilightSwapTimer = setTimeout(() => {
-        twilightSwapTimer = null;
-        commitVarsAndCanvases('skip');
-      }, 175);
-      twilightEndTimer = setTimeout(() => {
-        twilightEndTimer = null;
-        veil.classList.remove('is-sunset', 'is-sunrise');
+    }
+
+    if (UQ.particles && typeof UQ.particles.cancelPaperBurnTransition === 'function') {
+      UQ.particles.cancelPaperBurnTransition();
+    }
+    if (activeThemeVt && typeof activeThemeVt.skipTransition === 'function') {
+      try { activeThemeVt.skipTransition(); } catch (e) {}
+      activeThemeVt = null;
+    }
+    if (themeMorphTimer) { clearTimeout(themeMorphTimer); themeMorphTimer = null; }
+
+    if (!reduced && evt && canBurn) {
+      const vw = window.innerWidth || 1024;
+      const vh = window.innerHeight || 768;
+      let ox = vw - 48;
+      let oy = 28;
+      const srcBtn = (evt.currentTarget && evt.currentTarget.getBoundingClientRect)
+        ? evt.currentTarget
+        : (evt.target && evt.target.closest ? evt.target.closest('button') : null);
+      if (srcBtn && srcBtn.getBoundingClientRect) {
+        const r = srcBtn.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          ox = r.left + r.width * 0.5;
+          oy = r.top + r.height * 0.5;
+        }
+      } else if (typeof evt.clientX === 'number' && typeof evt.clientY === 'number' && (evt.clientX > 0 || evt.clientY > 0)) {
+        ox = evt.clientX;
+        oy = evt.clientY;
+      }
+
+      let pausedAmbient = false;
+      let pausedModel = false;
+      let resumed = false;
+      const resumeAll = () => {
+        if (resumed) return;
+        resumed = true;
+        if (pausedAmbient && UQ.particles && UQ.particles.ambientBackdrop) {
+          UQ.particles.ambientBackdrop.resume();
+        }
+        if (pausedModel && UQ.hrbustModel && typeof UQ.hrbustModel.resume === 'function') {
+          UQ.hrbustModel.resume();
+        }
         if (typeof requestIdleCallback === 'function') requestIdleCallback(syncNative, { timeout: 300 });
         else syncNative();
-      }, 610);
+      };
+
+      UQ.particles.playPaperBurnTransition({
+        ox,
+        oy,
+        toDark: dark,
+        onBeforeStart: () => {
+          if (UQ.particles && UQ.particles.ambientBackdrop) {
+            const st = UQ.particles.ambientBackdrop.getState();
+            if (st && st.enabled && !st.paused) {
+              UQ.particles.ambientBackdrop.pause();
+              pausedAmbient = true;
+            }
+          }
+          if (UQ.hrbustModel && typeof UQ.hrbustModel.getStats === 'function') {
+            const ms = UQ.hrbustModel.getStats();
+            if (ms && ms.running && !ms.paused && typeof UQ.hrbustModel.pause === 'function') {
+              UQ.hrbustModel.pause();
+              pausedModel = true;
+            }
+          }
+        },
+        onCommit: () => {
+          commitVarsAndCanvases('instant');
+        },
+        onFinish: resumeAll
+      });
     } else {
-      if (veil) veil.classList.remove('is-sunset', 'is-sunrise');
-      commitVarsAndCanvases(false);
+      document.documentElement.classList.remove('is-theme-switching', 'is-theme-morph');
+      commitVarsAndCanvases('instant');
       syncNative();
     }
   }
@@ -12122,6 +14083,11 @@ window.__EMBEDDED_COURSES__ = [];
       if (zenIdleTimer) { clearTimeout(zenIdleTimer); zenIdleTimer = null; }
       const btn = document.querySelector('.zen-exit-btn');
       if (btn) btn.classList.remove('is-idle');
+      const mainCol = document.getElementById('main-col');
+      if (mainCol) {
+        syncAllSegThumbs(mainCol, false);
+        requestAnimationFrame(() => syncAllSegThumbs(mainCol, false));
+      }
     }
   }
 
@@ -12230,6 +14196,15 @@ window.__EMBEDDED_COURSES__ = [];
         }
       });
     }
+    // Clear transient reveal/draft UI states so cloze/flashcard/calc start masked on the new round
+    baseIds.forEach(qid => {
+      delete rt.openClozes[qid];
+      delete rt.revealed[qid];
+      delete rt.calcStepShown[qid];
+      delete rt.multiDraft[qid];
+      if (rt.expFoldOpen) delete rt.expFoldOpen[qid];
+      delete rt.feedbackById[qid];
+    });
     // Preserve mastery, wrongCount, inWrongBook, conqueredAt, tabEggs & overall stats!
     rt.focusIdx[tid] = 0;
     rt.listPage = 0;
@@ -12473,7 +14448,7 @@ window.__EMBEDDED_COURSES__ = [];
     if (!ext && (!inWb || wc < 1)) return '';
     const tier = wc >= 4 ? 4 : (wc >= 3 ? 3 : (wc >= 2 ? 2 : 1));
     const lbl = wc >= 4 ? `顽固错题 · 错 ${wc} 次` : `错 ${wc} 次`;
-    return `<span class="wrong-flame-badge ${ext ? 'is-extinguishing' : ''}" data-tier="${tier}" title="${esc(lbl)}" aria-label="${esc(lbl)}"><svg class="wf-svg" viewBox="0 0 16 18" aria-hidden="true"><path fill="currentColor" d="M8.6 0.8C8.8 3.6 6.2 5.4 5.2 7.6C4.7 8.7 4.6 9.8 5.0 10.9C4.1 10.4 3.5 9.5 3.3 8.4C1.8 10.1 1.3 12.2 2.2 14.3C3.2 16.5 5.4 17.6 8.0 17.6C11.7 17.6 14.4 15.0 14.4 11.4C14.4 8.2 12.2 5.6 10.7 3.7C10.0 2.8 9.2 1.8 8.6 0.8Z"/><path fill="rgba(255,244,228,0.68)" d="M8.1 8.5C8.2 9.9 6.8 10.9 6.4 12.1C5.8 13.7 6.8 15.4 8.4 15.4C10.1 15.4 11.2 14.0 11.1 12.3C11.0 10.9 9.5 9.7 8.1 8.5Z"/></svg><span>${wc}</span></span>`;
+    return `<span class="wrong-flame-badge ${ext ? 'is-extinguishing' : ''}" data-tier="${tier}" title="${esc(lbl)}" aria-label="${esc(lbl)}"><svg class="wf-svg" viewBox="0 0 16 18" aria-hidden="true"><path class="wf-outer" fill="currentColor" d="M8.6 0.8C8.8 3.6 6.2 5.4 5.2 7.6C4.7 8.7 4.6 9.8 5.0 10.9C4.1 10.4 3.5 9.5 3.3 8.4C1.8 10.1 1.3 12.2 2.2 14.3C3.2 16.5 5.4 17.6 8.0 17.6C11.7 17.6 14.4 15.0 14.4 11.4C14.4 8.2 12.2 5.6 10.7 3.7C10.0 2.8 9.2 1.8 8.6 0.8Z"/><path class="wf-core" fill="rgba(255,238,196,0.88)" d="M8.1 8.5C8.2 9.9 6.8 10.9 6.4 12.1C5.8 13.7 6.8 15.4 8.4 15.4C10.1 15.4 11.2 14.0 11.1 12.3C11.0 10.9 9.5 9.7 8.1 8.5Z"/><circle class="wf-spark" cx="10.8" cy="3.6" r="1.1" fill="#F2C66D"/></svg><span>${wc}</span></span>`;
   }
 
   function hasExpTeach(q) {
@@ -13336,10 +15311,28 @@ window.__EMBEDDED_COURSES__ = [];
   }
 
   // ===== Render PC Right Workbench & Mobile Left Drawer =====
+  function getCurrentSheetIdx() {
+    if (rt.prefs.viewMode === 'focus') return rt.focusIdx[rt.tab] || 0;
+    const v = rt.activeListIdx && rt.activeListIdx[rt.tab];
+    return typeof v === 'number' ? v : -1;
+  }
+
+  function syncSheetCurHighlight(idx) {
+    ['#pc-workbench', '#workbench-drawer-body', '#sheet-body'].forEach(sel => {
+      const box = document.querySelector(sel);
+      if (!box) return;
+      box.querySelectorAll('.s-dot.cur').forEach(b => b.classList.remove('cur'));
+      if (idx >= 0) {
+        const hit = box.querySelector(`.s-dot[data-val="${idx}"]`);
+        if (hit) hit.classList.add('cur');
+      }
+    });
+  }
+
   function buildWorkbenchInnerHtml(ids, inDrawer) {
     const stats = engine.computeOverallStats(rt.idx, rt.progress);
     const diag = engine.computeTopicDiagnostics(rt.idx, rt.progress);
-    const curIdx = rt.prefs.viewMode === 'focus' ? (rt.focusIdx[rt.tab] || 0) : -1;
+    const curIdx = getCurrentSheetIdx();
     const sheetSlice = ids.slice(0, 120);
 
     const sheetDots = sheetSlice.map((id, i) => {
@@ -13407,28 +15400,34 @@ window.__EMBEDDED_COURSES__ = [];
 
   function updateWorkbenchInPlace(qid, ids) {
     if (!rt.idx || !rt.progress) return;
-    const wb = document.getElementById('pc-workbench');
-    if (!wb) return;
     const stats = engine.computeOverallStats(rt.idx, rt.progress);
-    const pEl = wb.querySelector('[data-wb-stat="progress"]');
-    const aEl = wb.querySelector('[data-wb-stat="acc"]');
-    const wEl = wb.querySelector('[data-wb-stat="wrong"]');
-    if (pEl) pEl.textContent = `${stats.done}/${stats.total}`;
-    if (aEl) aEl.textContent = stats.objAcc === null ? '--' : stats.objAcc + '%';
-    if (wEl) {
-      wEl.textContent = String(stats.wrongBook);
-      wEl.style.color = stats.wrongBook > 0 ? 'var(--red)' : 'var(--green)';
-    }
     const list = ids || rt.lastRenderedIds || [];
     const idx = list.indexOf(qid);
-    if (idx >= 0 && idx < 120) {
-      const dot = wb.querySelector(`.wb-sheet-grid .s-dot[data-val="${idx}"]`);
-      if (dot) {
-        const curIdx = rt.prefs.viewMode === 'focus' ? (rt.focusIdx[rt.tab] || 0) : -1;
-        const dm = getDotMeta(qid);
-        dot.className = `s-dot ${dm.cls} ${dm.lastErr ? 'last-err' : ''} ${idx === curIdx ? 'cur' : ''}`.trim();
+    const curIdx = getCurrentSheetIdx();
+    const targets = [];
+    const wb = document.getElementById('pc-workbench');
+    if (wb) targets.push(wb);
+    const drawer = document.getElementById('workbench-drawer');
+    const drawerBody = document.getElementById('workbench-drawer-body');
+    if (drawer && drawer.classList.contains('open') && drawerBody) targets.push(drawerBody);
+    targets.forEach(host => {
+      const pEl = host.querySelector('[data-wb-stat="progress"]');
+      const aEl = host.querySelector('[data-wb-stat="acc"]');
+      const wEl = host.querySelector('[data-wb-stat="wrong"]');
+      if (pEl) pEl.textContent = `${stats.done}/${stats.total}`;
+      if (aEl) aEl.textContent = stats.objAcc === null ? '--' : stats.objAcc + '%';
+      if (wEl) {
+        wEl.textContent = String(stats.wrongBook);
+        wEl.style.color = stats.wrongBook > 0 ? 'var(--red)' : 'var(--green)';
       }
-    }
+      if (idx >= 0 && idx < 120) {
+        const dot = host.querySelector(`.wb-sheet-grid .s-dot[data-val="${idx}"]`);
+        if (dot) {
+          const dm = getDotMeta(qid);
+          dot.className = `s-dot ${dm.cls} ${dm.lastErr ? 'last-err' : ''} ${idx === curIdx ? 'cur' : ''}`.trim();
+        }
+      }
+    });
   }
 
   function renderHeatmapCard() {
@@ -13508,6 +15507,8 @@ window.__EMBEDDED_COURSES__ = [];
     renderTopbar();
     renderMain(ids);
     renderWorkbench(ids);
+    const wbDr = document.getElementById('workbench-drawer');
+    if (wbDr && wbDr.classList.contains('open')) renderWorkbenchDrawer();
     requestAnimationFrame(() => syncAllSegThumbs(document.getElementById('main-col'), false));
     syncComboEmbers();
     rt.justPickedId = '';
@@ -13934,11 +15935,11 @@ window.__EMBEDDED_COURSES__ = [];
       const slot = map[tid];
       if (!slot) return;
       const lbl = slot.lastLabel || tid;
-      if (slot.kingAt > 0) out.push({ tabId: tid, variant: 'king', label: lbl, acc: slot.lastAcc });
-      if (slot.grubAt > 0) out.push({ tabId: tid, variant: 'grub', label: lbl, acc: slot.lastAcc });
+      if (slot.kingAt > 0) out.push({ tabId: tid, variant: 'king', label: lbl, acc: slot.lastAcc, unlockedAt: Number(slot.kingAt) || 0 });
+      if (slot.grubAt > 0) out.push({ tabId: tid, variant: 'grub', label: lbl, acc: slot.lastAcc, unlockedAt: Number(slot.grubAt) || 0 });
     });
     if (out.length === 0 && prog.easterEggUnlockedAt > 0) {
-      out.push({ tabId: 'exam', variant: 'king', label: '选择题', acc: null });
+      out.push({ tabId: 'exam', variant: 'king', label: '选择题', acc: null, unlockedAt: Number(prog.easterEggUnlockedAt) || 0 });
     }
     return out;
   }
@@ -13963,10 +15964,23 @@ window.__EMBEDDED_COURSES__ = [];
       const fullPack = await store.loadCourse(c.courseId);
       const accent = (fullPack && fullPack.courseMeta && fullPack.courseMeta.accent) || 'navy';
       const exDisp = formatExamDisplay(getCourseExamInfo(c.courseId, fullPack));
-      const eggEntries = active ? getUnlockedEggEntries(p).slice(0, 2) : [];
-      const eggBadges = eggEntries.map(eg =>
-        `<button class="egg-trophy-btn ${eg.variant === 'grub' ? 'is-grub' : ''}" data-act="replay-tab-egg" data-val="${esc(eg.tabId)}" data-variant="${eg.variant}" title="重温${esc(eg.label)}${eg.variant === 'grub' ? '做题蛆' : '做题王'}彩蛋">${eg.variant === 'grub' ? '🐛' : '🏆'} ${esc(eg.variant === 'grub' ? '做题蛆' : '做题王')}</button>`
-      ).join('');
+      const allEggs = getUnlockedEggEntries(p);
+      const kingList = allEggs.filter(eg => eg.variant === 'king').sort((a, b) => (b.unlockedAt || 0) - (a.unlockedAt || 0));
+      const grubList = allEggs.filter(eg => eg.variant === 'grub').sort((a, b) => (b.unlockedAt || 0) - (a.unlockedAt || 0));
+      const badgeParts = [];
+      if (kingList.length > 0) {
+        const latest = kingList[0];
+        const kNames = kingList.map(x => x.label).join('、');
+        const multHtml = kingList.length >= 2 ? `<span class="egg-mult">×${kingList.length}</span>` : '';
+        badgeParts.push(`<button class="egg-trophy-btn" data-act="replay-tab-egg" data-course="${esc(c.courseId)}" data-val="${esc(latest.tabId)}" data-variant="king" title="已累计 ${kingList.length} 座做题王奖杯（${esc(kNames)}）· 点击重温">🏆 做题王${multHtml}</button>`);
+      }
+      if (grubList.length > 0) {
+        const latestG = grubList[0];
+        const gNames = grubList.map(x => x.label).join('、');
+        const multG = grubList.length >= 2 ? `<span class="egg-mult">×${grubList.length}</span>` : '';
+        badgeParts.push(`<button class="egg-trophy-btn is-grub" data-act="replay-tab-egg" data-course="${esc(c.courseId)}" data-val="${esc(latestG.tabId)}" data-variant="grub" title="已触发 ${grubList.length} 次做题蛆彩蛋（${esc(gNames)}）· 点击重温">🐛 做题蛆${multG}</button>`);
+      }
+      const eggBadges = badgeParts.join('');
       let rightAct = `<span class="badge ${active ? 'b-diel' : 'b-topic'}">${active ? '当前' : (c.isBuiltin ? '内置' : '自导')}</span>`;
       if (rt.bookshelfManageMode) {
         rightAct = `<span style="display:inline-flex;gap:5px;align-items:center;">
@@ -14197,7 +16211,7 @@ window.__EMBEDDED_COURSES__ = [];
   function renderSheetModal() {
     const body = document.getElementById('sheet-body');
     const ids = rt.lastRenderedIds || [];
-    const curIdx = rt.prefs.viewMode === 'focus' ? (rt.focusIdx[rt.tab] || 0) : -1;
+    const curIdx = getCurrentSheetIdx();
     body.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12.5px;color:var(--ink2);flex-wrap:wrap;gap:6px;">
       <span>共 ${ids.length} 题</span>
       <button class="pill-btn" data-act="jump-next-todo">跳到下一未做</button>
@@ -14254,7 +16268,7 @@ window.__EMBEDDED_COURSES__ = [];
           <canvas class="brand-tear-canvas" aria-label="Serenty 交互品牌标志"></canvas>
         </div>
         <div style="font-size:11.5px;color:var(--ink3);line-height:1.45;flex:1;min-width:140px;">
-          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.2.0')} · 光轨晶格</b>
+          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.0')} · 固定签名与三端更新</b>
           悬停划过体验相位撕裂，轻点脉冲重组
         </div>
       </div>
@@ -14273,6 +16287,123 @@ window.__EMBEDDED_COURSES__ = [];
         aboutBrandTear = UQ.particles.mountBrandTear(wrap, { isHero: true, onTap: () => triggerHaptic('jelly') });
       });
     }
+  }
+
+  function getUpdatePlatformLabel(st) {
+    if (!st) return '离线网页';
+    if (st.platform === 'windows-tauri') return st.installMode === 'nsis' ? 'Windows 安装版' : 'Windows 便携版';
+    if (st.platform === 'android-webview') return 'Android 原生 APK';
+    if (st.platform === 'pwa') return 'iPhone / 浏览器 PWA';
+    return '单文件离线网页';
+  }
+
+  function renderUpdateCardHtml(st) {
+    const upd = UQ.updater;
+    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.0' });
+    const platLabel = getUpdatePlatformLabel(u);
+    const hasNew = u.status === 'available' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'need_permission' || u.status === 'installing' || u.status === 'restarting' || u.status === 'pwa_ready';
+    const isBusy = u.status === 'checking' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'installing' || u.status === 'restarting';
+    const skipped = (rt.prefs && rt.prefs.skippedUpdateVersion) || '';
+    const isSkipped = u.remoteVersion && skipped === u.remoteVersion && u.status === 'available';
+
+    let badgeHtml = '';
+    if (u.status === 'checking') badgeHtml = '<span class="upd-pill">检查中…</span>';
+    else if (u.status === 'up_to_date') badgeHtml = '<span class="upd-pill is-ok">已是最新</span>';
+    else if (u.status === 'pwa_ready') badgeHtml = '<span class="upd-pill">新版就绪</span>';
+    else if (hasNew) badgeHtml = `<span class="upd-pill">发现 v${esc(u.remoteVersion || '新版')}</span>`;
+    else if (u.status === 'error') badgeHtml = '<span class="upd-pill is-warn">检查失败</span>';
+
+    const sizeTxt = (u.asset && u.asset.size && upd) ? ` · ${upd.formatBytesMB(u.asset.size)}` : '';
+    const modeNote = (u.platform === 'windows-tauri' && u.installMode === 'portable' && !u.canWriteSelfDir)
+      ? `<div class="upd-warn">当前便携版所在目录不可写，请移动到用户目录或点击「发布页」手动下载。</div>`
+      : '';
+    const sigWarn = u.signatureMismatch
+      ? `<div class="upd-warn">检测到签名证书切换（如 debug 签名升至正式固定签名）。无法直接覆盖安装：请先导出整机备份，卸载旧版后再安装新版并恢复。</div>`
+      : '';
+    const skipNote = isSkipped ? `<div style="font-size:11.5px;color:var(--ink3);">你已跳过 v${esc(u.remoteVersion)} 的静默提醒，仍可在此随时更新。</div>` : '';
+    const notesHtml = (hasNew && u.releaseNotes) ? `<div class="upd-notes">${esc(u.releaseNotes)}</div>` : '';
+    const errHtml = u.errorMessage ? `<div class="upd-err">${esc(u.errorMessage)}</div>` : '';
+    const unsupportedHtml = u.status === 'unsupported'
+      ? `<div style="font-size:12px;color:var(--ink3);line-height:1.5;">当前为单文件离线 HTML，可直接前往发布页获取最新版或切换为 Windows / Android / iPhone PWA 版享受一键更新。</div>`
+      : '';
+
+    let progHtml = '';
+    if (u.status === 'downloading' || u.status === 'verifying' || u.status === 'installing' || u.status === 'restarting') {
+      const p = u.progress || {};
+      const pct = (typeof p.percent === 'number' && p.percent >= 0) ? Math.min(100, p.percent) : 32;
+      const dlText = (p.totalBytes > 0 && upd)
+        ? `${upd.formatBytesMB(p.downloadedBytes)} / ${upd.formatBytesMB(p.totalBytes)}`
+        : (p.downloadedBytes > 0 && upd ? upd.formatBytesMB(p.downloadedBytes) : '');
+      progHtml = `<div class="upd-prog-wrap">
+        <div class="upd-prog-bar"><div class="upd-prog-fill" style="width:${pct}%;"></div></div>
+        <div class="upd-prog-txt"><span>${esc(p.message || '正在处理更新…')}</span><span>${esc(dlText || (p.percent >= 0 ? pct + '%' : ''))}</span></div>
+      </div>`;
+    }
+
+    const actions = [];
+    if (u.status === 'downloading') {
+      actions.push(`<button class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="cancel-app-update">取消下载</button>`);
+    } else if (u.status === 'need_permission') {
+      actions.push(`<button class="btn-primary" style="flex:1.2;height:34px;font-size:12.5px;" data-act="open-update-perm">去授权安装权限</button>`);
+      actions.push(`<button class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="install-ready-apk">已授权，立即安装</button>`);
+    } else if (u.status === 'pwa_ready' || (u.status === 'available' && u.platform === 'pwa')) {
+      actions.push(`<button class="btn-primary" style="flex:1.3;height:34px;font-size:12.5px;" data-act="start-app-update" ${isBusy ? 'disabled' : ''}>立即更新并刷新</button>`);
+      if (u.remoteVersion) actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="skip-app-update">跳过此版本</button>`);
+    } else if (u.status === 'available' && !u.signatureMismatch) {
+      actions.push(`<button class="btn-primary" style="flex:1.3;height:34px;font-size:12.5px;" data-act="start-app-update" ${isBusy ? 'disabled' : ''}>立即更新（自动备份${esc(sizeTxt)}）</button>`);
+      actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="skip-app-update">跳过</button>`);
+    } else {
+      actions.push(`<button class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="check-app-update" ${isBusy ? 'disabled' : ''}>${u.status === 'checking' ? '正在检查…' : '检查更新'}</button>`);
+    }
+    actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="export-full-backup">导出整机备份</button>`);
+    if (u.platform === 'web' || u.status === 'error' || u.signatureMismatch) {
+      actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="open-release-page">发布页</button>`);
+    }
+
+    return `<div class="upd-card ${hasNew ? 'has-new' : ''}">
+      <div class="upd-head">
+        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.0')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
+        ${badgeHtml}
+      </div>
+      ${u.autoBackupAt ? `<div style="font-size:11px;color:var(--green);">已于 ${esc(fmtSyncTime(u.autoBackupAt))} 完成自动整机备份</div>` : ''}
+      ${modeNote}${sigWarn}${skipNote}${unsupportedHtml}${notesHtml}${progHtml}${errHtml}
+      <div class="upd-actions">${actions.join('')}</div>
+    </div>`;
+  }
+
+  function renderUpdateModal() {
+    const body = document.getElementById('update-modal-body');
+    if (!body) return;
+    body.innerHTML = renderUpdateCardHtml();
+  }
+
+  function syncUpdateBadges(st) {
+    const u = st || (UQ.updater ? UQ.updater.getState() : null);
+    const show = !!(u && u.hasUnreadBadge);
+    document.querySelectorAll('[data-open="settings-modal"]').forEach(btn => {
+      let dot = btn.querySelector('.upd-dot');
+      if (show && !dot) {
+        dot = document.createElement('span');
+        dot.className = 'upd-dot';
+        dot.setAttribute('aria-label', '发现新版本');
+        btn.appendChild(dot);
+      } else if (!show && dot) {
+        dot.remove();
+      }
+    });
+    const pBtn = document.getElementById('portal-update-btn');
+    if (pBtn) {
+      pBtn.hidden = !show;
+      if (show) pBtn.textContent = `新版 v${u.remoteVersion || ''}`;
+    }
+  }
+
+  function refreshUpdateUi(st) {
+    syncUpdateBadges(st);
+    const slot = document.getElementById('settings-update-slot');
+    if (slot) slot.innerHTML = renderUpdateCardHtml(st);
+    const m = document.getElementById('update-modal');
+    if (m && m.classList.contains('open')) renderUpdateModal();
   }
 
   function renderSettingsModal() {
@@ -14370,8 +16501,9 @@ window.__EMBEDDED_COURSES__ = [];
         ${(() => {
           const eggs = getUnlockedEggEntries(rt.progress);
           if (eggs.length === 0) return '';
+          const kingCount = eggs.filter(eg => eg.variant === 'king').length;
           return `<div class="switch-row" style="flex-wrap:wrap;">
-            <div class="sw-txt"><b>已解锁题型彩蛋</b><small>答完全部某类题型 &gt;90% 做题王 / &lt;60% 做题蛆</small></div>
+            <div class="sw-txt"><b>已解锁题型彩蛋${kingCount >= 2 ? ` · 做题王 ×${kingCount}` : ''}</b><small>答完全部某类题型 &gt;90% 做题王 / &lt;60% 做题蛆</small></div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
               ${eggs.map(eg => `<button class="egg-trophy-btn ${eg.variant === 'grub' ? 'is-grub' : ''}" data-act="replay-tab-egg" data-val="${esc(eg.tabId)}" data-variant="${eg.variant}">${eg.variant === 'grub' ? '🐛' : '🏆'} ${esc(eg.label)}${eg.variant === 'grub' ? '蛆' : '王'}</button>`).join('')}
             </div>
@@ -14388,9 +16520,11 @@ window.__EMBEDDED_COURSES__ = [];
       </div>
 
       <div class="panel-sec" id="set-sec-data">
+        <div class="panel-h">应用更新与整机备份</div>
+        <div id="settings-update-slot" style="margin-bottom:12px;">${renderUpdateCardHtml()}</div>
         <div class="panel-h">当前课程质检摘要</div>
         <div style="padding:10px 12px;border-radius:10px;background:var(--surface2);font-size:12.5px;line-height:1.7;border:1px solid var(--card-border);">
-          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.3.0')}</strong></div>
+          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.0')}</strong></div>
           <div>题库统计：共 <strong>${st.total || 0}</strong> 题（单选 ${st.single || 0} / 多选 ${st.multi || 0} / 判断 ${st.judge || 0} / 填空 ${st.cloze || 0} / 抽背 ${st.flashcard || 0} / 简答计算 ${st.calc || 0}）</div>
           <div>增强覆盖：含傻瓜教学 <strong>${st.expTeach || 0}</strong> 题 · 矢量图 <strong>${st.svgAssets || 0}</strong> 张 · 原图 <strong>${st.imgAssets || 0}</strong> 张 · 校验错误 <strong>${rt.validation ? rt.validation.errors.length : 0}</strong></div>
         </div>
@@ -14444,6 +16578,10 @@ window.__EMBEDDED_COURSES__ = [];
           <span style="opacity:.65;">寓意 ›</span>
         </button>
       </div>`;
+    body.scrollTop = 0;
+    settingsSpyLockUntil = 0;
+    const anchorSeg = body.querySelector('#seg-settings-anchor');
+    if (anchorSeg) anchorSeg.dataset.activeSec = 'set-sec-pref';
     syncAllSegThumbs(body, false);
   }
 
@@ -14470,6 +16608,7 @@ window.__EMBEDDED_COURSES__ = [];
     else if (id === 'bookshelf-modal') renderBookshelfModal();
     else if (id === 'exam-modal') renderExamModal();
     else if (id === 'about-serenty-modal') renderAboutSerentyModal();
+    else if (id === 'update-modal') renderUpdateModal();
     else if (id === 'campus-modal') {
       enterSpace('campus');
       return;
@@ -15106,8 +17245,10 @@ window.__EMBEDDED_COURSES__ = [];
     const curP = campus.getCurrentPeriodIndex();
 
     const roleLabel = (s) => {
-      if (s.role === 'week' || /whichweek|zc|week/i.test(s.name || '')) return '教学周';
-      return ({ area: '教学区', building: '教学楼', room: '教室', week: '教学周', weekday: '星期' })[s.role] || s.name;
+      const roleMap = { area: '教学区', building: '教学楼', room: '教室', week: '教学周', weekday: '星期' };
+      if (s.role && roleMap[s.role]) return roleMap[s.role];
+      if (/whichweek|zc|weekno|weeknum/i.test(s.name || '')) return '教学周';
+      return s.name;
     };
     const controlsHtml = fm && fm.selects.length > 0
       ? `<div class="room-filter-grid">
@@ -15530,6 +17671,7 @@ window.__EMBEDDED_COURSES__ = [];
           </div>
         </div>
         <div class="portal-tools">
+          <button class="v2-btn" id="portal-update-btn" data-open="update-modal" title="发现新版本，点击查看更新" hidden></button>
           <span id="portal-campus-chip" class="v2-chip portal-status-chip ${statusCls}" style="cursor:pointer;" data-open="settings-modal" title="点击切换哈理工/通用高校模式"><span class="live-dot" style="background:${!hrbust ? 'var(--indigo)' : (rt.campus.loggedIn ? 'var(--green)' : (rt.campusTask ? 'var(--amber)' : 'var(--ink3)'))};"></span>${esc(statusTxt)}</span>
           <button class="v2-btn" id="portal-theme-btn" data-act="toggle-theme" title="切换日间/夜间主题">${ic(isDark ? 'sun' : 'moon', 'ic-sm')}<span class="tool-lbl">${isDark ? '日间' : '夜间'}</span></button>
           <button class="v2-btn" data-act="open-focus" title="打开专注星仪番茄钟屏保">${ic('focus', 'ic-sm')}<span class="tool-lbl">专注</span></button>
@@ -16873,10 +19015,20 @@ window.__EMBEDDED_COURSES__ = [];
       return;
     }
     if (act === 'settings-jump-sec') {
+      const body = document.getElementById('settings-body');
       const seg = document.getElementById('seg-settings-anchor');
-      if (seg) setSegActiveInPlace(seg, val, true);
+      if (seg) {
+        seg.dataset.activeSec = val;
+        setSegActiveInPlace(seg, val, true);
+      }
       const sec = document.getElementById(val);
-      if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      if (body && sec) {
+        settingsSpyLockUntil = performance.now() + 750;
+        const anchorBar = body.querySelector('.settings-anchor-bar');
+        const anchorH = (anchorBar ? anchorBar.offsetHeight : 48) + 8;
+        const targetTop = body.scrollTop + (sec.getBoundingClientRect().top - body.getBoundingClientRect().top) - anchorH;
+        body.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
+      }
       return;
     }
     if (act === 'copy-room-diag') {
@@ -17436,8 +19588,12 @@ window.__EMBEDDED_COURSES__ = [];
     }
     if (act === 'replay-tab-egg') {
       e.stopPropagation();
+      const targetCid = el.getAttribute('data-course');
       const variant = el.getAttribute('data-variant') === 'grub' ? 'grub' : 'king';
       closeAllModals();
+      if (targetCid && (!rt.course || rt.course.courseMeta.courseId !== targetCid)) {
+        await activateCourse(targetCid, false);
+      }
       checkTabEasterEgg(val, variant);
       return;
     }
@@ -17809,6 +19965,11 @@ window.__EMBEDDED_COURSES__ = [];
         const rec = merge.normRec(rt.progress.records[qid]);
         rec.status = 'unseen'; rec.choice = null;
         rt.progress.records[qid] = rec;
+        delete rt.openClozes[qid];
+        delete rt.revealed[qid];
+        delete rt.calcStepShown[qid];
+        delete rt.multiDraft[qid];
+        if (rt.expFoldOpen) delete rt.expFoldOpen[qid];
         delete rt.feedbackById[qid];
         if (q && (q.kind === 'single' || q.kind === 'multi') && q.allowOptionShuffle !== false) {
           rt.progress.optOrder[qid] = engine.shuffleDifferent(engine.getOptOrder(q, rt.progress));
@@ -17817,7 +19978,7 @@ window.__EMBEDDED_COURSES__ = [];
       rt.focusIdx.wrong = 0;
       renderAll();
       saveProg(false);
-      showToast(`已开启本轮重测（${wIds.length} 题，答对计入连对）`);
+      showToast(`已开启本轮重测（${wIds.length} 题，答案已遮挡，答对熄灭火苗）`);
       return;
     }
     if (act === 'exit-retest') { rt.retestRoundIds = null; rt.retestDoneIds.clear(); rt.pinnedKeepIds.clear(); renderAll(); return; }
@@ -17840,6 +20001,7 @@ window.__EMBEDDED_COURSES__ = [];
       return;
     }
     if (act === 'drill-topic') {
+      closeModal('workbench-drawer');
       if (rt.tab === 'wrong') rt.tab = (rt.idx.tabs && rt.idx.tabs[0]) ? rt.idx.tabs[0].id : 'exam';
       rt.groupFilter = 'all'; rt.sourceFilter = 'all'; rt.topicFilter = val;
       rt.focusIdx[rt.tab] = 0; rt.listPage = 0;
@@ -17848,15 +20010,31 @@ window.__EMBEDDED_COURSES__ = [];
     }
     if (act === 'jump-idx') {
       const idx = parseInt(val, 10);
-      closeModal('sheet-modal');
+      const fromDrawer = !!(el.closest && el.closest('#workbench-drawer'));
+      const fromSheet = !!(el.closest && el.closest('#sheet-modal'));
       if (rt.prefs.viewMode === 'focus') {
-        rt.focusIdx[rt.tab] = idx; renderAll(); window.scrollTo({ top: 0, behavior: 'smooth' });
+        rt.focusIdx[rt.tab] = idx;
       } else {
-        const page = Math.floor(idx / rt.LIST_PAGE_SIZE);
-        rt.listPage = page; renderAll();
-        const tid = rt.lastRenderedIds[idx];
-        const card = tid ? document.querySelector(`.q-card[data-id="${tid}"]`) : null;
-        if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.classList.add('pulse-hi'); setTimeout(() => card.classList.remove('pulse-hi'), 1100); }
+        rt.activeListIdx[rt.tab] = idx;
+        rt.listPage = Math.floor(idx / rt.LIST_PAGE_SIZE);
+      }
+      syncSheetCurHighlight(idx);
+      const finishJump = () => {
+        if (fromSheet) closeModal('sheet-modal');
+        if (fromDrawer) closeModal('workbench-drawer');
+        renderAll();
+        if (rt.prefs.viewMode === 'focus') {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        } else {
+          const tid = rt.lastRenderedIds[idx];
+          const card = tid ? document.querySelector(`.q-card[data-id="${tid}"]`) : null;
+          if (card) { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.classList.add('pulse-hi'); setTimeout(() => card.classList.remove('pulse-hi'), 1100); }
+        }
+      };
+      if (fromDrawer || fromSheet) {
+        setTimeout(finishJump, 150);
+      } else {
+        finishJump();
       }
       return;
     }
@@ -17865,8 +20043,10 @@ window.__EMBEDDED_COURSES__ = [];
       const found = ids.findIndex(qid => getItemDotStatus(qid) === 'todo');
       if (found < 0) { showToast('当前列表已全部完成！'); return; }
       closeModal('sheet-modal');
+      closeModal('workbench-drawer');
       if (rt.prefs.viewMode === 'focus') { rt.focusIdx[rt.tab] = found; renderAll(); }
       else {
+        rt.activeListIdx[rt.tab] = found;
         rt.listPage = Math.floor(found / rt.LIST_PAGE_SIZE); renderAll();
         const card = document.querySelector(`.q-card[data-id="${ids[found]}"]`);
         if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -17993,6 +20173,58 @@ window.__EMBEDDED_COURSES__ = [];
       return;
     }
     if (act === 'print-wrongbook') { buildPrintWrongbook(); return; }
+    if (act === 'check-app-update') {
+      if (UQ.updater) {
+        const st = await UQ.updater.check({ silent: false, store, rt });
+        if (st.status === 'up_to_date') showToast('当前已是最新版本');
+        else if (st.status === 'available') showToast(`发现新版本 v${st.remoteVersion}`);
+        else if (st.status === 'unsupported') showToast('单文件网页请点「发布页」获取新版');
+        else if (st.status === 'error') showToast(st.errorMessage || '检查更新失败');
+      }
+      return;
+    }
+    if (act === 'start-app-update') {
+      if (UQ.updater) {
+        await UQ.updater.startUpdate({ store, rt, flushSave: flushSaveProgNow });
+      }
+      return;
+    }
+    if (act === 'install-ready-apk') {
+      if (UQ.updater) await UQ.updater.installReadyApk();
+      return;
+    }
+    if (act === 'cancel-app-update') {
+      if (UQ.updater) {
+        UQ.updater.cancelUpdate();
+        showToast('已取消更新下载');
+      }
+      return;
+    }
+    if (act === 'skip-app-update') {
+      if (UQ.updater) {
+        await UQ.updater.skipCurrentRemote(store, rt);
+        showToast('已跳过此版本提醒');
+      }
+      return;
+    }
+    if (act === 'open-update-perm') {
+      if (UQ.updater) UQ.updater.openPermissionSettings();
+      return;
+    }
+    if (act === 'open-release-page') {
+      if (UQ.updater) await UQ.updater.openReleasePage();
+      return;
+    }
+    if (act === 'export-full-backup') {
+      if (UQ.updater) {
+        await flushSaveProgNow();
+        const payload = await UQ.updater.buildFullBackupPayload(store, rt);
+        const dayStr = new Date().toISOString().slice(0, 10);
+        const ok = await downloadFile(`Serenty_FullBackup_${dayStr}.json`, JSON.stringify(payload, null, 2));
+        showToast(ok ? '已导出整机备份 JSON' : '已取消保存');
+      }
+      return;
+    }
     if (act === 'reset-all-progress') {
       if (!rt.course) return;
       openConfirmModal({
@@ -18221,24 +20453,64 @@ window.__EMBEDDED_COURSES__ = [];
     window.addEventListener(ev, () => { if (rt.zenMode) pokeZenExitPill(); }, { passive: true });
   });
 
-  // Left-swipe inside #workbench-drawer closes it cleanly (does not conflict with Android edge back)
+  // Left-swipe inside any .drawer-left (#workbench-drawer & #bookshelf-modal) tracks finger & closes smoothly
   (function bindDrawerSwipe() {
-    const drawer = document.getElementById('workbench-drawer');
-    if (!drawer) return;
-    const box = drawer.querySelector('.modal-box');
-    if (!box) return;
-    let x0 = 0, y0 = 0, tracking = false;
-    box.addEventListener('touchstart', (e) => {
-      if (!drawer.classList.contains('open') || !e.touches || e.touches.length !== 1) return;
-      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; tracking = true;
-    }, { passive: true });
-    box.addEventListener('touchend', (e) => {
-      if (!tracking || !e.changedTouches || e.changedTouches.length !== 1) return;
-      tracking = false;
-      const dx = e.changedTouches[0].clientX - x0;
-      const dy = e.changedTouches[0].clientY - y0;
-      if (dx < -54 && Math.abs(dx) > Math.abs(dy) * 1.5) closeModal('workbench-drawer');
-    }, { passive: true });
+    document.querySelectorAll('.modal-mask.drawer-left').forEach(drawer => {
+      const box = drawer.querySelector('.modal-box');
+      if (!box) return;
+      let x0 = 0, y0 = 0, t0 = 0, lastDx = 0, tracking = false, lockedAxis = '';
+      const resetInline = () => {
+        box.style.transition = '';
+        box.style.transform = '';
+        drawer.style.background = '';
+      };
+      box.addEventListener('touchstart', (e) => {
+        if (!drawer.classList.contains('open') || !e.touches || e.touches.length !== 1) return;
+        const tgt = e.target;
+        if (tgt && tgt.closest && tgt.closest('input, textarea, select, [contenteditable="true"]')) return;
+        x0 = e.touches[0].clientX;
+        y0 = e.touches[0].clientY;
+        t0 = performance.now();
+        lastDx = 0;
+        lockedAxis = '';
+        tracking = true;
+      }, { passive: true });
+      box.addEventListener('touchmove', (e) => {
+        if (!tracking || !e.touches || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - x0;
+        const dy = e.touches[0].clientY - y0;
+        if (!lockedAxis) {
+          if (Math.hypot(dx, dy) < 10) return;
+          if (Math.abs(dy) >= Math.abs(dx) * 0.85) { tracking = false; return; }
+          lockedAxis = 'x';
+        }
+        if (dx < 0) {
+          lastDx = dx;
+          box.style.transition = 'none';
+          box.style.transform = `translate3d(${dx}px, 0, 0)`;
+          const ratio = Math.max(0.25, 1 - Math.abs(dx) / Math.max(200, box.offsetWidth || 320));
+          drawer.style.background = `rgba(18, 17, 15, ${(0.42 * ratio).toFixed(3)})`;
+        } else {
+          lastDx = 0;
+          box.style.transform = '';
+          drawer.style.background = '';
+        }
+      }, { passive: true });
+      const endSwipe = (e) => {
+        if (!tracking) return;
+        tracking = false;
+        const touch = e.changedTouches && e.changedTouches[0];
+        const dx = touch ? (touch.clientX - x0) : lastDx;
+        const dy = touch ? (touch.clientY - y0) : 0;
+        const dt = Math.max(1, performance.now() - t0);
+        const vx = dx / dt;
+        const shouldClose = lockedAxis !== 'y' && Math.abs(dx) > Math.abs(dy) * 1.15 && (dx < -54 || (dx < -28 && vx < -0.35));
+        resetInline();
+        if (shouldClose) closeModal(drawer.id);
+      };
+      box.addEventListener('touchend', endSwipe, { passive: true });
+      box.addEventListener('touchcancel', () => { tracking = false; resetInline(); }, { passive: true });
+    });
   })();
 
   // Track conquered fold open state across re-renders
@@ -18246,25 +20518,41 @@ window.__EMBEDDED_COURSES__ = [];
     if (e.target && e.target.id === 'conquered-fold') rt.conqueredFoldOpen = !!e.target.open;
   }, true);
 
-  // Settings modal scroll-spy updates the sticky 3-segment anchor bar
+  // Settings modal scroll-spy updates the sticky 3-segment anchor bar without fighting click-jumps
   (function bindSettingsScrollSpy() {
     const body = document.getElementById('settings-body');
     if (!body) return;
     let spyRaf = 0;
+    const unlockSpy = () => { settingsSpyLockUntil = 0; };
+    body.addEventListener('wheel', unlockSpy, { passive: true });
+    body.addEventListener('touchstart', unlockSpy, { passive: true });
+    body.addEventListener('pointerdown', unlockSpy, { passive: true });
+    body.addEventListener('scrollend', unlockSpy, { passive: true });
     body.addEventListener('scroll', () => {
+      if (performance.now() < settingsSpyLockUntil) return;
       if (spyRaf) return;
       spyRaf = requestAnimationFrame(() => {
         spyRaf = 0;
+        if (performance.now() < settingsSpyLockUntil) return;
         const seg = document.getElementById('seg-settings-anchor');
         if (!seg) return;
-        const top = body.scrollTop + 76;
         const ids = ['set-sec-pref', 'set-sec-motion', 'set-sec-data'];
         let activeId = ids[0];
-        for (let i = 0; i < ids.length; i++) {
-          const sec = document.getElementById(ids[i]);
-          if (sec && sec.offsetTop <= top) activeId = ids[i];
+        if (body.scrollTop + body.clientHeight >= body.scrollHeight - 12) {
+          activeId = ids[ids.length - 1];
+        } else {
+          const bodyRect = body.getBoundingClientRect();
+          const anchorBar = body.querySelector('.settings-anchor-bar');
+          const threshold = (anchorBar ? anchorBar.offsetHeight : 48) + 14;
+          for (let i = 0; i < ids.length; i++) {
+            const sec = document.getElementById(ids[i]);
+            if (sec && (sec.getBoundingClientRect().top - bodyRect.top) <= threshold) activeId = ids[i];
+          }
         }
-        setSegActiveInPlace(seg, activeId, true);
+        if (seg.dataset.activeSec !== activeId) {
+          seg.dataset.activeSec = activeId;
+          setSegActiveInPlace(seg, activeId, true);
+        }
       });
     }, { passive: true });
   })();
@@ -18549,6 +20837,7 @@ window.__EMBEDDED_COURSES__ = [];
     getSplashLayout: () => (UQ.particles && UQ.particles.getLastSplashLayout ? UQ.particles.getLastSplashLayout() : null),
     getBrandTearState: () => (portalBrandTear ? portalBrandTear.getState() : null),
     getAmbientState: () => (UQ.particles && UQ.particles.ambientBackdrop ? UQ.particles.ambientBackdrop.getState() : null),
+    getPaperBurnMetrics: () => (UQ.particles && UQ.particles.getPaperBurnMetrics ? UQ.particles.getPaperBurnMetrics() : null),
     syncAllSegThumbs,
     openCampusModal: (tab) => { enterSpace('campus', { tab }); },
     getCampusState: () => rt.campus,
@@ -18564,7 +20853,14 @@ window.__EMBEDDED_COURSES__ = [];
     advanceTabRound,
     getTabRoundInfo,
     undoLastAnswer,
-    buildPrintWrongbook
+    buildPrintWrongbook,
+    getUpdaterState: () => (UQ.updater ? UQ.updater.getState() : null),
+    checkUpdates: (opts) => (UQ.updater ? UQ.updater.check(Object.assign({ store, rt }, opts || {})) : Promise.resolve(null)),
+    startAppUpdate: () => (UQ.updater ? UQ.updater.startUpdate({ store, rt, flushSave: flushSaveProgNow }) : Promise.resolve(null)),
+    cancelAppUpdate: () => (UQ.updater ? UQ.updater.cancelUpdate() : undefined),
+    skipAppUpdate: () => (UQ.updater ? UQ.updater.skipCurrentRemote(store, rt) : Promise.resolve()),
+    exportFullBackupPayload: () => (UQ.updater ? UQ.updater.buildFullBackupPayload(store, rt) : Promise.resolve(null)),
+    setUpdaterMock: (adapter) => (UQ.updater ? UQ.updater.setMockAdapter(adapter) : undefined)
   };
 
   // ===== Bootstrap (Supports single or multi embedded courses + pinned startup space) =====
@@ -18645,6 +20941,15 @@ window.__EMBEDDED_COURSES__ = [];
     }
     await loadCampusCache();
     enterSpace(startSp, { introScatter: startSp === 'portal' });
+    if (UQ.updater) {
+      UQ.updater.subscribe(refreshUpdateUi);
+      UQ.updater.initInfo().then(() => {
+        syncUpdateBadges();
+        setTimeout(() => {
+          UQ.updater.check({ silent: true, store, rt }).catch(() => {});
+        }, 4500);
+      }).catch(() => {});
+    }
     if (isHrbustMode() && campus.isSupported()) {
       setTimeout(async () => {
         const ok = await ensureCampusSessionQuiet();

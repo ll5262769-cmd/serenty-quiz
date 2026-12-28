@@ -45,7 +45,9 @@
     customTimetable: [],
     customExams: [],
     examSchedules: {},
-    dailyTotals: {}
+    dailyTotals: {},
+    skippedUpdateVersion: '',
+    lastUpdateCheckAt: 0
   };
 
   function clonePrefs(src) {
@@ -68,6 +70,8 @@
       ? Object.assign({}, out.examSchedules) : {};
     out.dailyTotals = (out.dailyTotals && typeof out.dailyTotals === 'object' && !Array.isArray(out.dailyTotals))
       ? Object.assign({}, out.dailyTotals) : {};
+    out.skippedUpdateVersion = typeof out.skippedUpdateVersion === 'string' ? out.skippedUpdateVersion.trim().slice(0, 32) : '';
+    out.lastUpdateCheckAt = Number(out.lastUpdateCheckAt) || 0;
     return out;
   }
 

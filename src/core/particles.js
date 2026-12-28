@@ -1511,7 +1511,7 @@
     let pts = [];
     let crispLightCanvas = null, crispDarkCanvas = null, maskCanvas = null, maskCtx = null;
     let crispMeta = { iconSize: 30, iconX: 2, iconY: 7, fontSize: 21, wordX: 40, wordY: 22 };
-    let pointer = { x: -9999, y: -9999, active: false, lastTs: 0, isTouch: false };
+    let pointer = { x: -9999, y: -9999, active: false, lastTs: 0, isTouch: false, lastTouchTs: 0 };
     let pulseT = -1, pulseX = 0, pulseY = 0;
     let maxDisp = 0;
     let raf = 0, lastTs = 0, idleSince = 0;
@@ -1724,219 +1724,252 @@
     function tick(now) {
       raf = 0;
       if (dead) return;
-      const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
-      lastTs = now;
-      const t = now / 1000;
-      const dark = isDark();
-      const pal = getPalFor(dark);
+      try {
+        const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+        lastTs = now;
+        const t = now / 1000;
+        const dark = isDark();
+        const pal = getPalFor(dark);
 
-      // Watchdog: force release stale touch/webview pointer so logo NEVER stays erased
-      if (pointer.active && pointer.isTouch && (now - pointer.lastTs) > 900) {
+        // Watchdog: force release stale touch/webview pointer so logo NEVER stays erased
+        if (pointer.active && pointer.isTouch && (now - pointer.lastTs) > 900) {
+          pointer.active = false;
+          pointer.x = -9999;
+          pointer.y = -9999;
+        }
+
+        const repulseR = isHero ? 56 : 40;
+        const repulseR2 = repulseR * repulseR;
+        if (pulseT >= 0) {
+          pulseT += dt;
+          if (pulseT > 0.65) pulseT = -1;
+        }
+        const hasPulse = pulseT >= 0;
+
+        let curMax = 0;
+        const displaced = [];
+
+        for (let i = 0; i < pts.length; i++) {
+          const pt = pts[i];
+          pt.vx += (pt.tx - pt.x) * 0.21;
+          pt.vy += (pt.ty - pt.y) * 0.21;
+
+          if (pointer.active && Number.isFinite(pointer.x) && Number.isFinite(pointer.y)) {
+            const dx = pt.x - pointer.x;
+            const dy = pt.y - pointer.y;
+            const d2 = dx * dx + dy * dy;
+            if (d2 < repulseR2 && d2 > 0.01) {
+              const d = Math.sqrt(d2);
+              const k = (repulseR - d) / repulseR;
+              const band = Math.sin((pt.ty - PAD) * 0.45 + t * 24) >= 0 ? 1 : -1;
+              pt.vx += band * k * (isHero ? 11.5 : 7.8) + (dx / d) * k * 2.2;
+              pt.vy += (dy / d) * k * 2.8;
+            }
+          }
+
+          if (hasPulse) {
+            const pdx = pt.x - pulseX;
+            const pdy = pt.y - pulseY;
+            const pd = Math.hypot(pdx, pdy) || 1;
+            const ringR = pulseT * (isHero ? 240 : 175);
+            const diff = Math.abs(pd - ringR);
+            if (diff < 22) {
+              const pf = (1 - diff / 22) * (isHero ? 6.8 : 4.6) * (1 - pulseT / 0.65);
+              pt.vx += (pdx / pd) * pf;
+              pt.vy += (pdy / pd) * pf;
+            }
+          }
+
+          pt.vx *= 0.78;
+          pt.vy *= 0.78;
+          pt.x += pt.vx;
+          pt.y += pt.vy;
+
+          const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
+          if (disp > curMax) curMax = disp;
+          if (disp > 2.0 && displaced.length < 72) displaced.push(pt);
+        }
+
+        ctx.clearRect(0, 0, bufW, bufH);
+        const isActiveFx = pointer.active || hasPulse || curMax > 0.42;
+        const crispCanvas = activeCrisp();
+
+        if (crispCanvas && maskCanvas && maskCtx) {
+          if (!isActiveFx) {
+            ctx.drawImage(crispCanvas, 0, 0, bufW, bufH);
+          } else {
+            maskCtx.globalCompositeOperation = 'source-over';
+            maskCtx.clearRect(0, 0, bufW, bufH);
+            maskCtx.drawImage(crispCanvas, 0, 0, bufW, bufH);
+            maskCtx.globalCompositeOperation = 'destination-out';
+            if (pointer.active && Number.isFinite(pointer.x) && Number.isFinite(pointer.y)) {
+              const holeR = Math.max(1, repulseR * 0.96);
+              const mg = maskCtx.createRadialGradient(pointer.x, pointer.y, holeR * 0.14, pointer.x, pointer.y, holeR);
+              mg.addColorStop(0, 'rgba(0,0,0,1)');
+              mg.addColorStop(0.60, 'rgba(0,0,0,0.92)');
+              mg.addColorStop(1, 'rgba(0,0,0,0)');
+              maskCtx.fillStyle = mg;
+              maskCtx.beginPath();
+              maskCtx.arc(pointer.x, pointer.y, holeR, 0, Math.PI * 2);
+              maskCtx.fill();
+            }
+            if (hasPulse) {
+              const pr = Math.max(0.5, pulseT * (isHero ? 240 : 175));
+              maskCtx.strokeStyle = `rgba(0,0,0,${Math.max(0, 0.85 * (1 - pulseT / 0.65)).toFixed(3)})`;
+              maskCtx.lineWidth = 26;
+              maskCtx.beginPath();
+              maskCtx.arc(pulseX, pulseY, pr, 0, Math.PI * 2);
+              maskCtx.stroke();
+            }
+            maskCtx.globalCompositeOperation = 'source-over';
+            ctx.drawImage(maskCanvas, 0, 0, bufW, bufH);
+          }
+        }
+
+        if (isActiveFx) {
+          const meltR = repulseR * 1.12;
+          const meltR2 = meltR * meltR;
+          const pr = hasPulse ? Math.max(0.5, pulseT * (isHero ? 240 : 175)) : -999;
+          for (let i = 0; i < pts.length; i++) {
+            const pt = pts[i];
+            const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
+            let nearPtr = false;
+            if (pointer.active && Number.isFinite(pointer.x) && Number.isFinite(pointer.y)) {
+              const ddx = pt.tx - pointer.x;
+              const ddy = pt.ty - pointer.y;
+              nearPtr = (ddx * ddx + ddy * ddy) < meltR2;
+            }
+            const nearPulse = hasPulse && Math.abs(Math.hypot(pt.tx - pulseX, pt.ty - pulseY) - pr) < 26;
+            if (!nearPtr && !nearPulse && disp < 0.4) continue;
+
+            if (disp > 2.0) {
+              ctx.fillStyle = rgbStr(pal.accent, 0.44);
+              ctx.fillRect(pt.x - 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
+              ctx.fillStyle = rgbStr(pal.gold, 0.44);
+              ctx.fillRect(pt.x + 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
+            }
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, Math.max(0.3, pt.sz * (disp > 2.8 ? 1.14 : 1)), 0, Math.PI * 2);
+            ctx.fillStyle = rgbStr(dark ? pt.colDark : pt.colLight, (pt.role === 'sub' ? 0.72 : 0.96));
+            ctx.fill();
+          }
+
+          if (displaced.length > 2) {
+            ctx.beginPath();
+            for (let i = 0; i < displaced.length; i++) {
+              const p1 = displaced[i];
+              for (let j = i + 1; j < displaced.length; j++) {
+                const p2 = displaced[j];
+                if (Math.hypot(p1.x - p2.x, p1.y - p2.y) < 18) {
+                  ctx.moveTo(p1.x, p1.y);
+                  ctx.lineTo(p2.x, p2.y);
+                }
+              }
+            }
+            ctx.strokeStyle = rgbStr(pal.accent, dark ? 0.42 : 0.30);
+            ctx.lineWidth = 0.7;
+            ctx.stroke();
+          }
+
+          if (pointer.active && Number.isFinite(pointer.x)) {
+            ctx.beginPath();
+            ctx.moveTo(pointer.x, PAD + 2);
+            ctx.lineTo(pointer.x, PAD + ch - 2);
+            ctx.strokeStyle = rgbStr(pal.gold, dark ? 0.38 : 0.28);
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          }
+
+          if (hasPulse) {
+            const ringRad = Math.max(0.5, pulseT * (isHero ? 200 : 145));
+            ctx.beginPath();
+            ctx.arc(pulseX, pulseY, ringRad, 0, Math.PI * 2);
+            ctx.strokeStyle = rgbStr(pal.accent, (1 - pulseT / 0.65) * 0.48);
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          }
+        }
+
+        maxDisp = Math.max(curMax, maxDisp * 0.92);
+
+        if (!pointer.active && !hasPulse && curMax < 0.22) {
+          if (!idleSince) idleSince = now;
+          if (now - idleSince > 350) {
+            for (let i = 0; i < pts.length; i++) {
+              pts[i].x = pts[i].tx; pts[i].y = pts[i].ty;
+              pts[i].vx = 0; pts[i].vy = 0;
+            }
+            drawCalm();
+            return;
+          }
+        } else {
+          idleSince = 0;
+        }
+
+        raf = requestAnimationFrame(tick);
+      } catch (err) {
+        pulseT = -1;
         pointer.active = false;
         pointer.x = -9999;
         pointer.y = -9999;
+        drawCalm();
+        return;
       }
-
-      const repulseR = isHero ? 56 : 40;
-      const repulseR2 = repulseR * repulseR;
-      const hasPulse = pulseT >= 0;
-      if (hasPulse) {
-        pulseT += dt;
-        if (pulseT > 0.65) pulseT = -1;
-      }
-
-      let curMax = 0;
-      const displaced = [];
-
-      for (let i = 0; i < pts.length; i++) {
-        const pt = pts[i];
-        pt.vx += (pt.tx - pt.x) * 0.21;
-        pt.vy += (pt.ty - pt.y) * 0.21;
-
-        if (pointer.active) {
-          const dx = pt.x - pointer.x;
-          const dy = pt.y - pointer.y;
-          const d2 = dx * dx + dy * dy;
-          if (d2 < repulseR2 && d2 > 0.01) {
-            const d = Math.sqrt(d2);
-            const k = (repulseR - d) / repulseR;
-            const band = Math.sin((pt.ty - PAD) * 0.45 + t * 24) >= 0 ? 1 : -1;
-            pt.vx += band * k * (isHero ? 11.5 : 7.8) + (dx / d) * k * 2.2;
-            pt.vy += (dy / d) * k * 2.8;
-          }
-        }
-
-        if (hasPulse) {
-          const pdx = pt.x - pulseX;
-          const pdy = pt.y - pulseY;
-          const pd = Math.hypot(pdx, pdy) || 1;
-          const ringR = pulseT * (isHero ? 240 : 175);
-          const diff = Math.abs(pd - ringR);
-          if (diff < 22) {
-            const pf = (1 - diff / 22) * (isHero ? 6.8 : 4.6) * (1 - pulseT / 0.65);
-            pt.vx += (pdx / pd) * pf;
-            pt.vy += (pdy / pd) * pf;
-          }
-        }
-
-        pt.vx *= 0.78;
-        pt.vy *= 0.78;
-        pt.x += pt.vx;
-        pt.y += pt.vy;
-
-        const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
-        if (disp > curMax) curMax = disp;
-        if (disp > 2.0 && displaced.length < 72) displaced.push(pt);
-      }
-
-      ctx.clearRect(0, 0, bufW, bufH);
-      const isActiveFx = pointer.active || hasPulse || curMax > 0.42;
-      const crispCanvas = activeCrisp();
-
-      if (crispCanvas && maskCanvas && maskCtx) {
-        if (!isActiveFx) {
-          ctx.drawImage(crispCanvas, 0, 0, bufW, bufH);
-        } else {
-          maskCtx.globalCompositeOperation = 'source-over';
-          maskCtx.clearRect(0, 0, bufW, bufH);
-          maskCtx.drawImage(crispCanvas, 0, 0, bufW, bufH);
-          maskCtx.globalCompositeOperation = 'destination-out';
-          if (pointer.active) {
-            const holeR = repulseR * 0.96;
-            const mg = maskCtx.createRadialGradient(pointer.x, pointer.y, holeR * 0.14, pointer.x, pointer.y, holeR);
-            mg.addColorStop(0, 'rgba(0,0,0,1)');
-            mg.addColorStop(0.60, 'rgba(0,0,0,0.92)');
-            mg.addColorStop(1, 'rgba(0,0,0,0)');
-            maskCtx.fillStyle = mg;
-            maskCtx.beginPath();
-            maskCtx.arc(pointer.x, pointer.y, holeR, 0, Math.PI * 2);
-            maskCtx.fill();
-          }
-          if (hasPulse) {
-            const pr = pulseT * (isHero ? 240 : 175);
-            maskCtx.strokeStyle = `rgba(0,0,0,${Math.max(0, 0.85 * (1 - pulseT / 0.65)).toFixed(3)})`;
-            maskCtx.lineWidth = 26;
-            maskCtx.beginPath();
-            maskCtx.arc(pulseX, pulseY, pr, 0, Math.PI * 2);
-            maskCtx.stroke();
-          }
-          maskCtx.globalCompositeOperation = 'source-over';
-          ctx.drawImage(maskCanvas, 0, 0, bufW, bufH);
-        }
-      }
-
-      if (isActiveFx) {
-        const meltR = repulseR * 1.12;
-        const meltR2 = meltR * meltR;
-        const pr = hasPulse ? pulseT * (isHero ? 240 : 175) : -999;
-        for (let i = 0; i < pts.length; i++) {
-          const pt = pts[i];
-          const disp = Math.hypot(pt.x - pt.tx, pt.y - pt.ty);
-          let nearPtr = false;
-          if (pointer.active) {
-            const ddx = pt.tx - pointer.x;
-            const ddy = pt.ty - pointer.y;
-            nearPtr = (ddx * ddx + ddy * ddy) < meltR2;
-          }
-          const nearPulse = hasPulse && Math.abs(Math.hypot(pt.tx - pulseX, pt.ty - pulseY) - pr) < 26;
-          if (!nearPtr && !nearPulse && disp < 0.4) continue;
-
-          if (disp > 2.0) {
-            ctx.fillStyle = rgbStr(pal.accent, 0.44);
-            ctx.fillRect(pt.x - 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
-            ctx.fillStyle = rgbStr(pal.gold, 0.44);
-            ctx.fillRect(pt.x + 1.6, pt.y - pt.sz * 0.5, pt.sz * 1.15, pt.sz);
-          }
-          ctx.beginPath();
-          ctx.arc(pt.x, pt.y, pt.sz * (disp > 2.8 ? 1.14 : 1), 0, Math.PI * 2);
-          ctx.fillStyle = rgbStr(dark ? pt.colDark : pt.colLight, (pt.role === 'sub' ? 0.72 : 0.96));
-          ctx.fill();
-        }
-
-        if (displaced.length > 2) {
-          ctx.beginPath();
-          for (let i = 0; i < displaced.length; i++) {
-            const p1 = displaced[i];
-            for (let j = i + 1; j < displaced.length; j++) {
-              const p2 = displaced[j];
-              if (Math.hypot(p1.x - p2.x, p1.y - p2.y) < 18) {
-                ctx.moveTo(p1.x, p1.y);
-                ctx.lineTo(p2.x, p2.y);
-              }
-            }
-          }
-          ctx.strokeStyle = rgbStr(pal.accent, dark ? 0.42 : 0.30);
-          ctx.lineWidth = 0.7;
-          ctx.stroke();
-        }
-
-        if (pointer.active) {
-          ctx.beginPath();
-          ctx.moveTo(pointer.x, PAD + 2);
-          ctx.lineTo(pointer.x, PAD + ch - 2);
-          ctx.strokeStyle = rgbStr(pal.gold, dark ? 0.38 : 0.28);
-          ctx.lineWidth = 1;
-          ctx.stroke();
-        }
-
-        if (hasPulse) {
-          ctx.beginPath();
-          ctx.arc(pulseX, pulseY, pulseT * (isHero ? 200 : 145), 0, Math.PI * 2);
-          ctx.strokeStyle = rgbStr(pal.accent, (1 - pulseT / 0.65) * 0.48);
-          ctx.lineWidth = 1.4;
-          ctx.stroke();
-        }
-      }
-
-      maxDisp = Math.max(curMax, maxDisp * 0.92);
-
-      if (!pointer.active && !hasPulse && curMax < 0.22) {
-        if (!idleSince) idleSince = now;
-        if (now - idleSince > 350) {
-          for (let i = 0; i < pts.length; i++) {
-            pts[i].x = pts[i].tx; pts[i].y = pts[i].ty;
-            pts[i].vx = 0; pts[i].vy = 0;
-          }
-          drawCalm();
-          return;
-        }
-      } else {
-        idleSince = 0;
-      }
-
-      raf = requestAnimationFrame(tick);
     }
 
     function onMove(e) {
+      const now = performance.now();
       const rect = wrapEl.getBoundingClientRect();
-      pointer.x = (e.clientX - rect.left) + PAD;
-      pointer.y = (e.clientY - rect.top) + PAD;
+      const nx = (e.clientX - rect.left) + PAD;
+      const ny = (e.clientY - rect.top) + PAD;
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+      const isSynthTouch = !!(e.pointerType && e.pointerType !== 'mouse') || (now - pointer.lastTouchTs) < 900;
+      if (isSynthTouch && e.pointerType !== 'mouse') pointer.lastTouchTs = now;
+      pointer.x = nx;
+      pointer.y = ny;
       pointer.active = true;
-      pointer.isTouch = (e.pointerType && e.pointerType !== 'mouse');
-      pointer.lastTs = performance.now();
+      pointer.isTouch = isSynthTouch;
+      pointer.lastTs = now;
       wake();
     }
     function onLeave() {
       releasePointer();
     }
     function onUp(e) {
-      if (!e || e.pointerType !== 'mouse') releasePointer();
+      if (!e || e.pointerType !== 'mouse') {
+        pointer.lastTouchTs = performance.now();
+        releasePointer();
+      }
     }
     function onDown(e) {
+      const now = performance.now();
       const rect = wrapEl.getBoundingClientRect();
-      pointer.x = (e.clientX - rect.left) + PAD;
-      pointer.y = (e.clientY - rect.top) + PAD;
-      pointer.isTouch = (e.pointerType && e.pointerType !== 'mouse');
-      pointer.lastTs = performance.now();
-      if (!pointer.isTouch) pointer.active = true;
+      const nx = (e.clientX - rect.left) + PAD;
+      const ny = (e.clientY - rect.top) + PAD;
+      if (!Number.isFinite(nx) || !Number.isFinite(ny)) return;
+      const isSynthTouch = !!(e.pointerType && e.pointerType !== 'mouse') || (now - pointer.lastTouchTs) < 900;
+      if (isSynthTouch) pointer.lastTouchTs = now;
+      pointer.x = nx;
+      pointer.y = ny;
+      pointer.isTouch = isSynthTouch;
+      pointer.lastTs = now;
+      if (!isSynthTouch) pointer.active = true;
       pulseT = 0;
-      pulseX = pointer.x;
-      pulseY = pointer.y;
+      pulseX = nx;
+      pulseY = ny;
       if (typeof onTap === 'function') onTap();
       wake();
     }
+    function onTouchStart() {
+      pointer.lastTouchTs = performance.now();
+      pointer.isTouch = true;
+    }
     function onTouchEnd() {
+      pointer.lastTouchTs = performance.now();
       releasePointer();
+    }
+    function onVisibilityChange() {
+      if (!dead && !document.hidden && !raf) drawCalm();
     }
 
     wrapEl.addEventListener('pointermove', onMove);
@@ -1944,8 +1977,10 @@
     wrapEl.addEventListener('pointerup', onUp);
     wrapEl.addEventListener('pointerleave', onLeave);
     wrapEl.addEventListener('pointercancel', onLeave);
+    wrapEl.addEventListener('touchstart', onTouchStart, { passive: true });
     wrapEl.addEventListener('touchend', onTouchEnd, { passive: true });
     wrapEl.addEventListener('touchcancel', onTouchEnd, { passive: true });
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     rebuild(true);
 
@@ -1967,8 +2002,10 @@
         wrapEl.removeEventListener('pointerup', onUp);
         wrapEl.removeEventListener('pointerleave', onLeave);
         wrapEl.removeEventListener('pointercancel', onLeave);
+        wrapEl.removeEventListener('touchstart', onTouchStart);
         wrapEl.removeEventListener('touchend', onTouchEnd);
         wrapEl.removeEventListener('touchcancel', onTouchEnd);
+        document.removeEventListener('visibilitychange', onVisibilityChange);
         if (wrapEl.__brandTear === api) delete wrapEl.__brandTear;
       }
     };
@@ -1984,7 +2021,8 @@
     let enabled = true, paused = false, raf = 0, lastTs = 0, ready = false;
     let themeMix = isDark() ? 1 : 0; // 0 = light, 1 = dark
     let themeAnim = null;
-    const ptr = { x: -9999, y: -9999, active: false, lastTs: 0 };
+    const ptr = { x: -9999, y: -9999, tx: -9999, ty: -9999, active: false, lastTs: 0 };
+    const proxBuckets = [[], [], []];
     const pulses = Array.from({ length: 10 }, (_, i) => ({
       horiz: i % 2 === 0,
       idx: i,
@@ -2174,14 +2212,23 @@
         }
       }
 
-      // Pointer proximity glowing grid intersections (auto-skip after 1.8s idle)
-      if (ptr.active && (now - ptr.lastTs) < 1800) {
-        const proxR = w < 560 ? 110 : 185;
+      // Pointer proximity glowing grid intersections (smoothly interpolated + 3-bucket batched fill)
+      const idleAge = now - ptr.lastTs;
+      if (ptr.active && idleAge < 1750) {
+        const follow = 1 - Math.exp(-24 * dt);
+        ptr.x += (ptr.tx - ptr.x) * follow;
+        ptr.y += (ptr.ty - ptr.y) * follow;
+        const proxR = w < 560 ? 114 : 188;
         const c0 = Math.max(1, Math.floor((ptr.x - proxR) / pitch));
         const c1 = Math.min(cols, Math.ceil((ptr.x + proxR) / pitch));
         const r0 = Math.max(1, Math.floor((ptr.y - proxR) / pitch));
         const r1 = Math.min(rows, Math.ceil((ptr.y + proxR) / pitch));
-        const fade = Math.max(0, Math.min(1, 1 - (now - ptr.lastTs - 1200) / 600));
+        let fade = 1;
+        if (idleAge > 1100) {
+          const u = Math.min(1, (idleAge - 1100) / 650);
+          fade = 1 - u * u * (3 - 2 * u); // smoothstep
+        }
+        proxBuckets[0].length = proxBuckets[1].length = proxBuckets[2].length = 0;
         for (let r = r0; r <= r1; r++) {
           const gy = r * pitch;
           for (let c = c0; c <= c1; c++) {
@@ -2189,12 +2236,25 @@
             const d = Math.hypot(gx - ptr.x, gy - ptr.y);
             if (d < proxR) {
               const k = (1 - d / proxR) * fade;
-              ctx.beginPath();
-              ctx.arc(gx, gy, 1.3 + k * 2.1, 0, Math.PI * 2);
-              ctx.fillStyle = rgbStr(pal.accent, (dark ? 0.58 : 0.42) * k);
-              ctx.fill();
+              const rad = 1.3 + k * 2.15;
+              const bi = k >= 0.62 ? 2 : (k >= 0.30 ? 1 : 0);
+              proxBuckets[bi].push(gx, gy, rad);
             }
           }
+        }
+        const baseA = dark ? 0.58 : 0.42;
+        const alphas = [baseA * 0.24, baseA * 0.56, baseA * 0.94];
+        for (let b = 0; b < 3; b++) {
+          const arr = proxBuckets[b];
+          if (!arr.length) continue;
+          ctx.beginPath();
+          for (let j = 0; j < arr.length; j += 3) {
+            const gx = arr[j], gy = arr[j + 1], rad = arr[j + 2];
+            ctx.moveTo(gx + rad, gy);
+            ctx.arc(gx, gy, rad, 0, Math.PI * 2);
+          }
+          ctx.fillStyle = rgbStr(pal.accent, alphas[b]);
+          ctx.fill();
         }
       }
     }
@@ -2246,8 +2306,25 @@
         if (resizeRaf) return;
         resizeRaf = requestAnimationFrame(() => { resizeRaf = 0; resize(); });
       }, { passive: true });
-      global.addEventListener('pointermove', (e) => {
-        ptr.x = e.clientX; ptr.y = e.clientY; ptr.active = true; ptr.lastTs = performance.now();
+      const updatePtr = (x, y) => {
+        if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+        const now = performance.now();
+        if (!ptr.active || (now - ptr.lastTs) > 1400) {
+          ptr.x = x; ptr.y = y;
+        }
+        ptr.tx = x; ptr.ty = y;
+        ptr.active = true;
+        ptr.lastTs = now;
+      };
+      global.addEventListener('pointerdown', (e) => { updatePtr(e.clientX, e.clientY); }, { passive: true });
+      global.addEventListener('pointermove', (e) => { updatePtr(e.clientX, e.clientY); }, { passive: true });
+      global.addEventListener('touchstart', (e) => {
+        const t0 = e.touches && e.touches[0];
+        if (t0) updatePtr(t0.clientX, t0.clientY);
+      }, { passive: true });
+      global.addEventListener('touchmove', (e) => {
+        const t0 = e.touches && e.touches[0];
+        if (t0) updatePtr(t0.clientX, t0.clientY);
       }, { passive: true });
       global.addEventListener('pointerleave', () => { ptr.active = false; }, { passive: true });
       document.addEventListener('visibilitychange', () => {
@@ -2655,6 +2732,816 @@
     return api;
   }
 
+  // ===== 9. Paper-Burn Theme Transition Engine (60fps ViewTransition + Evenodd Organic Contour) =====
+  const paperBurn = (function () {
+    let cv = null, ctx = null;
+    let raf = 0;
+    let activeSession = null;
+    let pendingReplay = null;
+    let ashPool = [];
+    let xs = null, ys = null;
+    let sprites = null;
+    let lastMetrics = {
+      active: false,
+      frames: 0,
+      avgFrameMs: 0,
+      maxFrameMs: 0,
+      peakNonEmpty: 0,
+      usedVT: false,
+      lastDir: ''
+    };
+
+    function makeSprite(drawFn) {
+      const c = document.createElement('canvas');
+      c.width = 64;
+      c.height = 64;
+      const g = c.getContext('2d');
+      drawFn(g);
+      return c;
+    }
+
+    function ensureSprites() {
+      if (sprites) return sprites;
+      const warmFlame = makeSprite((g) => {
+        const g1 = g.createRadialGradient(32, 34, 1, 32, 34, 28);
+        g1.addColorStop(0, 'rgba(218,96,44,0.42)');
+        g1.addColorStop(0.55, 'rgba(196,76,34,0.16)');
+        g1.addColorStop(1, 'rgba(196,76,34,0)');
+        g.fillStyle = g1;
+        g.fillRect(0, 0, 64, 64);
+
+        const g2 = g.createRadialGradient(32, 42, 1, 32, 42, 18);
+        g2.addColorStop(0, 'rgba(255,206,118,0.65)');
+        g2.addColorStop(0.55, 'rgba(232,126,56,0.24)');
+        g2.addColorStop(1, 'rgba(232,126,56,0)');
+        g.fillStyle = g2;
+        g.fillRect(0, 0, 64, 64);
+
+        const g3 = g.createRadialGradient(32, 48, 0.5, 32, 48, 9);
+        g3.addColorStop(0, 'rgba(255,246,214,0.80)');
+        g3.addColorStop(0.6, 'rgba(255,224,152,0.18)');
+        g3.addColorStop(1, 'rgba(255,224,152,0)');
+        g.fillStyle = g3;
+        g.fillRect(0, 0, 64, 64);
+      });
+
+      const blueFlame = makeSprite((g) => {
+        const g1 = g.createRadialGradient(32, 30, 1, 32, 30, 30);
+        g1.addColorStop(0, 'rgba(118,134,216,0.36)');
+        g1.addColorStop(0.55, 'rgba(138,118,204,0.14)');
+        g1.addColorStop(1, 'rgba(138,118,204,0)');
+        g.fillStyle = g1;
+        g.fillRect(0, 0, 64, 64);
+
+        const g2 = g.createRadialGradient(32, 40, 1, 32, 40, 19);
+        g2.addColorStop(0, 'rgba(94,144,232,0.54)');
+        g2.addColorStop(0.55, 'rgba(130,142,224,0.18)');
+        g2.addColorStop(1, 'rgba(130,142,224,0)');
+        g.fillStyle = g2;
+        g.fillRect(0, 0, 64, 64);
+
+        const g3 = g.createRadialGradient(32, 49, 0.5, 32, 49, 9);
+        g3.addColorStop(0, 'rgba(255,244,216,0.78)');
+        g3.addColorStop(0.6, 'rgba(234,186,122,0.22)');
+        g3.addColorStop(1, 'rgba(234,186,122,0)');
+        g.fillStyle = g3;
+        g.fillRect(0, 0, 64, 64);
+      });
+
+      const smokeDark = makeSprite((g) => {
+        const g1 = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+        g1.addColorStop(0, 'rgba(54,42,36,0.24)');
+        g1.addColorStop(0.55, 'rgba(72,58,50,0.09)');
+        g1.addColorStop(1, 'rgba(72,58,50,0)');
+        g.fillStyle = g1;
+        g.fillRect(0, 0, 64, 64);
+      });
+
+      const smokeLight = makeSprite((g) => {
+        const g1 = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+        g1.addColorStop(0, 'rgba(98,102,126,0.20)');
+        g1.addColorStop(0.55, 'rgba(128,126,144,0.07)');
+        g1.addColorStop(1, 'rgba(128,126,144,0)');
+        g.fillStyle = g1;
+        g.fillRect(0, 0, 64, 64);
+      });
+
+      sprites = { warmFlame, blueFlame, smokeDark, smokeLight };
+      return sprites;
+    }
+
+    function ensureCanvas() {
+      if (!cv || !document.body.contains(cv)) {
+        cv = document.getElementById('serenty-burn-canvas');
+        if (!cv) {
+          cv = document.createElement('canvas');
+          cv.id = 'serenty-burn-canvas';
+          cv.className = 'burn-fx-canvas';
+          cv.setAttribute('aria-hidden', 'true');
+          document.body.appendChild(cv);
+        }
+        ctx = cv.getContext('2d');
+      }
+      return cv;
+    }
+
+    function clearCanvasDom() {
+      document.documentElement.style.removeProperty('--burn-clip');
+      if (cv) {
+        cv.classList.remove('is-vt-layer', 'is-active');
+        if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+      }
+    }
+
+    function clearPendingReplay() {
+      if (!pendingReplay) return;
+      if (pendingReplay.timer) { clearTimeout(pendingReplay.timer); pendingReplay.timer = 0; }
+      if (typeof pendingReplay.cleanup === 'function') {
+        try { pendingReplay.cleanup(); } catch (e) {}
+      }
+      pendingReplay = null;
+    }
+
+    function detachInteractGuard(session) {
+      if (session && typeof session.guardOff === 'function') {
+        try { session.guardOff(); } catch (e) {}
+        session.guardOff = null;
+      }
+    }
+
+    function finishSession(session, forceClearCanvas) {
+      if (!session || session.finished) return;
+      session.finished = true;
+      detachInteractGuard(session);
+      if (session.holdAnim) {
+        try { session.holdAnim.cancel(); } catch (e) {}
+        session.holdAnim = null;
+      }
+      if (session.vt) {
+        try { session.vt.skipTransition(); } catch (e) {}
+        session.vt = null;
+      }
+      document.documentElement.style.removeProperty('--burn-clip');
+      document.documentElement.classList.remove('is-theme-switching');
+      if (cv) cv.classList.remove('is-vt-layer');
+      if (typeof session.onFinish === 'function') {
+        try { session.onFinish(); } catch (e) {}
+      }
+      if (forceClearCanvas) {
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        ashPool.length = 0;
+        if (cv) {
+          cv.classList.remove('is-active');
+          if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+        }
+        lastMetrics.active = false;
+        if (activeSession === session) activeSession = null;
+      }
+    }
+
+    function cancel() {
+      clearPendingReplay();
+      if (raf) { cancelAnimationFrame(raf); raf = 0; }
+      const s = activeSession;
+      activeSession = null;
+      ashPool.length = 0;
+      if (s) {
+        finishSession(s, true);
+      } else {
+        clearCanvasDom();
+        document.documentElement.classList.remove('is-theme-switching', 'is-theme-morph');
+        lastMetrics.active = false;
+      }
+    }
+
+    function spawnAsh(x, y, outAng, toDark, isSpark, maxPool) {
+      if (ashPool.length >= maxPool) return;
+      const spd = isSpark ? rand(20, 62) : rand(10, 36);
+      const vx = Math.cos(outAng) * spd * 0.44 + rand(-14, 14);
+      const vy = Math.sin(outAng) * spd * 0.20 - rand(20, 56);
+      if (isSpark) {
+        ashPool.push({
+          spark: true,
+          x, y, vx, vy,
+          life: rand(0.40, 0.85),
+          t: 0,
+          size: rand(1.0, 2.1),
+          col: toDark
+            ? (Math.random() < 0.45 ? [255, 228, 170] : [224, 109, 63])
+            : (Math.random() < 0.48 ? [255, 244, 210] : [126, 164, 232]),
+          phase: rand(0, 6.28)
+        });
+      } else {
+        ashPool.push({
+          spark: false,
+          x, y, vx, vy,
+          life: rand(0.55, 1.15),
+          t: 0,
+          w: rand(2.6, 6.2),
+          h: rand(1.6, 4.0),
+          rot: rand(0, 6.28),
+          vrot: rand(-4.2, 4.2),
+          col: toDark
+            ? (Math.random() < 0.65 ? [38, 28, 22] : [92, 62, 42])
+            : (Math.random() < 0.65 ? [146, 150, 158] : [206, 198, 186]),
+          phase: rand(0, 6.28)
+        });
+      }
+    }
+
+    function stepAsh(dt, W, H) {
+      if (!ashPool.length || !ctx) return;
+      for (let i = ashPool.length - 1; i >= 0; i--) {
+        const pt = ashPool[i];
+        pt.t += dt;
+        if (pt.t >= pt.life) {
+          ashPool.splice(i, 1);
+          continue;
+        }
+        const p = pt.t / pt.life;
+        pt.vx += Math.sin(pt.t * 6.5 + pt.phase) * 32 * dt;
+        pt.vy += (pt.spark ? -26 : -14) * dt;
+        const damp = Math.pow(0.96, dt * 60);
+        pt.vx *= damp;
+        pt.vy *= damp;
+        pt.x += pt.vx * dt;
+        pt.y += pt.vy * dt;
+        if (pt.x < -20 || pt.x > W + 20 || pt.y < -20 || pt.y > H + 20) {
+          ashPool.splice(i, 1);
+          continue;
+        }
+        const alpha = (1 - p * p) * (pt.spark ? 0.90 : 0.68);
+        if (pt.spark) {
+          ctx.beginPath();
+          ctx.arc(pt.x, pt.y, pt.size * (1 - p * 0.45), 0, Math.PI * 2);
+          ctx.fillStyle = rgbStr(pt.col, alpha);
+          ctx.fill();
+        } else {
+          pt.rot += pt.vrot * dt;
+          const cw = pt.w * 0.5;
+          const ch = pt.h * 0.5;
+          ctx.save();
+          ctx.translate(pt.x, pt.y);
+          ctx.rotate(pt.rot);
+          ctx.beginPath();
+          ctx.moveTo(-cw, -ch * 0.6);
+          ctx.lineTo(cw * 0.85, -ch);
+          ctx.lineTo(cw, ch * 0.75);
+          ctx.lineTo(-cw * 0.7, ch);
+          ctx.closePath();
+          ctx.fillStyle = rgbStr(pt.col, alpha);
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    function computeContour(ox, oy, baseR, p, tSec, phases, count) {
+      if (!xs || xs.length !== count) {
+        xs = new Float32Array(count);
+        ys = new Float32Array(count);
+      }
+      const nAmp = Math.min(1, p * 3.8);
+      const p1 = phases[0], p2 = phases[1], p3 = phases[2], p4 = phases[3], p5 = phases[4];
+      for (let i = 0; i < count; i++) {
+        const theta = (i / count) * Math.PI * 2;
+        const phi = theta + 0.06 * Math.sin(2 * theta + p1);
+        const raw =
+          0.115 * Math.sin(3 * phi + p1) +
+          0.068 * Math.cos(5 * phi - p2 + tSec * 0.85) +
+          0.042 * Math.sin(9 * phi + p3 - tSec * 1.25) +
+          0.024 * Math.cos(15 * phi + p4 + tSec * 1.75) +
+          0.015 * Math.sin(23 * phi + p5 - tSec * 2.1) +
+          0.009 * Math.cos(35 * phi + p1 * 1.7) -
+          Math.sin(theta) * 0.055;
+        const rFactor = 1 + nAmp * (0.28 * Math.tanh(raw / 0.28));
+        const r = Math.max(2, baseR * rFactor);
+        xs[i] = ox + Math.cos(theta) * r;
+        ys[i] = oy + Math.sin(theta) * r;
+      }
+    }
+
+    function buildEvenOddPath(W, H, count) {
+      let s = `path(evenodd, "M-2 -2H${W + 4}V${H + 4}H-2ZM${xs[0].toFixed(1)} ${ys[0].toFixed(1)}`;
+      for (let i = 1; i < count; i++) {
+        s += `L${xs[i].toFixed(1)} ${ys[i].toFixed(1)}`;
+      }
+      s += 'Z")';
+      return s;
+    }
+
+    function drawBurningEdge(W, H, count, p, tSec, phases, toDark, maxPool) {
+      const fadeOut = p > 0.88 ? Math.max(0, 1 - (p - 0.88) / 0.12) : 1;
+      const flameVis = Math.min(1, p * 4.8) * fadeOut;
+      const sp = ensureSprites();
+
+      const holePath = new Path2D();
+      holePath.moveTo(xs[0], ys[0]);
+      for (let i = 1; i < count; i++) holePath.lineTo(xs[i], ys[i]);
+      holePath.closePath();
+
+      const outerPath = new Path2D();
+      outerPath.rect(-2, -2, W + 4, H + 4);
+      outerPath.moveTo(xs[0], ys[0]);
+      for (let i = 1; i < count; i++) outerPath.lineTo(xs[i], ys[i]);
+      outerPath.closePath();
+
+      // Layer 1: Outer-only scorched paper halo (clipped strictly outside the hole)
+      ctx.save();
+      ctx.clip(outerPath, 'evenodd');
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      if (toDark) {
+        ctx.strokeStyle = `rgba(178,128,76,${(0.15 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 28;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(124,68,34,${(0.26 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 13;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(58,30,16,${(0.54 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 4.6;
+        ctx.stroke(holePath);
+      } else {
+        ctx.strokeStyle = `rgba(186,134,82,${(0.15 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 24;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(218,162,98,${(0.22 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 10;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(16,12,10,${(0.62 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 4.2;
+        ctx.stroke(holePath);
+      }
+      ctx.restore();
+
+      // Layer 2: Inner-only floating paper drop shadow (clipped strictly inside the hole)
+      ctx.save();
+      ctx.clip(holePath);
+      ctx.translate(0, 2);
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      if (toDark) {
+        ctx.strokeStyle = `rgba(0,0,0,${(0.28 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 11;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(0,0,0,${(0.42 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 4.2;
+        ctx.stroke(holePath);
+      } else {
+        ctx.strokeStyle = `rgba(38,28,20,${(0.11 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 12;
+        ctx.stroke(holePath);
+        ctx.strokeStyle = `rgba(32,22,14,${(0.22 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 4.6;
+        ctx.stroke(holePath);
+      }
+      ctx.restore();
+
+      // Layer 3: Razor-thin charred paper curl edge
+      ctx.save();
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.strokeStyle = toDark
+        ? `rgba(36,20,12,${(0.90 * fadeOut).toFixed(3)})`
+        : `rgba(34,28,26,${(0.86 * fadeOut).toFixed(3)})`;
+      ctx.lineWidth = toDark ? 2.0 : 1.8;
+      ctx.stroke(holePath);
+
+      // Layer 4: Intermittent breathing incandescent ember filaments (2 batched strokes)
+      const emberMid = new Path2D();
+      const emberHot = new Path2D();
+      let hasMid = false, hasHot = false;
+      for (let i = 0; i < count; i++) {
+        const j = (i + 1) % count;
+        const x0 = xs[i], y0 = ys[i];
+        const x1 = xs[j], y1 = ys[j];
+        if ((x0 < -36 && x1 < -36) || (x0 > W + 36 && x1 > W + 36) ||
+            (y0 < -36 && y1 < -36) || (y0 > H + 36 && y1 > H + 36)) {
+          continue;
+        }
+        const hot = 0.5 + 0.5 * Math.sin(i * 0.34 + tSec * 6.8 + phases[1]) * Math.cos(i * 0.17 - tSec * 3.9 + phases[3]);
+        if (hot > 0.44) {
+          emberMid.moveTo(x0, y0);
+          emberMid.lineTo(x1, y1);
+          hasMid = true;
+          if (hot > 0.64) {
+            emberHot.moveTo(x0, y0);
+            emberHot.lineTo(x1, y1);
+            hasHot = true;
+          }
+        }
+      }
+      if (hasMid) {
+        ctx.strokeStyle = toDark
+          ? `rgba(226,112,56,${(0.78 * fadeOut).toFixed(3)})`
+          : `rgba(104,144,224,${(0.62 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = toDark ? 2.6 : 2.4;
+        ctx.stroke(emberMid);
+      }
+      if (hasHot) {
+        ctx.strokeStyle = toDark
+          ? `rgba(255,228,160,${(0.92 * fadeOut).toFixed(3)})`
+          : `rgba(255,240,202,${(0.90 * fadeOut).toFixed(3)})`;
+        ctx.lineWidth = 1.3;
+        ctx.stroke(emberHot);
+      }
+      ctx.restore();
+
+      // Layer 5: Feathered wispy smoke & flame sprites (ZERO triangles, ZERO shadowBlur)
+      let visibleVerts = 0;
+      const stride = W < 680 ? 5 : 4;
+      const mainFlame = toDark ? sp.warmFlame : sp.blueFlame;
+      const accentFlame = toDark ? sp.blueFlame : sp.warmFlame;
+      const smokeImg = toDark ? sp.smokeDark : sp.smokeLight;
+      ctx.save();
+      for (let i = 0; i < count; i++) {
+        const px = xs[i], py = ys[i];
+        if (px < -32 || px > W + 32 || py < -36 || py > H + 36) continue;
+        visibleVerts++;
+        if (flameVis <= 0.04 || (i % stride) !== 0) continue;
+        const cluster = 0.5 + 0.5 * Math.sin(i * 0.48 + tSec * 4.2 + phases[2]) * Math.cos(i * 0.21 - tSec * 2.8 + phases[0]);
+        if (cluster <= 0.30) continue;
+        const theta = (i / count) * Math.PI * 2;
+        const upBias = 0.84 + 0.30 * Math.max(0, -Math.sin(theta));
+        const flk = 0.5 + 0.5 * Math.sin(i * 1.9 + tSec * 12.5 + phases[4]);
+        const sway = Math.sin(i * 1.3 + tSec * 8.4 + phases[1]) * 4.5 * upBias;
+
+        // Rising wispy smoke puff behind the flame
+        const smW = (24 + 22 * cluster) * upBias;
+        const smH = (28 + 26 * cluster) * upBias;
+        ctx.globalAlpha = (0.14 + 0.10 * flk) * flameVis;
+        ctx.drawImage(smokeImg, px + sway * 1.2 - smW * 0.5, py - smH * 0.82 - 8 * upBias, smW, smH);
+
+        // Main soft feathered flame plume
+        const fw = (16 + 18 * cluster) * upBias;
+        const fh = (24 + 26 * cluster) * (0.85 + 0.3 * flk) * upBias;
+        ctx.globalAlpha = (0.44 + 0.34 * flk) * flameVis;
+        ctx.drawImage(mainFlame, px + sway * 0.5 - fw * 0.5, py - fh * 0.78, fw, fh);
+
+        // Subtle dual-tone hot core accent on peak licks
+        if (flk > 0.62) {
+          const cw = fw * 0.58;
+          const ch = fh * 0.62;
+          ctx.globalAlpha = (toDark ? 0.22 : 0.34) * flameVis;
+          ctx.drawImage(accentFlame, px + sway * 0.25 - cw * 0.5, py - ch * 0.74, cw, ch);
+        }
+
+        if (Math.random() < 0.055 * flameVis) {
+          spawnAsh(px, py - 2, -Math.PI * 0.5 + rand(-0.6, 0.6), toDark, Math.random() < 0.50, maxPool);
+        }
+      }
+      ctx.restore();
+      return visibleVerts;
+    }
+
+    function play(opts) {
+      cancel();
+      const o = opts || {};
+      const toDark = !!o.toDark;
+      const onCommit = o.onCommit || (() => {});
+      const onBeforeStart = o.onBeforeStart || (() => {});
+      const onFinish = o.onFinish || (() => {});
+      const W = Math.max(240, global.innerWidth || 1024);
+      const H = Math.max(320, global.innerHeight || 768);
+      const ox = Number.isFinite(o.ox) ? o.ox : W - 48;
+      const oy = Number.isFinite(o.oy) ? o.oy : 28;
+      const isMob = W < 680;
+      const count = isMob ? 120 : 180;
+      const maxPool = isMob ? 26 : 44;
+      const maxCorner = Math.hypot(Math.max(ox, W - ox), Math.max(oy, H - oy));
+      const maxR = maxCorner / 0.70 + 72;
+      const burnDurMs = 1420;
+      const phases = [rand(0, 6.28), rand(0, 6.28), rand(0, 6.28), rand(0, 6.28), rand(0, 6.28)];
+
+      const dpr = W >= 1024 ? 1 : Math.min(global.devicePixelRatio || 1, 1.25);
+      ensureCanvas();
+      ensureSprites();
+      cv.width = Math.round(W * dpr);
+      cv.height = Math.round(H * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, W, H);
+      ashPool.length = 0;
+
+      lastMetrics = {
+        active: true,
+        frames: 0,
+        avgFrameMs: 0,
+        maxFrameMs: 0,
+        peakNonEmpty: 0,
+        usedVT: false,
+        lastDir: toDark ? 'day->night' : 'night->day'
+      };
+
+      const canVT = typeof document.startViewTransition === 'function';
+      const session = {
+        vt: null,
+        holdAnim: null,
+        onFinish,
+        finished: false,
+        armedAt: performance.now() + 55,
+        guardOff: null,
+        frameSum: 0,
+        frameMax: 0,
+        frameCnt: 0
+      };
+      activeSession = session;
+
+      function runAshTailLoop(lastTs, maxTailMs) {
+        if (activeSession !== session) return;
+        const limitMs = maxTailMs || 620;
+        const tailStart = performance.now();
+        function tailTick(now) {
+          if (activeSession !== session) return;
+          const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
+          lastTs = now;
+          ctx.clearRect(0, 0, W, H);
+          stepAsh(dt, W, H);
+          if (ashPool.length > 0 && (now - tailStart) < limitMs) {
+            raf = requestAnimationFrame(tailTick);
+          } else {
+            raf = 0;
+            ashPool.length = 0;
+            ctx.clearRect(0, 0, W, H);
+            cv.classList.remove('is-active');
+            lastMetrics.active = false;
+            if (activeSession === session) activeSession = null;
+          }
+        }
+        raf = requestAnimationFrame(tailTick);
+      }
+
+      function yieldForInteraction(s) {
+        if (!s || s.finished) return;
+        if (raf) { cancelAnimationFrame(raf); raf = 0; }
+        finishSession(s, false);
+        if (ashPool.length > 0) {
+          runAshTailLoop(performance.now(), 320);
+        } else {
+          if (cv) {
+            cv.classList.remove('is-active');
+            if (ctx) ctx.clearRect(0, 0, cv.width, cv.height);
+          }
+          lastMetrics.active = false;
+          if (activeSession === s) activeSession = null;
+        }
+      }
+
+      function findScrollable(el) {
+        let cur = el;
+        while (cur && cur !== document.body && cur !== document.documentElement) {
+          try {
+            const st = getComputedStyle(cur);
+            if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && cur.scrollHeight > cur.clientHeight + 1) {
+              return cur;
+            }
+          } catch (e) {}
+          cur = cur.parentElement;
+        }
+        return document.scrollingElement || document.documentElement;
+      }
+
+      function attachInteractGuard(s) {
+        const ACT_SEL = 'button, a, input, textarea, select, label, summary, [data-act], [role="button"], .door-card, .opt-btn, .search-hit, .course-card, .exam-list-row';
+        const isRootTarget = (t) => (!t || t === document.documentElement || t === document.body);
+        const onPointerDown = (e) => {
+          if (activeSession !== s || s.finished) return;
+          if (performance.now() < s.armedAt) return;
+          if (e.isPrimary === false) return;
+          if (!isRootTarget(e.target)) return;
+
+          yieldForInteraction(s);
+          const under = document.elementFromPoint(e.clientX, e.clientY);
+          if (under && /^(INPUT|TEXTAREA|SELECT)$/.test(under.tagName)) {
+            try { under.focus(); } catch (err) {}
+          }
+          if (under && under.id === 'hrbust-canvas') {
+            try {
+              under.dispatchEvent(new PointerEvent('pointerdown', {
+                bubbles: true,
+                cancelable: true,
+                clientX: e.clientX,
+                clientY: e.clientY,
+                pointerId: e.pointerId || 1,
+                pointerType: e.pointerType || 'mouse',
+                button: e.button || 0,
+                buttons: e.buttons || 1
+              }));
+            } catch (err) {}
+          }
+
+          if (e.button === 0 || e.pointerType === 'touch') {
+            clearPendingReplay();
+            const rec = { x: e.clientX, y: e.clientY, target: under, handled: false, timer: 0, cleanup: null };
+            const fireTarget = (cx, cy) => {
+              const hit = document.elementFromPoint(cx, cy) || rec.target;
+              const actEl = (hit && hit.closest) ? (hit.closest(ACT_SEL) || hit) : hit;
+              if (actEl && !isRootTarget(actEl) && typeof actEl.click === 'function') {
+                actEl.click();
+              }
+            };
+            const onCapClick = (ce) => {
+              if (rec.handled) { clearPendingReplay(); return; }
+              if (!isRootTarget(ce.target)) { rec.handled = true; clearPendingReplay(); return; }
+              if (Math.hypot(ce.clientX - rec.x, ce.clientY - rec.y) > 14) {
+                rec.handled = true; clearPendingReplay(); return;
+              }
+              rec.handled = true;
+              try { ce.stopImmediatePropagation(); ce.preventDefault(); } catch (err) {}
+              clearPendingReplay();
+              fireTarget(ce.clientX, ce.clientY);
+            };
+            const onUp = (ue) => {
+              if (rec.handled) return;
+              if (Math.hypot(ue.clientX - rec.x, ue.clientY - rec.y) > 14) {
+                rec.handled = true;
+                clearPendingReplay();
+                return;
+              }
+              rec.timer = setTimeout(() => {
+                if (rec.handled) return;
+                rec.handled = true;
+                clearPendingReplay();
+                fireTarget(ue.clientX, ue.clientY);
+              }, 45);
+            };
+            const expireTimer = setTimeout(() => {
+              if (!rec.handled) clearPendingReplay();
+            }, 350);
+            rec.cleanup = () => {
+              clearTimeout(expireTimer);
+              global.removeEventListener('click', onCapClick, true);
+              global.removeEventListener('pointerup', onUp, true);
+            };
+            pendingReplay = rec;
+            global.addEventListener('click', onCapClick, true);
+            global.addEventListener('pointerup', onUp, { capture: true, once: true });
+          }
+        };
+
+        const onWheel = (e) => {
+          if (activeSession !== s || s.finished) return;
+          if (performance.now() < s.armedAt) return;
+          if (!isRootTarget(e.target)) return;
+          yieldForInteraction(s);
+          const under = document.elementFromPoint(e.clientX, e.clientY);
+          const sc = findScrollable(under);
+          if (sc && typeof sc.scrollBy === 'function') {
+            try { sc.scrollBy(e.deltaX || 0, e.deltaY || 0); } catch (err) {}
+          }
+        };
+
+        global.addEventListener('pointerdown', onPointerDown, true);
+        global.addEventListener('wheel', onWheel, { capture: true, passive: true });
+        s.guardOff = () => {
+          global.removeEventListener('pointerdown', onPointerDown, true);
+          global.removeEventListener('wheel', onWheel, true);
+        };
+      }
+
+      if (!canVT) {
+        // Graceful fallback without View Transitions: instant theme commit + gentle color morph + ember wave
+        document.documentElement.classList.add('is-theme-morph');
+        try { onBeforeStart(); } catch (e) {}
+        try { onCommit(); } catch (e) {}
+        cv.classList.add('is-active');
+        const t0 = performance.now();
+        let last = t0;
+        const fbDur = 780;
+        function fbTick(now) {
+          if (activeSession !== session) return;
+          const dt = Math.min(0.05, Math.max(0.004, (now - last) / 1000));
+          const fMs = now - last;
+          last = now;
+          if (session.frameCnt > 0) {
+            session.frameSum += fMs;
+            if (fMs > session.frameMax) session.frameMax = fMs;
+          }
+          session.frameCnt++;
+          const p = Math.min(1, (now - t0) / fbDur);
+          const baseR = 24 + (maxCorner + 40) * (1 - Math.pow(1 - p, 2.4));
+          ctx.clearRect(0, 0, W, H);
+          computeContour(ox, oy, baseR, p, (now - t0) / 1000, phases, count);
+          const vis = drawBurningEdge(W, H, count, p, (now - t0) / 1000, phases, toDark, maxPool);
+          if (vis > lastMetrics.peakNonEmpty) lastMetrics.peakNonEmpty = vis;
+          stepAsh(dt, W, H);
+          if (p < 1) {
+            raf = requestAnimationFrame(fbTick);
+          } else {
+            lastMetrics.frames = session.frameCnt;
+            lastMetrics.avgFrameMs = +(session.frameSum / Math.max(1, session.frameCnt - 1)).toFixed(2);
+            lastMetrics.maxFrameMs = +session.frameMax.toFixed(2);
+            document.documentElement.classList.remove('is-theme-morph');
+            finishSession(session, false);
+            runAshTailLoop(now, 620);
+          }
+        }
+        raf = requestAnimationFrame(fbTick);
+        return;
+      }
+
+      // Full View Transitions Dual-Layer Paper Burn
+      lastMetrics.usedVT = true;
+      try { onBeforeStart(); } catch (e) {}
+      cv.classList.add('is-active', 'is-vt-layer');
+      document.documentElement.classList.remove('is-theme-morph');
+      document.documentElement.classList.add('is-theme-switching');
+      document.documentElement.style.setProperty('--burn-clip', `path(evenodd, "M-2 -2H${W + 4}V${H + 4}H-2Z")`);
+      attachInteractGuard(session);
+
+      let vt = null;
+      try {
+        vt = document.startViewTransition(() => {
+          onCommit();
+        });
+      } catch (e) {
+        document.documentElement.classList.remove('is-theme-switching');
+        document.documentElement.style.removeProperty('--burn-clip');
+        cv.classList.remove('is-vt-layer', 'is-active');
+        try { onCommit(); } catch (e2) {}
+        finishSession(session, true);
+        return;
+      }
+
+      session.vt = vt;
+      vt.ready.then(() => {
+        document.documentElement.classList.remove('is-theme-switching');
+        if (activeSession !== session || session.finished) return;
+        try {
+          session.holdAnim = document.documentElement.animate(
+            { opacity: [1, 1] },
+            { duration: burnDurMs + 500, pseudoElement: '::view-transition-old(root)' }
+          );
+        } catch (e) {}
+
+        const t0 = performance.now();
+        let last = t0;
+        function tick(now) {
+          if (activeSession !== session || session.finished) return;
+          const dt = Math.min(0.05, Math.max(0.004, (now - last) / 1000));
+          const fMs = now - last;
+          last = now;
+          if (session.frameCnt > 0) {
+            session.frameSum += fMs;
+            if (fMs > session.frameMax) session.frameMax = fMs;
+          }
+          session.frameCnt++;
+
+          const elapsed = now - t0;
+          const p = Math.min(1, elapsed / burnDurMs);
+          let baseR;
+          if (p <= 0.13) {
+            const q = p / 0.13;
+            baseR = 36 * (q * q * (3 - 2 * q));
+          } else {
+            const u = (p - 0.13) / 0.87;
+            const ease = u < 0.5 ? 2.0 * u * u : 1 - Math.pow(-2 * u + 2, 2.15) / 2;
+            baseR = 36 + (maxR - 36) * ease;
+          }
+
+          computeContour(ox, oy, baseR, p, elapsed / 1000, phases, count);
+          document.documentElement.style.setProperty('--burn-clip', buildEvenOddPath(W, H, count));
+          ctx.clearRect(0, 0, W, H);
+          const vis = drawBurningEdge(W, H, count, p, elapsed / 1000, phases, toDark, maxPool);
+          if (vis > lastMetrics.peakNonEmpty) lastMetrics.peakNonEmpty = vis;
+          stepAsh(dt, W, H);
+
+          if (p < 1) {
+            raf = requestAnimationFrame(tick);
+          } else {
+            lastMetrics.frames = session.frameCnt;
+            lastMetrics.avgFrameMs = +(session.frameSum / Math.max(1, session.frameCnt - 1)).toFixed(2);
+            lastMetrics.maxFrameMs = +session.frameMax.toFixed(2);
+            finishSession(session, false);
+            runAshTailLoop(now, 620);
+          }
+        }
+        raf = requestAnimationFrame(tick);
+      }).catch(() => {
+        finishSession(session, true);
+      });
+
+      vt.finished.then(() => {
+        if (!session.finished) {
+          finishSession(session, true);
+        }
+      }).catch(() => {
+        if (!session.finished) {
+          finishSession(session, true);
+        }
+      });
+    }
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden && activeSession) cancel();
+    });
+
+    return {
+      play,
+      cancel,
+      getMetrics: () => Object.assign({}, lastMetrics)
+    };
+  })();
+
   UQ.particles = {
     setEnabled(val) {
       fxEnabled = !!val;
@@ -2672,6 +3559,9 @@
     burstStar,
     burstWrongClear,
     setComboEmbers,
+    playPaperBurnTransition: paperBurn.play,
+    cancelPaperBurnTransition: paperBurn.cancel,
+    getPaperBurnMetrics: paperBurn.getMetrics,
     closeActiveOverlay,
     hasActiveOverlay: () => !!activeOverlay
   };

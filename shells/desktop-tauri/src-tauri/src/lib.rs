@@ -1,4 +1,5 @@
 mod campus;
+mod updater;
 
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
@@ -476,8 +477,11 @@ fn toggle_fullscreen(app: AppHandle) -> Result<bool, String> {
 pub fn run() {
     tauri::Builder::default()
         .manage(campus::CampusRuntime::new())
+        .manage(updater::UpdaterRuntime::new())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
+            updater::spawn_cleanup_old_exe();
             let handle = app.handle().clone();
             if let Some(win) = app.get_webview_window("main") {
                 if let Some(is_dark) = load_saved_theme(&handle) {
@@ -530,7 +534,12 @@ pub fn run() {
             campus::campus_clear_cookies,
             campus::campus_vault_get,
             campus::campus_vault_set,
-            campus::campus_vault_clear
+            campus::campus_vault_clear,
+            updater::update_get_info,
+            updater::update_check,
+            updater::update_download_and_install,
+            updater::update_cancel,
+            updater::open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("error while running Serenty desktop application");

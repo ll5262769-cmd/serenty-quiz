@@ -916,9 +916,9 @@
       const dx = e.clientX - lastX;
       const dy = e.clientY - lastY;
       lastX = e.clientX; lastY = e.clientY;
-      tYaw += dx * 0.0085;
+      tYaw -= dx * 0.0085;
       tPitch = Math.max(-0.22, Math.min(0.88, tPitch + dy * 0.0065));
-      vYaw = dx * 0.003;
+      vYaw = -dx * 0.003;
       vPitch = dy * 0.002;
       lastInteract = performance.now();
     };

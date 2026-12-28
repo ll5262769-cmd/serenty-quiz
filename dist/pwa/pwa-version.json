@@ -1,0 +1,6 @@
+{
+  "version": "2.4.0",
+  "buildHash": "c73b83ab",
+  "publishedAt": "2026-12-28T03:51:02Z",
+  "notes": "安卓固定正式签名 + Windows/Android/iPhone PWA 三端一键更新闭环 + 纸张燃烬日夜切换"
+}

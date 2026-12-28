@@ -8,11 +8,13 @@ import java.io.File
 class QuizBridge(
     private val context: Context,
     private val campusProxy: CampusProxy,
+    private val updateManager: UpdateManager,
     private val onPickJson: (String) -> Unit,
     private val onSaveText: (String, String, String) -> Unit,
     private val onHaptic: (String) -> Unit,
     private val onThemeChange: (Boolean) -> Unit,
-    private val onResolveAsync: (String, Boolean, String) -> Unit
+    private val onResolveAsync: (String, Boolean, String) -> Unit,
+    private val onUpdateProgress: (String) -> Unit
 ) {
     private val rootDir: File by lazy {
         File(context.filesDir, "quiz_data").apply { mkdirs() }
@@ -162,4 +164,43 @@ class QuizBridge(
             onResolveAsync(reqId, ok, literal)
         }
     }
+
+    @JavascriptInterface
+    fun updateGetInfo(): String = updateManager.getUpdateInfoJson()
+
+    @JavascriptInterface
+    fun updateCheck(reqId: String, manifestUrl: String) {
+        updateManager.fetchManifest(manifestUrl) { ok, payload ->
+            onResolveAsync(reqId, ok, org.json.JSONObject.quote(payload))
+        }
+    }
+
+    @JavascriptInterface
+    fun updateDownloadAndInstall(reqId: String, reqJson: String) {
+        updateManager.downloadAndInstall(
+            reqJson = reqJson,
+            onProgress = { progressJson -> onUpdateProgress(progressJson) },
+            onDone = { ok, payload -> onResolveAsync(reqId, ok, org.json.JSONObject.quote(payload)) }
+        )
+    }
+
+    @JavascriptInterface
+    fun updateInstallReady(reqId: String) {
+        updateManager.installReadyApk { ok, payload ->
+            onResolveAsync(reqId, ok, org.json.JSONObject.quote(payload))
+        }
+    }
+
+    @JavascriptInterface
+    fun updateCancel() {
+        updateManager.cancelDownload()
+    }
+
+    @JavascriptInterface
+    fun openInstallPermissionSettings() {
+        updateManager.openInstallPermissionSettings()
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String): Boolean = updateManager.openExternalUrl(url)
 }

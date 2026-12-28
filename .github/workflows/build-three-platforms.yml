@@ -4,6 +4,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    tags:
+      - 'v*.*.*'
 
 jobs:
   build-windows-tauri:
@@ -33,6 +35,8 @@ jobs:
 
       - name: Build Tauri 2 Windows app
         working-directory: shells/desktop-tauri
+        env:
+          SERENTY_UPDATE_REPO: ${{ github.repository }}
         run: npx --yes @tauri-apps/cli@2 build
 
       - name: Collect Windows EXE and NSIS Installer
@@ -59,7 +63,7 @@ jobs:
           path: out-win/*
 
   build-android-apk:
-    name: Android Kotlin WebView (.apk)
+    name: Android Kotlin WebView (Signed Release APK)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -71,36 +75,80 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Configure preinstalled Android SDK
-        shell: bash
-        run: |
-          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
-          test -d "$SDK_ROOT" || { echo "Android SDK not found at $SDK_ROOT"; exit 1; }
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "Using Android SDK: $SDK_ROOT"
-          ls "$SDK_ROOT/platforms" | tail -5
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Setup Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
 
-      - name: Assemble Debug APK
-        working-directory: shells/android-webview
-        run: gradle assembleDebug
+      - name: Decode Release Keystore from Secrets
+        id: decode_keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "::error::Missing Android signing secrets! Refusing to build unsigned release APK."
+            exit 1
+          fi
+          KS_PATH="$RUNNER_TEMP/serenty-release.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KS_PATH"
+          if [ ! -s "$KS_PATH" ]; then
+            echo "::error::Decoded keystore file is empty!"
+            exit 1
+          fi
+          echo "ks_path=$KS_PATH" >> "$GITHUB_OUTPUT"
 
-      - name: Prepare APK artifact
+      - name: Assemble Signed Release APK
+        working-directory: shells/android-webview
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ steps.decode_keystore.outputs.ks_path }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          SERENTY_UPDATE_REPO: ${{ github.repository }}
+        run: gradle assembleRelease -PserentyUpdateRepo="${{ github.repository }}"
+
+      - name: Verify APK Signature & Extract SHA-256
         run: |
           mkdir -p out-android
-          cp shells/android-webview/app/build/outputs/apk/debug/app-debug.apk out-android/Serenty-Android.apk
+          APK_SRC="shells/android-webview/app/build/outputs/apk/release/app-release.apk"
+          if [ ! -f "$APK_SRC" ]; then
+            echo "::error::Release APK not found at $APK_SRC"
+            exit 1
+          fi
+          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -z "$APKSIGNER" ]; then
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -z "$APKSIGNER" ]; then
+            echo "::error::apksigner not found in Android SDK build-tools!"
+            exit 1
+          fi
+          CERT_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_SRC")
+          echo "$CERT_OUT"
+          CERT_SHA256=$(echo "$CERT_OUT" | grep -m1 'SHA-256 digest:' | awk '{print toupper($NF)}' | tr -d ':')
+          if [ "${#CERT_SHA256}" -ne 64 ]; then
+            echo "::error::Failed to extract valid 64-hex cert SHA-256 fingerprint!"
+            exit 1
+          fi
+          echo "$CERT_SHA256" > out-android/android-cert-sha256.txt
+          cp "$APK_SRC" out-android/Serenty-Android.apk
           ls -lh out-android
+
+      - name: Cleanup Keystore (Always)
+        if: always()
+        run: rm -f "$RUNNER_TEMP/serenty-release.jks"
 
       - name: Upload Android-Kotlin-APK
         uses: actions/upload-artifact@v4
         with:
           name: Android-Kotlin-APK
-          path: out-android/Serenty-Android.apk
+          path: out-android/*
 
   build-iphone-pwa:
     name: iPhone PWA Offline Bundle
@@ -109,8 +157,158 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Verify PWA version manifest
+        run: |
+          test -f dist/pwa/index.html
+          test -f dist/pwa/pwa-version.json
+          cat dist/pwa/pwa-version.json
+
       - name: Upload Serenty-iPhone-PWA
         uses: actions/upload-artifact@v4
         with:
           name: Serenty-iPhone-PWA
           path: dist/pwa/
+
+  publish-release:
+    name: Publish GitHub Release & Update Manifest
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows-tauri, build-android-apk, build-iphone-pwa]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: ci-artifacts
+
+      - name: Assemble release assets, SHA256SUMS.txt & update-manifest.json
+        env:
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p release-assets
+          cp ci-artifacts/Windows-Tauri-EXE/*.exe release-assets/
+          cp ci-artifacts/Android-Kotlin-APK/Serenty-Android.apk release-assets/
+          CERT_SHA256=$(tr -d '\r\n ' < ci-artifacts/Android-Kotlin-APK/android-cert-sha256.txt)
+          cp "dist/Serenty_三合一专业课刷题.html" release-assets/Serenty_Offline_Quiz.html
+          cp "dist/Serenty_通用高校纯净版.html" release-assets/Serenty_Generic_Clean.html
+          cp "README_三端打包与使用指南.md" release-assets/Serenty_Installation_Guide.md
+          (cd ci-artifacts/Serenty-iPhone-PWA && zip -r ../../release-assets/Serenty_iPhone_PWA_Offline.zip .)
+
+          python3 - <<'PY' "$REPO" "$TAG" "$CERT_SHA256"
+          import datetime, hashlib, json, os, re, sys
+
+          repo, tag, cert_sha = sys.argv[1], sys.argv[2], sys.argv[3].strip().upper()
+          version = tag.lstrip('vV')
+          assets_dir = 'release-assets'
+
+          with open('ci-artifacts/Serenty-iPhone-PWA/pwa-version.json', 'r', encoding='utf-8') as f:
+              pwa_meta = json.load(f)
+
+          with open('shells/android-webview/app/build.gradle.kts', 'r', encoding='utf-8') as f:
+              g_txt = f.read()
+          m_vc = re.search(r'versionCode\s*=\s*(\d+)', g_txt)
+          version_code = int(m_vc.group(1)) if m_vc else 6
+
+          def file_info(fname):
+              path = os.path.join(assets_dir, fname)
+              h = hashlib.sha256()
+              with open(path, 'rb') as fp:
+                  for chunk in iter(lambda: fp.read(65536), b''):
+                      h.update(chunk)
+              return {
+                  'fileName': fname,
+                  'url': f'https://github.com/{repo}/releases/download/{tag}/{fname}',
+                  'sha256': h.hexdigest().upper(),
+                  'size': os.path.getsize(path)
+              }
+
+          files = sorted(os.listdir(assets_dir))
+          nsis_name = next((f for f in files if f.lower().endswith('-setup.exe')), None)
+          portable_name = 'Serenty-Windows-Portable.exe' if 'Serenty-Windows-Portable.exe' in files else None
+          apk_name = 'Serenty-Android.apk' if 'Serenty-Android.apk' in files else None
+
+          notes = (
+              f"Serenty v{version} · 安卓固定正式签名 + 三端自主检测与一键更新闭环\n"
+              "1. Android 切换为 RSA-4096 固定正式签名，首次从 v2.3.0 debug 升级请先导出整机备份、卸载旧版后再安装新版；此后均可直接覆盖升级。\n"
+              "2. Windows（安装版 / 便携版）、Android、iPhone PWA 均支持自动检测新版、校验 SHA-256 与一键更新（更新前自动整机备份）。\n"
+              "3. 保留纸张燃烬双层日夜切换（1420ms 从容节奏 + 零阻断交互穿透）与重测答案遮挡。"
+          )
+
+          manifest = {
+              'schemaVersion': 1,
+              'version': version,
+              'tag': tag,
+              'publishedAt': datetime.datetime.utcnow().strftime('%Y-%m-%dT%H:%M:%SZ'),
+              'releaseUrl': f'https://github.com/{repo}/releases/tag/{tag}',
+              'notes': notes,
+              'windows': {},
+              'android': None,
+              'pwa': {
+                  'version': pwa_meta.get('version', version),
+                  'buildHash': pwa_meta.get('buildHash', ''),
+                  'url': f"https://{repo.split('/')[0]}.github.io/{repo.split('/')[1]}/"
+              }
+          }
+          if nsis_name:
+              manifest['windows']['nsis'] = file_info(nsis_name)
+          if portable_name:
+              manifest['windows']['portable'] = file_info(portable_name)
+          if apk_name:
+              info = file_info(apk_name)
+              info['versionCode'] = version_code
+              info['certSha256'] = cert_sha
+              manifest['android'] = info
+
+          with open(os.path.join(assets_dir, 'update-manifest.json'), 'w', encoding='utf-8') as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+
+          sums_lines = []
+          for fname in sorted(os.listdir(assets_dir)):
+              if fname == 'SHA256SUMS.txt':
+                  continue
+              info = file_info(fname)
+              sums_lines.append(f"{info['sha256']}  {fname}")
+          with open(os.path.join(assets_dir, 'SHA256SUMS.txt'), 'w', encoding='utf-8') as f:
+              f.write('\n'.join(sums_lines) + '\n')
+
+          print('Generated update-manifest.json:')
+          print(json.dumps(manifest, ensure_ascii=False, indent=2))
+          PY
+
+      - name: Create or update GitHub Release (idempotent)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          NOTES_FILE="release-notes.md"
+          cat > "$NOTES_FILE" <<EOF
+          # Serenty ${TAG} · 安卓固定签名与三端一键更新闭环
+
+          ## 主要更新
+          - **Android 固定正式签名（RSA-4096）**：经 \`apksigner verify\` 校验后发布 Release APK。从 v2.3.0（debug 签名）升级到 ${TAG} 需一次性「导出整机备份 → 卸载旧版 → 安装新版 → 恢复备份」，此后均可直接覆盖升级。
+          - **三端自主检测与一键更新**：
+            - **Windows 安装版（NSIS）**：自动拉取 \`update-manifest.json\`、SHA-256 校验后被动静默更新并重启。
+            - **Windows 便携版**：零 \`.cmd\` 脚本、全中文路径安全，原子改名替换并自动清理 \`.old\`。
+            - **Android APK**：后台下载、SHA-256 与签名指纹双校验、权限引导并通过 \`FileProvider\` 唤起系统安装器。
+            - **iPhone / 浏览器 PWA**：仅在用户点击更新且进度落盘后平滑刷新。
+          - **体验精修延续**：纸张燃烬双层日夜切换（1420ms 从容节奏 + 零阻断交互穿透）、错题重测/新一轮全题型答案遮挡。
+
+          ## 校验说明
+          所有附件 SHA-256 见 \`SHA256SUMS.txt\`；更新元数据见 \`update-manifest.json\`。
+          EOF
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists; updating notes and assets idempotently."
+            gh release edit "$TAG" --title "Serenty ${TAG} · 安卓固定签名与三端一键更新" --notes-file "$NOTES_FILE" --latest
+            gh release upload "$TAG" release-assets/* --clobber
+          else
+            gh release create "$TAG" release-assets/* \
+              --title "Serenty ${TAG} · 安卓固定签名与三端一键更新" \
+              --notes-file "$NOTES_FILE" \
+              --latest
+          fi

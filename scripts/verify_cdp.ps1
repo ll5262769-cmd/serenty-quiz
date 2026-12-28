@@ -1,15 +1,14 @@
 ﻿$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$projRoot = Split-Path -Parent $PSScriptRoot
-$htmlPath = Join-Path $projRoot 'dist\Serenty_三合一专业课刷题.html'
-$outDir = Join-Path $projRoot 'shots'
+$htmlPath = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz\dist\Serenty_三合一专业课刷题.html'
+$outDir = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz\shots'
 $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 $port = 9247
 $userData = Join-Path $env:TEMP ("uq_cdp_" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $userData, $outDir | Out-Null
 
-$url = ([System.Uri]::new($htmlPath)).AbsoluteUri
+$url = 'file:///' + ($htmlPath -replace '\\', '/')
 $proc = Start-Process -FilePath $chrome -ArgumentList @(
   '--headless=new', '--disable-gpu', "--remote-debugging-port=$port",
   "--user-data-dir=$userData", '--no-first-run', '--no-default-browser-check',
@@ -63,6 +62,11 @@ function Eval-Js([string]$expr) {
 
 function Snap([string]$name) {
   Start-Sleep -Milliseconds 320
+  $r = Send-Cdp 'Page.captureScreenshot' @{ format = 'png' }
+  [IO.File]::WriteAllBytes((Join-Path $outDir $name), [Convert]::FromBase64String($r.data))
+}
+
+function Snap-Now([string]$name) {
   $r = Send-Cdp 'Page.captureScreenshot' @{ format = 'png' }
   [IO.File]::WriteAllBytes((Join-Path $outDir $name), [Convert]::FromBase64String($r.data))
 }
@@ -1429,12 +1433,12 @@ try {
   await new Promise(r => setTimeout(r, 250));
   const btn = document.getElementById('portal-theme-btn');
   btn.click();
-  await new Promise(r => setTimeout(r, 520));
+  await new Promise(r => setTimeout(r, 1850));
   const darkOk = document.documentElement.getAttribute('data-theme') === 'dark' && localStorage.getItem('serenty_theme_boot') === 'dark';
   const noStuckDark = !document.documentElement.classList.contains('is-theme-switching');
   const mDark = app.getModelStats();
   btn.click();
-  await new Promise(r => setTimeout(r, 520));
+  await new Promise(r => setTimeout(r, 1850));
   const lightOk = document.documentElement.getAttribute('data-theme') === 'light' && localStorage.getItem('serenty_theme_boot') === 'light';
   const noStuckLight = !document.documentElement.classList.contains('is-theme-switching');
   const mLight = app.getModelStats();
@@ -1718,36 +1722,119 @@ try {
     $c39Sliders.errCnt -eq 0
   ) ("pcGap=$($c39SplashPc.ringGap), mobGap=$($c39SplashMob.ringGap), tearDisp=$($c39Tear.maxDisp), gridNonEmpty=$($c39Study.nonEmpty), sliders=$($c39Sliders | ConvertTo-Json -Compress)")
 
-  # 40. v2.3 Twilight Veil sunset/sunrise switch + BrandTear PAD & pointer cleanup
-  $c40 = Eval-Js @'
+  # 40. v2.3.2 Paper-Burn Dual-Layer theme switch (slower 1420ms, zero-blocking interaction, rapid-safe) + BrandTear 920ms pulse survival
+  $c40Start = Eval-Js @'
 (async function(){
+  window.__errs = [];
   const app = window.__QUIZ_APP__;
   app.enterSpace('portal', { introScatter: false });
   await new Promise(r => setTimeout(r, 260));
   const bt0 = app.getBrandTearState();
-  const veil = document.getElementById('serenty-twilight-veil');
   app.getState().prefs.theme = 'dark';
-  app.applyTheme({ clientX: 800, clientY: 30 });
-  await new Promise(r => setTimeout(r, 80));
-  const hasSunsetCls = !!(veil && veil.classList.contains('is-sunset'));
-  const ambRunningDuring = !!(app.getAmbientState() && app.getAmbientState().running !== false);
-  await new Promise(r => setTimeout(r, 620));
-  const darkSet = document.documentElement.getAttribute('data-theme') === 'dark';
-  app.getState().prefs.theme = 'light';
-  app.applyTheme({ clientX: 800, clientY: 30 });
-  await new Promise(r => setTimeout(r, 80));
-  const hasSunriseCls = !!(veil && veil.classList.contains('is-sunrise'));
-  await new Promise(r => setTimeout(r, 620));
-  const wrap = document.getElementById('portal-brand-tear');
-  if (wrap) {
-    wrap.dispatchEvent(new Event('pointerup', { bubbles: true }));
-    wrap.dispatchEvent(new Event('touchend', { bubbles: true }));
+  app.applyTheme({ clientX: Math.round(window.innerWidth * 0.5), clientY: Math.round(window.innerHeight * 0.42) });
+  await new Promise(r => setTimeout(r, 540));
+  const clipMid = getComputedStyle(document.documentElement).getPropertyValue('--burn-clip').trim();
+  const cv = document.getElementById('serenty-burn-canvas');
+  let burnMidNonEmpty = 0;
+  if (cv && cv.width > 10 && cv.height > 10) {
+    const data = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+    for (let i = 3; i < data.length; i += 256) { if (data[i] > 24) burnMidNonEmpty++; }
   }
-  const bt1 = app.getBrandTearState();
-  return JSON.stringify({ hasSunsetCls, hasSunriseCls, ambRunningDuring, darkSet, pad: bt0 && bt0.pad, ptrActive: bt1 && bt1.pointerActive });
+  return JSON.stringify({ pad: bt0 && bt0.pad, hasEvenOdd: clipMid.startsWith('path(evenodd,'), burnMidNonEmpty });
 })()
 '@ | ConvertFrom-Json
-  Check '40. v2.3 twilight veil sunset/sunrise (no pause) + brand tear PAD & pointer cleanup' ($c40.hasSunsetCls -and $c40.hasSunriseCls -and $c40.ambRunningDuring -and $c40.darkSet -and $c40.pad -eq 24 -and (-not $c40.ptrActive)) ($c40 | ConvertTo-Json -Compress)
+  Snap-Now '44_v232_paper_burn_day_to_night.png'
+
+  $c40Mid2 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  await new Promise(r => setTimeout(r, 1300));
+  const darkSet = document.documentElement.getAttribute('data-theme') === 'dark';
+  const clipCleared = !getComputedStyle(document.documentElement).getPropertyValue('--burn-clip').trim();
+  const mDark = app.getPaperBurnMetrics();
+  const ambDark = app.getAmbientState();
+  const mdlDark = app.getModelStats();
+  // Now trigger night -> day paper burn and capture mid-frame
+  app.getState().prefs.theme = 'light';
+  app.applyTheme({ clientX: Math.round(window.innerWidth * 0.5), clientY: Math.round(window.innerHeight * 0.42) });
+  await new Promise(r => setTimeout(r, 540));
+  return JSON.stringify({
+    darkSet, clipCleared,
+    dFrames: mDark && mDark.frames, dAvgMs: mDark && mDark.avgFrameMs, dMaxMs: mDark && mDark.maxFrameMs, dPeak: mDark && mDark.peakNonEmpty,
+    ambResumed: !!(ambDark && ambDark.running && !ambDark.paused),
+    mdlResumed: !!(mdlDark && mdlDark.running && !mdlDark.paused)
+  });
+})()
+'@ | ConvertFrom-Json
+  Snap-Now '45_v232_paper_burn_night_to_day.png'
+
+  $c40Prep = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  await new Promise(r => setTimeout(r, 1300));
+  const mLight = app.getPaperBurnMetrics();
+  // Rapid 4x consecutive switches must not throw or leave wrong theme / stuck clip
+  app.getState().prefs.theme = 'dark';  app.applyTheme({ clientX: 800, clientY: 30 });
+  app.getState().prefs.theme = 'light'; app.applyTheme({ clientX: 800, clientY: 30 });
+  app.getState().prefs.theme = 'dark';  app.applyTheme({ clientX: 800, clientY: 30 });
+  app.getState().prefs.theme = 'light'; app.applyTheme({ clientX: 800, clientY: 30 });
+  await new Promise(r => setTimeout(r, 1850));
+  const backLight = document.documentElement.getAttribute('data-theme') === 'light';
+  const finalClipEmpty = !getComputedStyle(document.documentElement).getPropertyValue('--burn-clip').trim();
+  // Prepare mid-burn real click pass-through test
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 160));
+  const door = document.querySelector('.door-card.is-study');
+  const dr = door.getBoundingClientRect();
+  app.getState().prefs.theme = 'dark';
+  app.applyTheme({ clientX: Math.round(window.innerWidth * 0.5), clientY: Math.round(window.innerHeight * 0.42) });
+  await new Promise(r => setTimeout(r, 340));
+  return JSON.stringify({
+    backLight, finalClipEmpty,
+    lFrames: mLight && mLight.frames, lAvgMs: mLight && mLight.avgFrameMs, lMaxMs: mLight && mLight.maxFrameMs,
+    dx: Math.round(dr.left + dr.width * 0.5), dy: Math.round(dr.top + dr.height * 0.5)
+  });
+})()
+'@ | ConvertFrom-Json
+  $null = Send-Cdp 'Input.dispatchMouseEvent' @{ type = 'mousePressed'; x = $c40Prep.dx; y = $c40Prep.dy; button = 'left'; clickCount = 1 }
+  $null = Send-Cdp 'Input.dispatchMouseEvent' @{ type = 'mouseReleased'; x = $c40Prep.dx; y = $c40Prep.dy; button = 'left'; clickCount = 1 }
+  $c40 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  await new Promise(r => setTimeout(r, 180));
+  const midSpace = document.body.getAttribute('data-space');
+  const midTheme = document.documentElement.getAttribute('data-theme');
+  const midClipCleared = !getComputedStyle(document.documentElement).getPropertyValue('--burn-clip').trim();
+  const ambMid = app.getAmbientState();
+  const midAmbResumed = !!(ambMid && ambMid.running && !ambMid.paused);
+  // Restore portal + light theme before BrandTear 920ms pulse test
+  app.enterSpace('portal', { introScatter: false });
+  app.getState().prefs.theme = 'light';
+  app.applyTheme();
+  await new Promise(r => setTimeout(r, 160));
+  const wrap = document.getElementById('portal-brand-tear');
+  if (wrap) {
+    wrap.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 40, clientY: 22, pointerType: 'touch' }));
+    wrap.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'touch' }));
+    wrap.dispatchEvent(new Event('touchend', { bubbles: true }));
+  }
+  await new Promise(r => setTimeout(r, 920));
+  const bt1 = app.getBrandTearState();
+  const cv = wrap && wrap.querySelector('canvas.brand-tear-canvas');
+  let nonEmpty = 0;
+  if (cv && cv.width > 10 && cv.height > 10) {
+    const data = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data;
+    for (let i = 3; i < data.length; i += 16) { if (data[i] > 20) nonEmpty++; }
+  }
+  return JSON.stringify({
+    midSpace, midTheme, midClipCleared, midAmbResumed,
+    ptrActive: bt1 && bt1.pointerActive,
+    nonEmpty, errCnt: (window.__errs || []).length
+  });
+})()
+'@ | ConvertFrom-Json
+  Snap '41_v23_portal_logo_after_tap.png'
+  Check '40. v2.3.2 paper-burn dual-layer theme switch (slower 1420ms, non-blocking click, rapid-safe) + brand tear 920ms survival' ($c40Start.hasEvenOdd -and $c40Start.burnMidNonEmpty -gt 120 -and $c40Mid2.darkSet -and $c40Mid2.clipCleared -and $c40Mid2.ambResumed -and $c40Mid2.mdlResumed -and $c40Mid2.dFrames -ge 12 -and $c40Mid2.dAvgMs -lt 35 -and $c40Prep.backLight -and $c40Prep.finalClipEmpty -and $c40.midSpace -eq 'study' -and $c40.midTheme -eq 'dark' -and $c40.midClipCleared -and $c40.midAmbResumed -and $c40Start.pad -eq 24 -and (-not $c40.ptrActive) -and $c40.nonEmpty -gt 200 -and $c40.errCnt -eq 0) (($c40Start | ConvertTo-Json -Compress) + ' ' + ($c40Mid2 | ConvertTo-Json -Compress) + ' ' + ($c40Prep | ConvertTo-Json -Compress) + ' ' + ($c40 | ConvertTo-Json -Compress))
 
   # 41. v2.3 3D HRBUST aerial projection fix (roof strictly higher / smaller Y than ground)
   $c41 = Eval-Js @'
@@ -1874,18 +1961,38 @@ try {
 '@ | ConvertFrom-Json
   Check '45. v2.3 graded hold-confirm modal + print preview + settings sticky 3-anchor bar' ($c45.hasAnchor -and $c45.all3Secs -and $c45.hasHoldBtn -and $c45.printPrevOpen -and $c45.printItems -gt 0 -and $c45.errCnt -eq 0) ($c45 | ConvertTo-Json -Compress)
 
-  # 46. v2.3 Campus room parser (select-in-table safe) & diagnostic summary redaction + past exam fold
+  # 46. v2.3 Campus room parser (select-in-table, 2-row merged header, weekly matrix) + weekday label + diagnostic summary
   $c46 = Eval-Js @'
 (function(){
   const html = '<table><tr><th>教室</th><th>1-2节</th><th>3-4节</th><th>5-6节</th><th>7-8节</th><th>9-10节</th></tr><tr><td>E-201</td><td></td><td>高数</td><td></td><td></td><td></td></tr><tr><td colspan="6"><select><option>第1页</option></select></td></tr></table>';
   const doc = new DOMParser().parseFromString(html, 'text/html');
   const parsed = window.UQ.campus.parseRoomOccupancyDoc(doc);
-  const diag = window.UQ.campus.buildRoomDiagnosticSummary({ status: 200, byteLen: 1234, charset: 'utf-8', rooms: [], diagMeta: { tableCount: 1 } }, { method: 'POST', action: 'http://jwzx.hrbust.edu.cn/test', selects: [{ name: 'whichweek', role: 'week', options: [{value:'19',label:'19'}] }] });
-  const diagClean = !/cookie|password|学号|JSESSIONID/i.test(diag) && diag.indexOf('whichweek') >= 0;
-  return JSON.stringify({ roomCnt: parsed.rooms.length, firstRoom: parsed.rooms[0] && parsed.rooms[0].name, diagClean, errCnt: (window.__errs || []).length });
+  // 2-row merged header + single-room weekly matrix
+  const wkHtml = '<table><tr><th rowspan="2">节次</th><th colspan="5">周一至周五</th></tr><tr><th>周一</th><th>周二</th><th>周三</th><th>周四</th><th>周五</th></tr><tr><td>1-2节</td><td></td><td>电路</td><td></td><td></td><td></td></tr></table>';
+  const wkParsed = window.UQ.campus.parseRoomOccupancyDoc(new DOMParser().parseFromString(wkHtml, 'text/html'));
+  // Ensure role='weekday' named 'week' renders label '星期', NOT duplicate '教学周'
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  const prevSpace = rt.space, prevTab = rt.campus.activeTab, prevMeta = rt.campus.roomFormMeta;
+  rt.campus.roomFormMeta = {
+    sourceUrl: 'http://jwzx.hrbust.edu.cn/test', action: 'http://jwzx.hrbust.edu.cn/test', method: 'POST', hidden: [],
+    selects: [
+      { name: 'whichweek', role: 'week', value: '17', options: [{ value: '17', label: '17' }] },
+      { name: 'week', role: 'weekday', value: '7', options: [{ value: '7', label: '周日' }] }
+    ]
+  };
+  rt.campus.activeTab = 'rooms';
+  app.enterSpace('campus', { tab: 'rooms' });
+  const lbls = Array.from(document.querySelectorAll('label[for^="rf-"]')).map(el => el.textContent.trim());
+  rt.campus.roomFormMeta = prevMeta; rt.campus.activeTab = prevTab;
+  app.enterSpace(prevSpace);
+  const diag = window.UQ.campus.buildRoomDiagnosticSummary({ status: 200, byteLen: 1234, charset: 'utf-8', rooms: [], diagMeta: { tableCount: 2, tableSummaries: [{ rows: 2, cols: 3 }] } }, { method: 'POST', action: 'http://jwzx.hrbust.edu.cn/test', hidden: [['token', '1']], submitButtons: [{ type: 'submit', name: 'btn', label: '查询' }], iframes: [], selects: [{ name: 'whichweek', role: 'week', options: [{value:'19',label:'19'}] }] });
+  const diagObj = JSON.parse(diag);
+  const diagClean = !/cookie|password|学号|JSESSIONID/i.test(diag) && diag.indexOf('whichweek') >= 0 && Array.isArray(diagObj.tableSummaries) && diagObj.tableSummaries.length === 1 && diagObj.formActionPath === '/test';
+  return JSON.stringify({ roomCnt: parsed.rooms.length, firstRoom: parsed.rooms[0] && parsed.rooms[0].name, wkCnt: wkParsed.rooms.length, lbls, diagClean, errCnt: (window.__errs || []).length });
 })()
 '@ | ConvertFrom-Json
-  Check '46. v2.3 campus room parser select-safe & diagnostic summary redaction' ($c46.roomCnt -ge 1 -and $c46.firstRoom -eq 'E-201' -and $c46.diagClean -and $c46.errCnt -eq 0) ($c46 | ConvertTo-Json -Compress)
+  Check '46. v2.3 campus room parser (multi-layout), weekday label fix & redacted tableSummaries diag' ($c46.roomCnt -ge 1 -and $c46.firstRoom -eq 'E-201' -and $c46.wkCnt -eq 5 -and ($c46.lbls -join ',') -eq '教学周,星期' -and $c46.diagClean -and $c46.errCnt -eq 0) ($c46 | ConvertTo-Json -Compress)
 
   # 47. v2.3 All 3 courses (622 Qs) validate cleanly with zero errors & zero warnings
   $c47 = Eval-Js @'
@@ -1902,6 +2009,329 @@ try {
 })()
 '@ | ConvertFrom-Json
   Check '47. v2.3 all 3 audited courses (622 Qs) validator errors=0 warnings=0' ($c47.count -eq 3 -and $c47.totalQ -eq 622 -and $c47.totalErr -eq 0 -and $c47.totalWarn -eq 0) ($c47 | ConvertTo-Json -Compress)
+
+  # 48. v2.3.1 3D HRBUST right-drag rotates front face right + ambientBackdrop continuous touch tracking on scrollable pages
+  $c48 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('portal', { introScatter: false });
+  await new Promise(r => setTimeout(r, 240));
+  window.UQ.hrbustModel.setCamera('front');
+  await new Promise(r => setTimeout(r, 420));
+  const cv = document.getElementById('hrbust-canvas');
+  const y0 = window.UQ.hrbustModel.getStats().yaw;
+  const p0 = window.UQ.hrbustModel.getProjectedPoint(0, 10, 20);
+  cv.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 400, clientY: 300, pointerId: 1 }));
+  cv.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 460, clientY: 300, pointerId: 1 }));
+  cv.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, clientX: 460, clientY: 300, pointerId: 1 }));
+  await new Promise(r => setTimeout(r, 450));
+  const y1 = window.UQ.hrbustModel.getStats().yaw;
+  const p1 = window.UQ.hrbustModel.getProjectedPoint(0, 10, 20);
+  // Test touchmove continuity on study & campus pages
+  app.enterSpace('study');
+  await new Promise(r => setTimeout(r, 120));
+  const mkTouch = (type, x, y) => {
+    const t = new Touch({ identifier: 1, target: document.body, clientX: x, clientY: y });
+    return new TouchEvent(type, { bubbles: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] });
+  };
+  document.body.dispatchEvent(mkTouch('touchstart', 180, 320));
+  document.body.dispatchEvent(mkTouch('touchmove', 200, 260));
+  document.body.dispatchEvent(mkTouch('touchmove', 220, 200));
+  const ambStudy = app.getAmbientState();
+  app.enterSpace('campus');
+  await new Promise(r => setTimeout(r, 120));
+  document.body.dispatchEvent(mkTouch('touchstart', 180, 320));
+  document.body.dispatchEvent(mkTouch('touchmove', 210, 250));
+  const ambCampus = app.getAmbientState();
+  return JSON.stringify({ y0: +y0.toFixed(3), y1: +y1.toFixed(3), x0: p0.x, x1: p1.x, dirOk: y1 < y0 && p1.x > p0.x, ambStudyRun: !!(ambStudy && ambStudy.running), ambCampusRun: !!(ambCampus && ambCampus.running), errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Check '48. v2.3.1 3D right-drag rotates front face right + ambientBackdrop smooth touch on study/campus' ($c48.dirOk -and $c48.ambStudyRun -and $c48.ambCampusRun -and $c48.errCnt -eq 0) ($c48 | ConvertTo-Json -Compress)
+
+  # 49. v2.3.1 Exiting zen mode preserves visible #seg-tb-view-mode thumb + settings anchor never snaps back
+  $c49 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('study');
+  await new Promise(r => setTimeout(r, 180));
+  const rt = app.getState();
+  rt.prefs.viewMode = 'focus';
+  app.renderAll();
+  await new Promise(r => setTimeout(r, 120));
+  document.querySelector('[data-act="toggle-zen"]').click();
+  await new Promise(r => setTimeout(r, 100));
+  // Step through 3 questions while in zen mode
+  for (let i = 0; i < 3; i++) {
+    const nxt = document.querySelector('[data-act="focus-next"]');
+    if (nxt) nxt.click();
+  }
+  await new Promise(r => setTimeout(r, 100));
+  document.querySelector('.zen-exit-btn').click();
+  await new Promise(r => setTimeout(r, 180));
+  const seg = document.getElementById('seg-tb-view-mode');
+  const th = seg && seg.querySelector('.seg-thumb');
+  const segReady = !!(seg && seg.classList.contains('thumb-ready'));
+  const thReady = !!(th && th.classList.contains('is-ready'));
+  const thWidth = th ? parseFloat(th.style.width || '0') : 0;
+  // Settings anchor jump stability test (no bounce back to middle tab)
+  app.openModal('settings-modal');
+  await new Promise(r => setTimeout(r, 200));
+  const aSeg = document.getElementById('seg-settings-anchor');
+  aSeg.querySelector('button[data-val="set-sec-data"]').click();
+  await new Promise(r => setTimeout(r, 820));
+  const afterDataActive = (aSeg.querySelector('button.on') || {}).getAttribute ? aSeg.querySelector('button.on').getAttribute('data-val') : '';
+  aSeg.querySelector('button[data-val="set-sec-pref"]').click();
+  await new Promise(r => setTimeout(r, 820));
+  const afterPrefActive = (aSeg.querySelector('button.on') || {}).getAttribute ? aSeg.querySelector('button.on').getAttribute('data-val') : '';
+  app.closeAllModals();
+  return JSON.stringify({ segReady, thReady, thWidth, afterDataActive, afterPrefActive, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Snap '42_v231_after_zen_toolbar.png'
+  Check '49. v2.3.1 exit zen keeps mode slider visible + settings anchor click-jump stable' ($c49.segReady -and $c49.thReady -and $c49.thWidth -gt 24 -and $c49.afterDataActive -eq 'set-sec-data' -and $c49.afterPrefActive -eq 'set-sec-pref' -and $c49.errCnt -eq 0) ($c49 | ConvertTo-Json -Compress)
+
+  # 50. v2.3.1 Mobile 390px workbench drawer dot tap shows immediate red border & closes + bookshelf clean title & left-swipe close
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 390; height = 844; deviceScaleFactor = 2; mobile = $true }
+  $c50 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('study');
+  await new Promise(r => setTimeout(r, 160));
+  const rt = app.getState();
+  rt.prefs.viewMode = 'focus';
+  rt.focusIdx[rt.tab] = 0;
+  app.renderAll();
+  app.openModal('workbench-drawer');
+  await new Promise(r => setTimeout(r, 220));
+  const dot14 = document.querySelector('#workbench-drawer-body .wb-sheet-grid .s-dot[data-val="14"]');
+  if (dot14) dot14.click();
+  await new Promise(r => setTimeout(r, 30));
+  const curImmediately = !!(dot14 && dot14.classList.contains('cur'));
+  const borderCol = dot14 ? getComputedStyle(dot14).borderTopColor : '';
+  await new Promise(r => setTimeout(r, 260));
+  const drawerClosed = !document.getElementById('workbench-drawer').classList.contains('open');
+  const jumpedTo14 = (rt.focusIdx[rt.tab] === 14);
+  // Open bookshelf modal, verify title has NO "严格隔离", then left-swipe to close
+  app.openModal('bookshelf-modal');
+  await new Promise(r => setTimeout(r, 220));
+  const bsTitle = (document.querySelector('#bookshelf-modal .modal-title') || {}).textContent || '';
+  const bsCleanTitle = bsTitle.trim() === 'Serenty 课程书架' && bsTitle.indexOf('严格隔离') === -1;
+  const bsBox = document.querySelector('#bookshelf-modal .modal-box');
+  const mkT = (type, x, y) => {
+    const t = new Touch({ identifier: 2, target: bsBox, clientX: x, clientY: y });
+    return new TouchEvent(type, { bubbles: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] });
+  };
+  bsBox.dispatchEvent(mkT('touchstart', 220, 300));
+  bsBox.dispatchEvent(mkT('touchmove', 160, 302));
+  bsBox.dispatchEvent(mkT('touchmove', 90, 305));
+  bsBox.dispatchEvent(mkT('touchend', 90, 305));
+  await new Promise(r => setTimeout(r, 260));
+  const bsClosedBySwipe = !document.getElementById('bookshelf-modal').classList.contains('open');
+  return JSON.stringify({ curImmediately, borderCol, drawerClosed, jumpedTo14, bsTitle, bsCleanTitle, bsClosedBySwipe, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Check '50. v2.3.1 mobile sheet tap red-frame & auto-close + bookshelf clean title & left-swipe close' ($c50.curImmediately -and $c50.drawerClosed -and $c50.jumpedTo14 -and $c50.bsCleanTitle -and $c50.bsClosedBySwipe -and $c50.errCnt -eq 0) ($c50 | ConvertTo-Json -Compress)
+
+  # 51. v2.3.1 Living 3-layer flame badge (tier 1 animated) + cumulative "做题王 ×2" trophy badge across all courses
+  $c51 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  // Seed tier-1 wrong flame on first question of current course
+  await app.activateCourse('hvi-2026', false);
+  rt.prefs.viewMode = 'focus';
+  rt.focusIdx[rt.tab] = 0;
+  const fid = rt.lastRenderedIds[0];
+  rt.progress.records[fid] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', wrongCount: 1, inWrongBook: true, mastery: -1, answeredRound: 1 });
+  app.renderAll();
+  const f1 = document.querySelector('.wrong-flame-badge[data-tier="1"]');
+  const f1Outer = f1 && f1.querySelector('.wf-outer');
+  const f1Core = f1 && f1.querySelector('.wf-core');
+  const f1Spark = f1 && f1.querySelector('.wf-spark');
+  const f1Anim = f1Outer ? getComputedStyle(f1Outer).animationName : 'none';
+  // Seed 2 "做题王" trophies on NON-active course ps-2026 (exam + judge)
+  await app.activateCourse('ps-2026', false);
+  rt.progress.tabEggs = {
+    exam: { kingAt: Date.now() - 5000, grubAt: 0, lastAcc: 95, lastTotal: 100, lastLabel: '选择题', updatedAt: Date.now() },
+    judge: { kingAt: Date.now() - 1000, grubAt: 0, lastAcc: 96, lastTotal: 25, lastLabel: '判断题', updatedAt: Date.now() }
+  };
+  await app.flushSaveProgNow();
+  await app.activateCourse('hvi-2026', false);
+  app.openModal('bookshelf-modal');
+  await new Promise(r => setTimeout(r, 260));
+  const bsBody = document.getElementById('bookshelf-body');
+  if (bsBody) bsBody.scrollTop = 0;
+  await new Promise(r => setTimeout(r, 120));
+  const psCard = document.querySelector('.course-card[data-val="ps-2026"]');
+  const kingBtns = psCard ? Array.from(psCard.querySelectorAll('.egg-trophy-btn:not(.is-grub)')) : [];
+  const badgeTxt = kingBtns[0] ? kingBtns[0].textContent.trim() : '';
+  return JSON.stringify({ hasLayers: !!(f1Outer && f1Core && f1Spark), f1Anim, kingBadgeCount: kingBtns.length, badgeTxt, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Snap '43_v231_bookshelf_trophy_x2.png'
+  Check '51. v2.3.1 flame tier-1 living combustion + cumulative "做题王 ×2" on non-active course' ($c51.hasLayers -and $c51.f1Anim -ne 'none' -and $c51.kingBadgeCount -eq 1 -and $c51.badgeTxt.Contains('×2') -and $c51.errCnt -eq 0) ($c51 | ConvertTo-Json -Compress)
+
+  # 52. v2.3.2 Wrongbook start-retest & advanceTabRound cleanly mask cloze/flashcard/calc answers
+  $c52 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  app.closeAllModals();
+  // A) PS-2026 Cloze: reveal all blanks -> mark wrong -> start retest -> assert masked
+  await app.activateCourse('ps-2026', false);
+  rt.prefs.viewMode = 'focus';
+  const clozeQ = rt.course.questions.find(q => q.kind === 'cloze');
+  rt.openClozes[clozeQ.id] = new Set((clozeQ.blanks || []).map((_, i) => i));
+  rt.revealed[clozeQ.id] = true;
+  rt.progress.records[clozeQ.id] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', wrongCount: 1, inWrongBook: true, mastery: -1, answeredRound: 1 });
+  rt.tab = 'wrong';
+  rt.wrongFilter = 'bank';
+  app.renderAll();
+  const retestBtn = document.querySelector('[data-act="start-retest"]');
+  if (retestBtn) retestBtn.click();
+  await new Promise(r => setTimeout(r, 120));
+  const clozeCleared = !rt.openClozes[clozeQ.id] && !rt.revealed[clozeQ.id];
+  const openClozeDom = document.querySelectorAll('.cloze-inline.open').length;
+  const expBoxDom = document.querySelectorAll('.exp-box').length;
+  return JSON.stringify({ clozeId: clozeQ.id, clozeCleared, openClozeDom, expBoxDom });
+})()
+'@ | ConvertFrom-Json
+  Snap '46_v232_retest_cloze_masked.png'
+
+  $c52b = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  // B) HVI-2026 Flashcard: isolate wrong book -> reveal -> start retest -> assert .flash-mask shown
+  await app.activateCourse('hvi-2026', false);
+  rt.prefs.viewMode = 'focus';
+  rt.prefs.clozeMode = false;
+  Object.values(rt.progress.records).forEach(r => { if (r) r.inWrongBook = false; });
+  const fcQ = rt.course.questions.find(q => q.kind === 'flashcard');
+  rt.revealed[fcQ.id] = true;
+  rt.progress.records[fcQ.id] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', wrongCount: 1, inWrongBook: true, mastery: -1, answeredRound: 1 });
+  rt.retestRoundIds = null;
+  rt.tab = 'wrong';
+  rt.wrongFilter = 'bank';
+  app.renderAll();
+  const rBtn2 = document.querySelector('[data-act="start-retest"]');
+  if (rBtn2) rBtn2.click();
+  await new Promise(r => setTimeout(r, 120));
+  const flashMasked = !!(rt.retestRoundIds && rt.retestRoundIds[0] === fcQ.id && !rt.revealed[fcQ.id] && document.querySelector('.flash-mask'));
+  // B2) Verify cloze-mode flashcard also clears openClozes on start-retest
+  let flashClozeMasked = true;
+  const fcClozeQ = rt.course.questions.find(q => q.kind === 'flashcard' && /\{\{[\s\S]*?\}\}/.test(q.answerHtml || ''));
+  if (fcClozeQ) {
+    Object.values(rt.progress.records).forEach(r => { if (r) r.inWrongBook = false; });
+    rt.prefs.clozeMode = true;
+    rt.openClozes[fcClozeQ.id] = new Set([0]);
+    rt.progress.records[fcClozeQ.id] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', wrongCount: 1, inWrongBook: true, mastery: -1, answeredRound: 1 });
+    rt.retestRoundIds = null;
+    rt.tab = 'wrong';
+    rt.wrongFilter = 'bank';
+    app.renderAll();
+    const rBtn3 = document.querySelector('[data-act="start-retest"]');
+    if (rBtn3) rBtn3.click();
+    await new Promise(r => setTimeout(r, 120));
+    flashClozeMasked = !rt.openClozes[fcClozeQ.id] && document.querySelectorAll('.cloze-pill.open').length === 0;
+    rt.prefs.clozeMode = false;
+  }
+  // C) EM-2026 Calc: show steps -> advanceTabRound -> assert steps cleared
+  await app.activateCourse('em-2026', false);
+  const calcQ = rt.course.questions.find(q => q.kind === 'calc');
+  const calcTab = rt.idx.kindToTab.get('calc');
+  rt.calcStepShown[calcQ.id] = 2;
+  app.advanceTabRound(calcTab, 'orig');
+  await new Promise(r => setTimeout(r, 60));
+  const calcCleared = !rt.calcStepShown[calcQ.id];
+  return JSON.stringify({ flashMasked, flashClozeMasked, calcCleared, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Check '52. v2.3.2 retest & new-round cleanly mask cloze, flashcard & calc answers' ($c52.clozeCleared -and $c52.openClozeDom -eq 0 -and $c52.expBoxDom -eq 0 -and $c52b.flashMasked -and $c52b.flashClozeMasked -and $c52b.calcCleared -and $c52b.errCnt -eq 0) (($c52 | ConvertTo-Json -Compress) + ' ' + ($c52b | ConvertTo-Json -Compress))
+
+  # 53. v2.4.0 Update Center: Windows portable update flow, skip version, MB progress, cancel cleanup, full backup & Android cert mismatch warning
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1280; height = 840; deviceScaleFactor = 1; mobile = $false }
+  $c53 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  rt.prefs.skippedUpdateVersion = '';
+  rt.prefs.lastUpdateCheckAt = 0;
+  let cancelCalled = false;
+  let resolveDl = null;
+  app.setUpdaterMock({
+    platform: 'windows-tauri',
+    async updateGetInfo() {
+      return { platform: 'windows-tauri', currentVersion: '2.4.0', installMode: 'portable', canWriteSelfDir: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' };
+    },
+    async updateCheck() {
+      return {
+        schemaVersion: 1, version: '2.5.0',
+        notes: '1. 支持更快的跨端题库同步\n2. 优化深色模式对比度与性能',
+        releaseUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/tag/v2.5.0',
+        windows: { portable: { fileName: 'Serenty-Windows-Portable.exe', url: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v2.5.0/Serenty-Windows-Portable.exe', sha256: 'A'.repeat(64), size: 15728640 } }
+      };
+    },
+    updateDownloadAndInstall() {
+      return new Promise((res) => {
+        resolveDl = res;
+        window.__SERENTY_UPDATE_PROGRESS__({ stage: 'downloading', downloadedBytes: 7864320, totalBytes: 15728640, percent: 50, message: '正在下载更新包…' });
+      });
+    },
+    updateCancel() {
+      cancelCalled = true;
+      if (resolveDl) { resolveDl({ status: 'cancelled' }); resolveDl = null; }
+    },
+    async openExternalUrl() { return true; }
+  });
+  app.enterSpace('portal', { introScatter: false });
+  const u1 = await app.checkUpdates({ silent: false });
+  const portalBadgeShown = !document.getElementById('portal-update-btn').hidden;
+  await app.skipAppUpdate();
+  const skipPersisted = rt.prefs.skippedUpdateVersion === '2.5.0';
+  const badgeHiddenAfterSkip = !app.getUpdaterState().hasUnreadBadge;
+  const u2 = await app.checkUpdates({ silent: false });
+  const manualStillFound = u2.status === 'available' && u2.hasUnreadBadge;
+  app.openModal('update-modal');
+  await new Promise(r => setTimeout(r, 120));
+  const dlPromise = app.startAppUpdate();
+  await new Promise(r => setTimeout(r, 80));
+  const progTxt = (document.querySelector('#update-modal-body .upd-prog-txt') || {}).innerText || '';
+  const hasMbProgress = progTxt.includes('7.5 MB') && progTxt.includes('15.0 MB');
+  return JSON.stringify({ avail: u1.status === 'available', portalBadgeShown, skipPersisted, badgeHiddenAfterSkip, manualStillFound, hasMbProgress });
+})()
+'@ | ConvertFrom-Json
+  Snap '47_v240_update_center.png'
+  $c53b = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.cancelAppUpdate();
+  await new Promise(r => setTimeout(r, 80));
+  const cancelledBackToAvail = app.getUpdaterState().status === 'available';
+  const backup = await app.exportFullBackupPayload();
+  const backupOk = !!(backup && backup.format === 'serenty-full-backup-v1' && backup.progressByCourse && typeof backup.progressByCourse === 'object');
+  // Test Android signature mismatch warning banner
+  app.setUpdaterMock({
+    platform: 'android-webview',
+    async updateGetInfo() {
+      return { platform: 'android-webview', currentVersion: '2.4.0', versionCode: 6, certSha256: '11'.repeat(32), canInstallPackages: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' };
+    },
+    async updateCheck() {
+      return {
+        schemaVersion: 1, version: '2.5.0', notes: '签名变更测试',
+        android: { fileName: 'Serenty-Android.apk', url: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v2.5.0/Serenty-Android.apk', sha256: 'B'.repeat(64), size: 3145728, versionCode: 7, certSha256: '22'.repeat(32) }
+      };
+    }
+  });
+  const uAnd = await app.checkUpdates({ silent: false });
+  const modalTxt = (document.getElementById('update-modal-body') || {}).innerText || '';
+  const sigMismatchOk = uAnd.signatureMismatch && modalTxt.includes('签名证书切换');
+  app.closeAllModals();
+  app.setUpdaterMock(null);
+  return JSON.stringify({ cancelledBackToAvail, backupOk, sigMismatchOk, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Check '53. v2.4.0 update center (Windows portable flow, skip, MB progress, cancel, full backup, Android sig mismatch)' ($c53.avail -and $c53.portalBadgeShown -and $c53.skipPersisted -and $c53.badgeHiddenAfterSkip -and $c53.manualStillFound -and $c53.hasMbProgress -and $c53b.cancelledBackToAvail -and $c53b.backupOk -and $c53b.sigMismatchOk -and $c53b.errCnt -eq 0) (($c53 | ConvertTo-Json -Compress) + ' ' + ($c53b | ConvertTo-Json -Compress))
 
   Write-Host ("`n=== SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

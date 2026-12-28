@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private lateinit var campusProxy: CampusProxy
+    private lateinit var updateManager: UpdateManager
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
     private var pendingPickReqId: String? = null
@@ -159,10 +160,12 @@ class MainActivity : AppCompatActivity() {
         }
 
         campusProxy = CampusProxy(this)
+        updateManager = UpdateManager(this)
 
         val bridge = QuizBridge(
             context = this,
             campusProxy = campusProxy,
+            updateManager = updateManager,
             onPickJson = { reqId ->
                 runOnUiThread {
                     pendingPickReqId = reqId
@@ -185,10 +188,19 @@ class MainActivity : AppCompatActivity() {
             },
             onHaptic = { kind ->
                 runOnUiThread {
-                    val code = when (kind) {
-                        "bad" -> HapticFeedbackConstants.LONG_PRESS
-                        "jelly" -> HapticFeedbackConstants.VIRTUAL_KEY
-                        else -> HapticFeedbackConstants.KEYBOARD_TAP
+                    val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                        when (kind) {
+                            "bad" -> HapticFeedbackConstants.REJECT
+                            "ok" -> HapticFeedbackConstants.CONFIRM
+                            "jelly" -> HapticFeedbackConstants.CLOCK_TICK
+                            else -> HapticFeedbackConstants.CLOCK_TICK
+                        }
+                    } else {
+                        when (kind) {
+                            "bad" -> HapticFeedbackConstants.LONG_PRESS
+                            "jelly" -> HapticFeedbackConstants.VIRTUAL_KEY
+                            else -> HapticFeedbackConstants.KEYBOARD_TAP
+                        }
                     }
                     webView.performHapticFeedback(code)
                 }
@@ -199,6 +211,9 @@ class MainActivity : AppCompatActivity() {
             },
             onResolveAsync = { reqId, ok, literalPayload ->
                 resolveJs(reqId, ok, literalPayload)
+            },
+            onUpdateProgress = { progressJson ->
+                emitUpdateProgress(progressJson)
             }
         )
 
@@ -267,7 +282,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun emitUpdateProgress(progressJson: String) {
+        val js = "window.__SERENTY_UPDATE_PROGRESS__ && window.__SERENTY_UPDATE_PROGRESS__($progressJson);"
+        runOnUiThread {
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
     override fun onDestroy() {
+        if (::updateManager.isInitialized) updateManager.shutdown()
         if (::campusProxy.isInitialized) campusProxy.shutdown()
         ioExecutor.shutdownNow()
         webView.destroy()
