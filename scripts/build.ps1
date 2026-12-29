@@ -400,7 +400,7 @@ $css
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.4.2';
+window.__APP_VERSION__ = '2.4.3';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
 $pwaHashJs
@@ -548,10 +548,10 @@ $manifestJson = @'
 
 $pwaVerJson = @"
 {
-  "version": "2.4.2",
+  "version": "2.4.3",
   "buildHash": "$hashHex",
   "publishedAt": "$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))",
-  "notes": "v2.4.2 修复空教室实时查询：roomschedule_week 真实占用接口 + 嵌套占用矩阵解析 + 三端一键更新"
+  "notes": "v2.4.3 修复更新中心：Windows 环境/系统代理支持 + GitHub Pages 备用更新源自动回退"
 }
 "@
 [System.IO.File]::WriteAllText((Join-Path $pwaDir 'pwa-version.json'), $pwaVerJson, $utf8NoBom)

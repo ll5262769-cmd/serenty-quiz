@@ -3723,7 +3723,7 @@ button.v2-btn[data-open="settings-modal"],
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.4.2';
+window.__APP_VERSION__ = '2.4.3';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = 'generic';
 
@@ -5380,11 +5380,14 @@ window.__EMBEDDED_COURSES__ = [];
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '2.4.2'),
+    currentVersion: String(global.__APP_VERSION__ || '2.4.3'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
     manifestUrl: '',
+    manifestSource: '',
+    usedMirror: false,
+    assetUrls: [],
     manifest: null,
     remoteVersion: '',
     remoteVersionCode: 0,
@@ -5445,6 +5448,49 @@ window.__EMBEDDED_COURSES__ = [];
     return (n / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
+  function repoPagesBase(repo) {
+    const m = /^([^\/\s]+)\/([^\/\s]+)$/.exec(String(repo || '').trim());
+    if (!m) return '';
+    return 'https://' + m[1].toLowerCase() + '.github.io/' + m[2] + '/';
+  }
+
+  function buildMirrorManifestUrl(repo) {
+    const base = repoPagesBase(repo);
+    return base ? base + 'update-manifest.json' : '';
+  }
+
+  function buildManifestCandidates() {
+    const list = [];
+    const add = (u) => {
+      const s = String(u || '').trim();
+      if (s && list.indexOf(s) < 0) list.push(s);
+    };
+    add(state.manifestUrl);
+    add(buildMirrorManifestUrl(state.repo || DEFAULT_REPO));
+    return list;
+  }
+
+  function buildAssetCandidates(manifest, asset) {
+    const list = [];
+    const add = (u) => {
+      const s = String(u || '').trim();
+      if (s && list.indexOf(s) < 0) list.push(s);
+    };
+    if (asset && asset.url) add(asset.url);
+    const base = repoPagesBase(state.repo || DEFAULT_REPO);
+    const tag = String((manifest && manifest.tag) || '').trim();
+    const fileName = String((asset && asset.fileName) || '').trim();
+    if (base && tag && fileName) add(base + 'updates/' + tag + '/' + fileName);
+    return list;
+  }
+
+  function summarizeCheckErrors(errors) {
+    return (errors || [])
+      .map(e => String(e || '').replace(/^检查更新失败[:：]\s*/, '').trim())
+      .filter(Boolean)
+      .join(' | ');
+  }
+
   function isPwaContext() {
     return !!(
       !mockAdapter &&
@@ -5469,7 +5515,10 @@ window.__EMBEDDED_COURSES__ = [];
       state.hasUnreadBadge = false;
       state.errorMessage = '';
       state.asset = null;
+      state.assetUrls = [];
       state.manifest = null;
+      state.manifestSource = '';
+      state.usedMirror = false;
       state.remoteVersion = '';
       state.apkReady = false;
       state.progress = { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' };
@@ -5501,7 +5550,7 @@ window.__EMBEDDED_COURSES__ = [];
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '2.4.2'),
+      appVersion: String(global.__APP_VERSION__ || '2.4.3'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
@@ -5554,7 +5603,7 @@ window.__EMBEDDED_COURSES__ = [];
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '2.4.2');
+    state.currentVersion = String(global.__APP_VERSION__ || '2.4.3');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {
@@ -5642,6 +5691,9 @@ window.__EMBEDDED_COURSES__ = [];
     state.status = 'checking';
     state.errorMessage = '';
     state.signatureMismatch = false;
+    state.manifestSource = '';
+    state.usedMirror = false;
+    state.assetUrls = [];
     emit();
 
     try {
@@ -5689,23 +5741,50 @@ window.__EMBEDDED_COURSES__ = [];
         return getState();
       }
 
-      const manifest = await br.updateCheck(state.manifestUrl);
+      const candidates = buildManifestCandidates();
+      if (!candidates.length) throw new Error('未配置更新清单地址');
+      let manifest = null;
+      let manifestSource = '';
+      const checkErrors = [];
+      for (let i = 0; i < candidates.length; i++) {
+        const candidate = candidates[i];
+        try {
+          const m = await br.updateCheck(candidate);
+          if (!m || typeof m !== 'object') throw new Error('更新清单无效');
+          if (!normalizeVer(m.version)) throw new Error('更新清单缺少版本号');
+          manifest = m;
+          manifestSource = candidate;
+          break;
+        } catch (e) {
+          checkErrors.push((e && e.message) ? e.message : String(e));
+        }
+      }
+      if (!manifest) {
+        const detail = summarizeCheckErrors(checkErrors);
+        const combined = candidates.length > 1
+          ? '检查更新失败：GitHub 更新源与备用镜像均无法连接，请检查网络或开启系统代理/加速器后重试，也可点击「发布页」手动下载。'
+          : '检查更新失败。';
+        throw new Error(combined + (detail ? '（' + detail + '）' : ''));
+      }
+
       const now = Date.now();
       state.lastCheckedAt = now;
       state.manifest = manifest;
+      state.manifestSource = manifestSource;
+      state.usedMirror = manifestSource !== candidates[0];
       if (rt && rt.prefs && store) {
         rt.prefs.lastUpdateCheckAt = now;
         store.saveGlobalPrefs(rt.prefs).catch(() => {});
       }
 
-      const remVer = normalizeVer(manifest && manifest.version);
-      if (!remVer) throw new Error('更新清单缺少版本号');
+      const remVer = normalizeVer(manifest.version);
       state.remoteVersion = remVer;
       state.releaseNotes = String((manifest && manifest.notes) || '');
       state.releasePageUrl = String((manifest && manifest.releaseUrl) || state.releasePageUrl);
 
       const asset = pickAssetForPlatform(manifest);
       state.asset = asset;
+      state.assetUrls = asset ? buildAssetCandidates(manifest, asset) : [];
       const remCode = Number(asset && asset.versionCode) || 0;
       state.remoteVersionCode = remCode;
 
@@ -5831,36 +5910,50 @@ window.__EMBEDDED_COURSES__ = [];
     state.progress = { stage: 'downloading', downloadedBytes: 0, totalBytes: Number(state.asset.size) || 0, percent: 0, message: '已自动备份进度，正在准备下载…' };
     emit();
 
-    try {
-      const res = await br.updateDownloadAndInstall({
-        url: state.asset.url,
-        sha256: state.asset.sha256,
-        mode: state.asset.mode || state.installMode,
-        fileName: state.asset.fileName || ''
-      });
-      if (res && res.status === 'need_permission') {
-        state.status = 'need_permission';
-        state.apkReady = true;
-      } else if (res && res.status === 'restarting') {
-        state.status = 'restarting';
-      } else if (res && res.status === 'installing') {
-        state.status = 'installing';
+    const assetUrls = (Array.isArray(state.assetUrls) && state.assetUrls.length)
+      ? state.assetUrls.slice()
+      : [state.asset.url];
+    let lastError = null;
+    for (let i = 0; i < assetUrls.length; i++) {
+      const targetUrl = assetUrls[i];
+      try {
+        const res = await br.updateDownloadAndInstall({
+          url: targetUrl,
+          sha256: state.asset.sha256,
+          mode: state.asset.mode || state.installMode,
+          fileName: state.asset.fileName || ''
+        });
+        state.asset.url = targetUrl;
+        if (res && res.status === 'need_permission') {
+          state.status = 'need_permission';
+          state.apkReady = true;
+        } else if (res && res.status === 'restarting') {
+          state.status = 'restarting';
+        } else if (res && res.status === 'installing') {
+          state.status = 'installing';
+        }
+        emit();
+        return getState();
+      } catch (err) {
+        lastError = err;
+        const msg = (err && err.message) ? err.message : String(err);
+        const fatal = msg.indexOf('取消') >= 0 || msg.indexOf('不可写') >= 0 || msg.indexOf('已有更新任务') >= 0 || msg.indexOf('不支持') >= 0;
+        if (fatal || i >= assetUrls.length - 1) break;
+        state.progress = { stage: 'downloading', downloadedBytes: 0, totalBytes: Number(state.asset.size) || 0, percent: 0, message: '更新源连接失败，正在切换备用更新源…' };
+        emit();
       }
-      emit();
-      return getState();
-    } catch (err) {
-      const msg = (err && err.message) ? err.message : String(err);
-      if (msg.indexOf('取消') >= 0) {
-        state.status = 'available';
-        state.errorMessage = '';
-      } else {
-        state.status = 'error';
-        state.errorMessage = msg;
-      }
-      state.progress = { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' };
-      emit();
-      return getState();
     }
+    const msg = (lastError && lastError.message) ? lastError.message : String(lastError || '更新失败');
+    if (msg.indexOf('取消') >= 0) {
+      state.status = 'available';
+      state.errorMessage = '';
+    } else {
+      state.status = 'error';
+      state.errorMessage = msg;
+    }
+    state.progress = { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' };
+    emit();
+    return getState();
   }
 
   async function installReadyApk() {
@@ -16819,7 +16912,7 @@ window.__EMBEDDED_COURSES__ = [];
           <canvas class="brand-tear-canvas" aria-label="Serenty 交互品牌标志"></canvas>
         </div>
         <div style="font-size:11.5px;color:var(--ink3);line-height:1.45;flex:1;min-width:140px;">
-          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.2')} · 固定签名与三端更新</b>
+          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.3')} · 固定签名与三端更新</b>
           悬停划过体验相位撕裂，轻点脉冲重组
         </div>
       </div>
@@ -16850,7 +16943,7 @@ window.__EMBEDDED_COURSES__ = [];
 
   function renderUpdateCardHtml(st) {
     const upd = UQ.updater;
-    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.2' });
+    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.3' });
     const platLabel = getUpdatePlatformLabel(u);
     const hasNew = u.status === 'available' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'need_permission' || u.status === 'installing' || u.status === 'restarting' || u.status === 'pwa_ready';
     const isBusy = u.status === 'checking' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'installing' || u.status === 'restarting';
@@ -16874,6 +16967,9 @@ window.__EMBEDDED_COURSES__ = [];
     const skipNote = isSkipped ? `<div style="font-size:11.5px;color:var(--ink3);">你已跳过 v${esc(u.remoteVersion)} 的静默提醒，仍可在此随时更新。</div>` : '';
     const notesHtml = (hasNew && u.releaseNotes) ? `<div class="upd-notes">${esc(u.releaseNotes)}</div>` : '';
     const errHtml = u.errorMessage ? `<div class="upd-err">${esc(u.errorMessage)}</div>` : '';
+    const sourceHtml = (u.usedMirror && u.manifestSource)
+      ? `<div style="font-size:11px;color:var(--ink3);line-height:1.45;">更新源：GitHub Pages 备用镜像（GitHub 直连不可用时自动切换）</div>`
+      : '';
     const unsupportedHtml = u.status === 'unsupported'
       ? `<div style="font-size:12px;color:var(--ink3);line-height:1.5;">当前为单文件离线 HTML，可直接前往发布页获取最新版或切换为 Windows / Android / iPhone PWA 版享受一键更新。</div>`
       : '';
@@ -16914,11 +17010,11 @@ window.__EMBEDDED_COURSES__ = [];
 
     return `<div class="upd-card ${hasNew ? 'has-new' : ''}">
       <div class="upd-head">
-        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.2')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
+        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.3')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
         ${badgeHtml}
       </div>
       ${u.autoBackupAt ? `<div style="font-size:11px;color:var(--green);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"><span>已于 ${esc(fmtSyncTime(u.autoBackupAt))} 完成自动整机备份</span><button style="font-size:11px;color:var(--accent);font-weight:650;" data-act="restore-auto-backup">从此快照恢复</button></div>` : ''}
-      ${modeNote}${sigWarn}${skipNote}${unsupportedHtml}${notesHtml}${progHtml}${errHtml}
+      ${modeNote}${sigWarn}${skipNote}${unsupportedHtml}${notesHtml}${progHtml}${errHtml}${sourceHtml}
       <div class="upd-actions">${actions.join('')}</div>
     </div>`;
   }
@@ -17080,7 +17176,7 @@ window.__EMBEDDED_COURSES__ = [];
         <div id="settings-update-slot" style="margin-bottom:12px;">${renderUpdateCardHtml()}</div>
         <div class="panel-h">当前课程质检摘要</div>
         <div style="padding:10px 12px;border-radius:10px;background:var(--surface2);font-size:12.5px;line-height:1.7;border:1px solid var(--card-border);">
-          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.2')}</strong></div>
+          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.3')}</strong></div>
           <div>题库统计：共 <strong>${st.total || 0}</strong> 题（单选 ${st.single || 0} / 多选 ${st.multi || 0} / 判断 ${st.judge || 0} / 填空 ${st.cloze || 0} / 抽背 ${st.flashcard || 0} / 简答计算 ${st.calc || 0}）</div>
           <div>增强覆盖：含傻瓜教学 <strong>${st.expTeach || 0}</strong> 题 · 矢量图 <strong>${st.svgAssets || 0}</strong> 张 · 原图 <strong>${st.imgAssets || 0}</strong> 张 · 校验错误 <strong>${rt.validation ? rt.validation.errors.length : 0}</strong></div>
         </div>

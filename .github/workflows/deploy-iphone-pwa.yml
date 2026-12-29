@@ -1,7 +1,10 @@
-name: Deploy Serenty iPhone PWA to GitHub Pages
+name: Deploy Serenty Site (PWA + Update Mirror) to GitHub Pages
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Build Serenty (Windows EXE + Android APK + iPhone PWA)"]
+    types: [completed]
   push:
     branches: [main]
     paths:
@@ -18,6 +21,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -25,12 +29,81 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Assemble site (released PWA + versioned update mirror)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          rm -rf site dl
+          mkdir -p site
+          # Fallback when no release exists yet: deploy the checked-in PWA bundle.
+          if [ -d dist/pwa ]; then
+            cp -a dist/pwa/. site/
+          fi
+          touch site/.nojekyll
+          TAG=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
+          if [ -z "$TAG" ]; then
+            echo "No published release found; deploying checked-in PWA only."
+            exit 0
+          fi
+          echo "Latest release: $TAG"
+          mkdir -p dl
+          gh release download "$TAG" -R "$REPO" -D dl \
+            --pattern 'Serenty_iPhone_PWA_Offline.zip' \
+            --pattern 'update-manifest.json' \
+            --pattern '*.exe' \
+            --pattern 'Serenty-Android.apk'
+          # The released PWA bundle is the single source of truth for the site root.
+          rm -rf site/icons site/index.html site/sw.js site/manifest.webmanifest site/pwa-version.json site/_headers
+          unzip -q -o dl/Serenty_iPhone_PWA_Offline.zip -d site
+          mkdir -p "site/updates/$TAG"
+          find dl -maxdepth 1 -type f \( -name '*.exe' -o -name 'Serenty-Android.apk' \) -exec cp -f {} "site/updates/$TAG/" \;
+          python3 - "$TAG" "$REPO" <<'PY'
+          import json, os, sys
+          tag, repo = sys.argv[1], sys.argv[2]
+          owner, name = repo.split('/', 1)
+          base = f'https://{owner.lower()}.github.io/{name}/'
+          with open('dl/update-manifest.json', 'r', encoding='utf-8') as f:
+              manifest = json.load(f)
+          mirrored = []
+          def rewrite(info):
+              if isinstance(info, dict) and info.get('fileName'):
+                  info['url'] = f"{base}updates/{tag}/{info['fileName']}"
+                  mirrored.append(info['fileName'])
+          for key in ('nsis', 'portable'):
+              rewrite((manifest.get('windows') or {}).get(key))
+          rewrite(manifest.get('android'))
+          manifest['mirror'] = {
+              'provider': 'github-pages',
+              'baseUrl': base,
+              'tag': tag,
+              'manifestUrl': base + 'update-manifest.json'
+          }
+          for fn in mirrored:
+              asset_path = os.path.join('site', 'updates', tag, fn)
+              if not os.path.isfile(asset_path):
+                  raise SystemExit(f'missing mirror asset: {asset_path}')
+          if not mirrored:
+              raise SystemExit('release manifest has no mirrorable assets')
+          with open('site/update-manifest.json', 'w', encoding='utf-8') as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+          print('Mirror manifest version:', manifest.get('version'), 'tag:', tag)
+          for fn in mirrored:
+              print('  mirror asset:', fn)
+          PY
+          echo "--- site tree ---"
+          find site -maxdepth 3 -type f | sort
+
       - name: Setup Pages
         uses: actions/configure-pages@v5
-      - name: Upload PWA artifact
+
+      - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: dist/pwa
+          path: site
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4

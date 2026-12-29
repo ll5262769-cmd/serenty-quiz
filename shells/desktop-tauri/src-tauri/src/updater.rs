@@ -16,6 +16,97 @@ use tauri_plugin_opener::OpenerExt;
 const DEFAULT_REPO: &str = env!("SERENTY_UPDATE_REPO");
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 
+fn normalize_proxy_url(raw: &str) -> Option<String> {
+    let t = raw.trim();
+    if t.is_empty() {
+        return None;
+    }
+    if t.contains("://") {
+        Some(t.to_string())
+    } else {
+        Some(format!("http://{}", t))
+    }
+}
+
+/// Windows 注册表 ProxyServer 可能是 "host:port"，也可能是
+/// "http=host:port;https=host:port;socks=host:port" 形式。
+fn parse_proxy_server(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut http_proxy: Option<&str> = None;
+    let mut https_proxy: Option<&str> = None;
+    let mut any_proxy: Option<&str> = None;
+    for part in trimmed.split(';') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        if let Some((scheme, addr)) = p.split_once('=') {
+            let s = scheme.trim().to_ascii_lowercase();
+            let a = addr.trim();
+            if a.is_empty() {
+                continue;
+            }
+            if s == "https" {
+                https_proxy = Some(a);
+            } else if s == "http" {
+                http_proxy = Some(a);
+            } else if any_proxy.is_none() {
+                any_proxy = Some(a);
+            }
+        } else if any_proxy.is_none() {
+            any_proxy = Some(p);
+        }
+    }
+    normalize_proxy_url(https_proxy.or(http_proxy).or(any_proxy)?)
+}
+
+fn env_proxy_url() -> Option<String> {
+    for key in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            if let Some(url) = normalize_proxy_url(&value) {
+                return Some(url);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(windows)]
+fn system_proxy_url() -> Option<String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let key = hkcu
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings")
+        .ok()?;
+    let enabled: u32 = key.get_value("ProxyEnable").ok()?;
+    if enabled == 0 {
+        return None;
+    }
+    let server: String = key.get_value("ProxyServer").ok()?;
+    parse_proxy_server(&server)
+}
+
+#[cfg(not(windows))]
+fn system_proxy_url() -> Option<String> {
+    None
+}
+
+/// 优先使用环境变量代理，其次读取当前用户 Windows 系统代理（Clash / 加速器等）。
+fn detect_proxy_url() -> Option<String> {
+    env_proxy_url().or_else(system_proxy_url)
+}
+
 pub struct UpdaterRuntime {
     client: Client,
     cancel_flag: Arc<AtomicBool>,
@@ -33,12 +124,16 @@ impl UpdaterRuntime {
             }
             attempt.follow()
         });
-        let client = Client::builder()
+        let mut builder = Client::builder()
             .redirect(policy)
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(300))
-            .build()
-            .unwrap_or_else(|_| Client::new());
+            .connect_timeout(Duration::from_secs(8))
+            .timeout(Duration::from_secs(300));
+        if let Some(proxy_url) = detect_proxy_url() {
+            if let Ok(proxy) = reqwest::Proxy::all(proxy_url.as_str()) {
+                builder = builder.proxy(proxy);
+            }
+        }
+        let client = builder.build().unwrap_or_else(|_| Client::new());
         Self {
             client,
             cancel_flag: Arc::new(AtomicBool::new(false)),
@@ -239,7 +334,7 @@ pub async fn update_check(
         .get(url)
         .header(USER_AGENT, format!("Serenty-Windows/{}", APP_VERSION))
         .header(CACHE_CONTROL, "no-cache")
-        .timeout(Duration::from_secs(20))
+        .timeout(Duration::from_secs(10))
         .send()
         .await
         .map_err(|e| format!("检查更新失败: {}", e))?;

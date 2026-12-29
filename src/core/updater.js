@@ -14,11 +14,14 @@
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '2.4.2'),
+    currentVersion: String(global.__APP_VERSION__ || '2.4.3'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
     manifestUrl: '',
+    manifestSource: '',
+    usedMirror: false,
+    assetUrls: [],
     manifest: null,
     remoteVersion: '',
     remoteVersionCode: 0,
@@ -79,6 +82,49 @@
     return (n / (1024 * 1024)).toFixed(1) + ' MB';
   }
 
+  function repoPagesBase(repo) {
+    const m = /^([^\/\s]+)\/([^\/\s]+)$/.exec(String(repo || '').trim());
+    if (!m) return '';
+    return 'https://' + m[1].toLowerCase() + '.github.io/' + m[2] + '/';
+  }
+
+  function buildMirrorManifestUrl(repo) {
+    const base = repoPagesBase(repo);
+    return base ? base + 'update-manifest.json' : '';
+  }
+
+  function buildManifestCandidates() {
+    const list = [];
+    const add = (u) => {
+      const s = String(u || '').trim();
+      if (s && list.indexOf(s) < 0) list.push(s);
+    };
+    add(state.manifestUrl);
+    add(buildMirrorManifestUrl(state.repo || DEFAULT_REPO));
+    return list;
+  }
+
+  function buildAssetCandidates(manifest, asset) {
+    const list = [];
+    const add = (u) => {
+      const s = String(u || '').trim();
+      if (s && list.indexOf(s) < 0) list.push(s);
+    };
+    if (asset && asset.url) add(asset.url);
+    const base = repoPagesBase(state.repo || DEFAULT_REPO);
+    const tag = String((manifest && manifest.tag) || '').trim();
+    const fileName = String((asset && asset.fileName) || '').trim();
+    if (base && tag && fileName) add(base + 'updates/' + tag + '/' + fileName);
+    return list;
+  }
+
+  function summarizeCheckErrors(errors) {
+    return (errors || [])
+      .map(e => String(e || '').replace(/^检查更新失败[:：]\s*/, '').trim())
+      .filter(Boolean)
+      .join(' | ');
+  }
+
   function isPwaContext() {
     return !!(
       !mockAdapter &&
@@ -103,7 +149,10 @@
       state.hasUnreadBadge = false;
       state.errorMessage = '';
       state.asset = null;
+      state.assetUrls = [];
       state.manifest = null;
+      state.manifestSource = '';
+      state.usedMirror = false;
       state.remoteVersion = '';
       state.apkReady = false;
       state.progress = { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' };
@@ -135,7 +184,7 @@
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '2.4.2'),
+      appVersion: String(global.__APP_VERSION__ || '2.4.3'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
@@ -188,7 +237,7 @@
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '2.4.2');
+    state.currentVersion = String(global.__APP_VERSION__ || '2.4.3');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {
@@ -276,6 +325,9 @@
     state.status = 'checking';
     state.errorMessage = '';
     state.signatureMismatch = false;
+    state.manifestSource = '';
+    state.usedMirror = false;
+    state.assetUrls = [];
     emit();
 
     try {
@@ -323,23 +375,50 @@
         return getState();
       }
 
-      const manifest = await br.updateCheck(state.manifestUrl);
+      const candidates = buildManifestCandidates();
+      if (!candidates.length) throw new Error('未配置更新清单地址');
+      let manifest = null;
+      let manifestSource = '';
+      const checkErrors = [];
+      for (let i = 0; i < candidates.length; i++) {
+        const candidate = candidates[i];
+        try {
+          const m = await br.updateCheck(candidate);
+          if (!m || typeof m !== 'object') throw new Error('更新清单无效');
+          if (!normalizeVer(m.version)) throw new Error('更新清单缺少版本号');
+          manifest = m;
+          manifestSource = candidate;
+          break;
+        } catch (e) {
+          checkErrors.push((e && e.message) ? e.message : String(e));
+        }
+      }
+      if (!manifest) {
+        const detail = summarizeCheckErrors(checkErrors);
+        const combined = candidates.length > 1
+          ? '检查更新失败：GitHub 更新源与备用镜像均无法连接，请检查网络或开启系统代理/加速器后重试，也可点击「发布页」手动下载。'
+          : '检查更新失败。';
+        throw new Error(combined + (detail ? '（' + detail + '）' : ''));
+      }
+
       const now = Date.now();
       state.lastCheckedAt = now;
       state.manifest = manifest;
+      state.manifestSource = manifestSource;
+      state.usedMirror = manifestSource !== candidates[0];
       if (rt && rt.prefs && store) {
         rt.prefs.lastUpdateCheckAt = now;
         store.saveGlobalPrefs(rt.prefs).catch(() => {});
       }
 
-      const remVer = normalizeVer(manifest && manifest.version);
-      if (!remVer) throw new Error('更新清单缺少版本号');
+      const remVer = normalizeVer(manifest.version);
       state.remoteVersion = remVer;
       state.releaseNotes = String((manifest && manifest.notes) || '');
       state.releasePageUrl = String((manifest && manifest.releaseUrl) || state.releasePageUrl);
 
       const asset = pickAssetForPlatform(manifest);
       state.asset = asset;
+      state.assetUrls = asset ? buildAssetCandidates(manifest, asset) : [];
       const remCode = Number(asset && asset.versionCode) || 0;
       state.remoteVersionCode = remCode;
 
@@ -465,36 +544,50 @@
     state.progress = { stage: 'downloading', downloadedBytes: 0, totalBytes: Number(state.asset.size) || 0, percent: 0, message: '已自动备份进度，正在准备下载…' };
     emit();
 
-    try {
-      const res = await br.updateDownloadAndInstall({
-        url: state.asset.url,
-        sha256: state.asset.sha256,
-        mode: state.asset.mode || state.installMode,
-        fileName: state.asset.fileName || ''
-      });
-      if (res && res.status === 'need_permission') {
-        state.status = 'need_permission';
-        state.apkReady = true;
-      } else if (res && res.status === 'restarting') {
-        state.status = 'restarting';
-      } else if (res && res.status === 'installing') {
-        state.status = 'installing';
+    const assetUrls = (Array.isArray(state.assetUrls) && state.assetUrls.length)
+      ? state.assetUrls.slice()
+      : [state.asset.url];
+    let lastError = null;
+    for (let i = 0; i < assetUrls.length; i++) {
+      const targetUrl = assetUrls[i];
+      try {
+        const res = await br.updateDownloadAndInstall({
+          url: targetUrl,
+          sha256: state.asset.sha256,
+          mode: state.asset.mode || state.installMode,
+          fileName: state.asset.fileName || ''
+        });
+        state.asset.url = targetUrl;
+        if (res && res.status === 'need_permission') {
+          state.status = 'need_permission';
+          state.apkReady = true;
+        } else if (res && res.status === 'restarting') {
+          state.status = 'restarting';
+        } else if (res && res.status === 'installing') {
+          state.status = 'installing';
+        }
+        emit();
+        return getState();
+      } catch (err) {
+        lastError = err;
+        const msg = (err && err.message) ? err.message : String(err);
+        const fatal = msg.indexOf('取消') >= 0 || msg.indexOf('不可写') >= 0 || msg.indexOf('已有更新任务') >= 0 || msg.indexOf('不支持') >= 0;
+        if (fatal || i >= assetUrls.length - 1) break;
+        state.progress = { stage: 'downloading', downloadedBytes: 0, totalBytes: Number(state.asset.size) || 0, percent: 0, message: '更新源连接失败，正在切换备用更新源…' };
+        emit();
       }
-      emit();
-      return getState();
-    } catch (err) {
-      const msg = (err && err.message) ? err.message : String(err);
-      if (msg.indexOf('取消') >= 0) {
-        state.status = 'available';
-        state.errorMessage = '';
-      } else {
-        state.status = 'error';
-        state.errorMessage = msg;
-      }
-      state.progress = { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' };
-      emit();
-      return getState();
     }
+    const msg = (lastError && lastError.message) ? lastError.message : String(lastError || '更新失败');
+    if (msg.indexOf('取消') >= 0) {
+      state.status = 'available';
+      state.errorMessage = '';
+    } else {
+      state.status = 'error';
+      state.errorMessage = msg;
+    }
+    state.progress = { stage: '', downloadedBytes: 0, totalBytes: 0, percent: -1, message: '' };
+    emit();
+    return getState();
   }
 
   async function installReadyApk() {

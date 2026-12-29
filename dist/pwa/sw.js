@@ -1,4 +1,4 @@
-const CACHE_NAME = 'serenty-pwa-v2-1bf1b17e';
+const CACHE_NAME = 'serenty-pwa-v2-259154f2';
 const PRECACHE_URLS = [
   './',
   './index.html',

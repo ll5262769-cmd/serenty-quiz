@@ -1,17 +1,23 @@
 # Serenty 2.4 三端打包与使用指南
 
-**Serenty 2.4（v2.4.2 · 空教室实时查询修复 + 安卓固定签名 + 三端自主更新闭环）** 是面向全高校学生的三端离线学习与校园工作台：完整版内置哈尔滨理工大学三门严格隔离专业课（共 **622 道题**，100% 含三段式傻瓜教学解析），并同时生成零预设题库的 **`Serenty_通用高校纯净版.html`** 供外校同学开箱即用：
+**Serenty 2.4（v2.4.3 · 更新中心代理支持 + Pages 备用更新源 + 安卓固定签名 + 三端自主更新闭环）** 是面向全高校学生的三端离线学习与校园工作台：完整版内置哈尔滨理工大学三门严格隔离专业课（共 **622 道题**，100% 含三段式傻瓜教学解析），并同时生成零预设题库的 **`Serenty_通用高校纯净版.html`** 供外校同学开箱即用：
 - 《高电压绝缘技术》（225 题）
 - 《电力工程》（125 题）
 - 《电工材料基础》（272 题）
 
+### v2.4.3 重要修复：更新中心在中国网络环境下可用
+- **Windows 更新器支持代理**：启用 reqwest `system-proxy`，并显式读取 `HTTPS_PROXY / ALL_PROXY / HTTP_PROXY` 环境变量与 Windows 当前用户系统代理（`ProxyEnable / ProxyServer`，兼容 `host:port` 与 `http=…;https=…`）。开启 Clash / Verge 等系统代理后，检查更新与下载安装包会自动走代理。
+- **GitHub Pages 备用更新源**：发布后 Pages 在 PWA 之外同步部署 `update-manifest.json` 与 `updates/<tag>/`（安装版、便携版、APK），镜像地址为 `https://ll5262769-cmd.github.io/serenty-quiz/update-manifest.json`，SHA-256 与 Release 一致。
+- **检查和下载双源自动回退**：GitHub 清单不可达时自动改试 Pages 镜像清单；GitHub 资产下载失败时自动切换同版本 Pages 镜像重新下载。Windows 与 Android 均生效，更新中心会标注「更新源：GitHub Pages 备用镜像」。
+- **旧版用户注意**：v2.4.0–v2.4.2 旧客户端自身没有代理与镜像能力；若所在网络直连 GitHub 超时，请手动下载安装一次 v2.4.3（同一固定正式签名链，覆盖安装数据不丢），此后即可使用新的更新中心。
+
 ### v2.4.2 重要修复
 - **空教室查询已恢复**：旧逻辑把筛选表单回发到 `roomschedulequery.jsdo`，只能拿回同一张表单。现改为读取表单中的教学区、教学楼、教学周与星期，POST 到 `roomschedule_week.jsdo`（`room=-1`）获取整栋楼实时占用；新增嵌套 `tr[id=trNNN]` 占用表解析，识别红点 `●` 并把 11/12 小节映射为 6 个大节。「全部教学楼」分批查询会跳过占位选项。
 
-### 核心特性（v2.4.0 安卓固定正式签名 + 三端一键更新）
-- **Android 固定正式签名（`versionCode = 6`）**：CI 从 GitHub Secrets 注入 RSA-4096 固定签名证书并经 `apksigner verify` 核验后发布 Release APK。**从 v2.3.0（debug 签名）升级到 v2.4.0 只需一次性「整机备份 → 卸载旧版 → 安装新版 → 恢复备份」**，此后所有版本均可直接覆盖安装并保留全部进度。
+### 核心特性（v2.4.3 更新中心代理与双源回退 + 安卓固定正式签名 + 三端一键更新）
+- **Android 固定正式签名（当前 `versionCode = 9`）**：CI 从 GitHub Secrets 注入 RSA-4096 固定签名证书并经 `apksigner verify` 核验后发布 Release APK。**从 v2.3.0（debug 签名）升级到 v2.4.0 只需一次性「整机备份 → 卸载旧版 → 安装新版 → 恢复备份」**，此后所有版本均可直接覆盖安装并保留全部进度。
 - **三端自主检测与一键更新**：
-  - **Windows 安装版（NSIS）**：自动拉取 `releases/latest/download/update-manifest.json`，流式下载 + SHA-256 校验，以 `/P /R /UPDATE` 被动静默更新并重启。
+  - **Windows 安装版（NSIS）**：优先拉取 `releases/latest/download/update-manifest.json`，失败自动回退 GitHub Pages 镜像清单；支持环境变量与 Windows 系统代理；流式下载 + SHA-256 校验，以 `/P /R /UPDATE` 被动静默更新并重启。GitHub 资产下载失败时自动切换同版本 Pages 镜像重试。
   - **Windows 便携版（免安装）**：零 `.cmd` 脚本、全中文路径安全，将当前 exe 改名 `.old`、原地原子替换新版本并重启，启动后自动清理 `.old`。
   - **Android APK**：后台拉取清单、比对签名证书 SHA-256 指纹与安装包完整性，引导授予未知来源权限后通过 `FileProvider` 直接唤起系统安装器。
   - **iPhone / 浏览器 PWA**：仅读取同源 `pwa-version.json`；用户点击「立即更新并刷新」且进度落盘后才发送 `SERENTY_SKIP_WAITING` 平滑刷新。
@@ -48,7 +54,7 @@
 5. 用 **iPhone 自带的 Safari 浏览器**打开一次该链接 → 等 2 秒完成离线缓存 → 点底部 **分享图标 → 添加到主屏幕**。
 6. 以后直接点桌面上的 **Serenty 星核星轨图标** 启动：**全屏无地址栏、断网飞行模式照常秒开、进度自动保存、永不过期！**
 
-> 备选：上传本工程到 GitHub 并在仓库 **Settings → Pages → Source** 选择 **GitHub Actions**，也可自动发布 iPhone PWA 链接。
+> 备选：上传本工程到 GitHub 并在仓库 **Settings → Pages → Source** 选择 **GitHub Actions**，也可自动发布 iPhone PWA 链接。每次 Release 发布成功后，Pages 还会同步部署 `update-manifest.json` 与 `updates/<tag>/` 安装包镜像，作为 Windows / Android 更新中心的备用源。
 
 ---
 
@@ -61,7 +67,7 @@
 3. 打开仓库顶部的 **Actions** 页面：
    - 会自动开始运行 **`Build Serenty (Windows EXE + Android APK + iPhone PWA)`**（也可点右侧 **Run workflow** 手动触发）。
    - 等待约 **3–6 分钟**，三个任务全部变绿后，滑到页面最下方 **Artifacts**：
-     - **`Windows-Tauri-EXE`**：下载解压即得 `Serenty-Windows-Portable.exe`（双击直接打开，免安装）和 `Serenty_2.4.2_x64-setup.exe`（标准安装包）。
+     - **`Windows-Tauri-EXE`**：下载解压即得 `Serenty-Windows-Portable.exe`（双击直接打开，免安装）和 `Serenty_2.4.3_x64-setup.exe`（标准安装包）。
      - **`Android-Kotlin-APK`**：下载解压即得 `Serenty-Android.apk`，发到安卓手机直接点击安装即可（无需浏览器、零危险权限，支持直连校园教务在线）。
      - **`Serenty-iPhone-PWA`**：最新的 PWA 离线静态包。
 

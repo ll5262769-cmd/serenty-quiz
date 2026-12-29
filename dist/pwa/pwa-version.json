@@ -1,6 +1,6 @@
 {
-  "version": "2.4.2",
-  "buildHash": "1bf1b17e",
-  "publishedAt": "2026-12-29T14:32:46Z",
-  "notes": "v2.4.2 修复空教室实时查询：roomschedule_week 真实占用接口 + 嵌套占用矩阵解析 + 三端一键更新"
+  "version": "2.4.3",
+  "buildHash": "259154f2",
+  "publishedAt": "2026-12-29T14:58:51Z",
+  "notes": "v2.4.3 修复更新中心：Windows 环境/系统代理支持 + GitHub Pages 备用更新源自动回退"
 }
