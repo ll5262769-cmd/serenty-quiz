@@ -52,7 +52,7 @@
 
 ## 自动构建与验证
 
-推送 `main` 或手动运行 `.github/workflows/build-three-platforms.yml`：生成 `Windows-Tauri-EXE`、`Android-Kotlin-APK`（固定签名 Release）、`Serenty-iPhone-PWA`。推送 `v*.*.*` 标签时，`publish-release` 作业自动生成 `update-manifest.json`、校验清单并创建/更新 GitHub Release；构建成功后 `deploy-iphone-pwa.yml` 由 `workflow_run` 触发，以最新 Release 资产部署 Pages（PWA 根目录 + `update-manifest.json` + `updates/<tag>/` 镜像）。
+推送 `main` 或手动运行 `.github/workflows/build-three-platforms.yml`：生成 `Windows-Tauri-EXE`、`Android-Kotlin-APK`（固定签名 Release）、`Serenty-iPhone-PWA`。推送 `v*.*.*` 标签时，`publish-release` 作业自动生成 `update-manifest.json`、校验清单并创建/更新 GitHub Release，随后显式派发 `deploy-iphone-pwa.yml`（`--ref main`）；部署作业以最新 Release 资产组装 Pages 站点（PWA 根目录 + `update-manifest.json` + `updates/<tag>/` 镜像）并发布，确保 Pages 环境仅允许 `main` 分支部署的限制不会阻断发布。
 
 本地重建（Windows PowerShell 5.1+，默认只写本地 `dist\` 与壳层，不触碰 Google Drive）：
 
