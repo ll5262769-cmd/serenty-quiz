@@ -1,6 +1,6 @@
 {
-  "version": "2.4.3",
-  "buildHash": "259154f2",
-  "publishedAt": "2026-12-29T14:58:51Z",
-  "notes": "v2.4.3 修复更新中心：Windows 环境/系统代理支持 + GitHub Pages 备用更新源自动回退"
+  "version": "2.4.4",
+  "buildHash": "277f96ed",
+  "publishedAt": "2026-12-29T16:08:19Z",
+  "notes": "v2.4.4 更新中心直连优化：GitHub/Pages 清单并发竞速 + jsDelivr 高速下载镜像 + 失败自动切换"
 }

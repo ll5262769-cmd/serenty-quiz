@@ -107,6 +107,23 @@ fn detect_proxy_url() -> Option<String> {
     env_proxy_url().or_else(system_proxy_url)
 }
 
+/// reqwest 的 Display 只给出 "error sending request for url (...)"，
+/// 展开 source 链后可以看到 DNS / 连接 / TLS 等具体原因，方便定位与提示。
+fn describe_reqwest_error(err: &reqwest::Error) -> String {
+    use std::error::Error as _;
+    let mut parts: Vec<String> = Vec::new();
+    let mut cur: Option<&(dyn std::error::Error + 'static)> =
+        Some(err as &(dyn std::error::Error + 'static));
+    while let Some(e) = cur {
+        let msg = e.to_string();
+        if parts.last().map(|p| p != &msg).unwrap_or(true) {
+            parts.push(msg);
+        }
+        cur = e.source();
+    }
+    parts.join(" -> ")
+}
+
 pub struct UpdaterRuntime {
     client: Client,
     cancel_flag: Arc<AtomicBool>,
@@ -127,7 +144,8 @@ impl UpdaterRuntime {
         let mut builder = Client::builder()
             .redirect(policy)
             .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(300));
+            .timeout(Duration::from_secs(900))
+            .read_timeout(Duration::from_secs(30));
         if let Some(proxy_url) = detect_proxy_url() {
             if let Ok(proxy) = reqwest::Proxy::all(proxy_url.as_str()) {
                 builder = builder.proxy(proxy);
@@ -199,6 +217,7 @@ fn is_allowed_host(host: &str) -> bool {
         || h == "raw.githubusercontent.com"
         || h.ends_with(".githubusercontent.com")
         || h.ends_with(".github.io")
+        || h.ends_with(".jsdelivr.net")
 }
 
 fn validate_update_url(raw: &str) -> Result<Url, String> {
@@ -337,7 +356,7 @@ pub async fn update_check(
         .timeout(Duration::from_secs(10))
         .send()
         .await
-        .map_err(|e| format!("检查更新失败: {}", e))?;
+        .map_err(|e| format!("检查更新失败: {}", describe_reqwest_error(&e)))?;
     let status = resp.status();
     if !status.is_success() {
         return Err(format!("检查更新失败（HTTP {}）", status.as_u16()));
@@ -434,7 +453,7 @@ pub async fn update_download_and_install(
         .header(CACHE_CONTROL, "no-cache")
         .send()
         .await
-        .map_err(|e| format!("下载更新包失败: {}", e))?;
+        .map_err(|e| format!("下载更新包失败: {}", describe_reqwest_error(&e)))?;
 
     if !resp.status().is_success() {
         return Err(format!("下载更新包失败（HTTP {}）", resp.status().as_u16()));

@@ -44,7 +44,8 @@ class UpdateManager(private val context: Context) {
             h == "github-releases.githubusercontent.com" ||
             h == "raw.githubusercontent.com" ||
             h.endsWith(".githubusercontent.com") ||
-            h.endsWith(".github.io")
+            h.endsWith(".github.io") ||
+            h.endsWith(".jsdelivr.net")
     }
 
     private fun validateHttpsUrl(raw: String): URL {

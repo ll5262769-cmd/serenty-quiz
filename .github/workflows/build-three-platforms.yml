@@ -269,6 +269,22 @@ jobs:
                   'url': f"https://{repo.split('/')[0]}.github.io/{repo.split('/')[1]}/"
               }
           }
+          owner, repo_name = repo.split('/', 1)
+          asset_tag = f'assets-{tag}'
+          manifest['mirrors'] = [
+              {
+                  'name': 'jsdelivr-gcore',
+                  'provider': 'jsdelivr',
+                  'tag': asset_tag,
+                  'baseUrl': f'https://gcore.jsdelivr.net/gh/{owner}/{repo_name}@{asset_tag}/'
+              },
+              {
+                  'name': 'jsdelivr-testingcf',
+                  'provider': 'jsdelivr',
+                  'tag': asset_tag,
+                  'baseUrl': f'https://testingcf.jsdelivr.net/gh/{owner}/{repo_name}@{asset_tag}/'
+              }
+          ]
           if nsis_name:
               manifest['windows']['nsis'] = file_info(nsis_name)
           if portable_name:
@@ -329,6 +345,27 @@ jobs:
               --notes-file "$NOTES_FILE" \
               --latest
           fi
+
+      - name: Publish asset mirror tag (jsDelivr CDN source)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          ASSET_TAG="assets-${TAG}"
+          rm -rf asset-mirror && mkdir -p asset-mirror
+          cp release-assets/*.exe release-assets/Serenty-Android.apk asset-mirror/
+          cp release-assets/update-manifest.json asset-mirror/update-manifest.json
+          cd asset-mirror
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -q -b asset-mirror
+          git add -A
+          git commit -q -m "Serenty ${TAG} release binaries for CDN mirror"
+          git tag -f "${ASSET_TAG}"
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${ASSET_TAG}"
+          echo "Pushed asset mirror tag ${ASSET_TAG} (served by jsDelivr /gh)."
 
       - name: Trigger Pages site deploy (PWA + update mirror)
         env:

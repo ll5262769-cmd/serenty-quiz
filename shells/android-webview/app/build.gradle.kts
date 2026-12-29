@@ -31,8 +31,8 @@ android {
         applicationId = "com.serenty.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 9
-        versionName = "2.4.3"
+        versionCode = 10
+        versionName = "2.4.4"
         buildConfigField("String", "UPDATE_REPO", "\"$updateRepo\"")
         buildConfigField(
             "String",

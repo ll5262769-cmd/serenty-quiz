@@ -14,7 +14,7 @@
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '2.4.3'),
+    currentVersion: String(global.__APP_VERSION__ || '2.4.4'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
@@ -110,11 +110,25 @@
       const s = String(u || '').trim();
       if (s && list.indexOf(s) < 0) list.push(s);
     };
-    if (asset && asset.url) add(asset.url);
-    const base = repoPagesBase(state.repo || DEFAULT_REPO);
+    const repo = state.repo || DEFAULT_REPO;
     const tag = String((manifest && manifest.tag) || '').trim();
     const fileName = String((asset && asset.fileName) || '').trim();
-    if (base && tag && fileName) add(base + 'updates/' + tag + '/' + fileName);
+    // 发布清单可声明高速镜像（如 jsDelivr /gh 源），按文件名拼接；
+    // 它们只负责传输，下载完成后仍由原生端按清单里的 SHA-256 校验。
+    const mirrors = Array.isArray(manifest && manifest.mirrors) ? manifest.mirrors : [];
+    if (fileName) {
+      mirrors.forEach(m => {
+        const base = String((m && (m.baseUrl || m.urlBase)) || '').trim();
+        if (!base) return;
+        add((base.charAt(base.length - 1) === '/' ? base : base + '/') + fileName);
+      });
+    }
+    if (asset && asset.url) add(asset.url);
+    if (tag && fileName) {
+      if (repo) add('https://github.com/' + repo + '/releases/download/' + tag + '/' + fileName);
+      const base = repoPagesBase(repo);
+      if (base) add(base + 'updates/' + tag + '/' + fileName);
+    }
     return list;
   }
 
@@ -184,7 +198,7 @@
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '2.4.3'),
+      appVersion: String(global.__APP_VERSION__ || '2.4.4'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
@@ -237,7 +251,7 @@
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '2.4.3');
+    state.currentVersion = String(global.__APP_VERSION__ || '2.4.4');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {
@@ -377,29 +391,44 @@
 
       const candidates = buildManifestCandidates();
       if (!candidates.length) throw new Error('未配置更新清单地址');
-      let manifest = null;
-      let manifestSource = '';
-      const checkErrors = [];
-      for (let i = 0; i < candidates.length; i++) {
-        const candidate = candidates[i];
-        try {
-          const m = await br.updateCheck(candidate);
-          if (!m || typeof m !== 'object') throw new Error('更新清单无效');
-          if (!normalizeVer(m.version)) throw new Error('更新清单缺少版本号');
-          manifest = m;
-          manifestSource = candidate;
-          break;
-        } catch (e) {
-          checkErrors.push((e && e.message) ? e.message : String(e));
-        }
-      }
-      if (!manifest) {
+      // 并发请求全部清单源，谁先返回有效清单就用谁：
+      // 直连时 GitHub 常常超时，而 Pages 镜像或走代理的 GitHub 很快；
+      // 竞速后检查更新不必先苦等 GitHub 10 秒超时。
+      const checkErrors = new Array(candidates.length).fill('');
+      const winner = await new Promise((resolve) => {
+        let remaining = candidates.length;
+        let finished = false;
+        const finish = (value) => {
+          if (finished) return;
+          finished = true;
+          resolve(value);
+        };
+        candidates.forEach((candidate, idx) => {
+          Promise.resolve()
+            .then(() => br.updateCheck(candidate))
+            .then(m => {
+              if (!m || typeof m !== 'object') throw new Error('更新清单无效');
+              if (!normalizeVer(m.version)) throw new Error('更新清单缺少版本号');
+              finish({ manifest: m, source: candidate });
+            })
+            .catch(e => {
+              checkErrors[idx] = (e && e.message) ? e.message : String(e);
+            })
+            .then(() => {
+              remaining -= 1;
+              if (remaining === 0) finish(null);
+            });
+        });
+      });
+      if (!winner) {
         const detail = summarizeCheckErrors(checkErrors);
         const combined = candidates.length > 1
           ? '检查更新失败：GitHub 更新源与备用镜像均无法连接，请检查网络或开启系统代理/加速器后重试，也可点击「发布页」手动下载。'
           : '检查更新失败。';
         throw new Error(combined + (detail ? '（' + detail + '）' : ''));
       }
+      const manifest = winner.manifest;
+      const manifestSource = winner.source;
 
       const now = Date.now();
       state.lastCheckedAt = now;

@@ -3723,7 +3723,7 @@ button.v2-btn[data-open="settings-modal"],
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.4.3';
+window.__APP_VERSION__ = '2.4.4';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = 'generic';
 
@@ -5380,7 +5380,7 @@ window.__EMBEDDED_COURSES__ = [];
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '2.4.3'),
+    currentVersion: String(global.__APP_VERSION__ || '2.4.4'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
@@ -5476,11 +5476,25 @@ window.__EMBEDDED_COURSES__ = [];
       const s = String(u || '').trim();
       if (s && list.indexOf(s) < 0) list.push(s);
     };
-    if (asset && asset.url) add(asset.url);
-    const base = repoPagesBase(state.repo || DEFAULT_REPO);
+    const repo = state.repo || DEFAULT_REPO;
     const tag = String((manifest && manifest.tag) || '').trim();
     const fileName = String((asset && asset.fileName) || '').trim();
-    if (base && tag && fileName) add(base + 'updates/' + tag + '/' + fileName);
+    // 发布清单可声明高速镜像（如 jsDelivr /gh 源），按文件名拼接；
+    // 它们只负责传输，下载完成后仍由原生端按清单里的 SHA-256 校验。
+    const mirrors = Array.isArray(manifest && manifest.mirrors) ? manifest.mirrors : [];
+    if (fileName) {
+      mirrors.forEach(m => {
+        const base = String((m && (m.baseUrl || m.urlBase)) || '').trim();
+        if (!base) return;
+        add((base.charAt(base.length - 1) === '/' ? base : base + '/') + fileName);
+      });
+    }
+    if (asset && asset.url) add(asset.url);
+    if (tag && fileName) {
+      if (repo) add('https://github.com/' + repo + '/releases/download/' + tag + '/' + fileName);
+      const base = repoPagesBase(repo);
+      if (base) add(base + 'updates/' + tag + '/' + fileName);
+    }
     return list;
   }
 
@@ -5550,7 +5564,7 @@ window.__EMBEDDED_COURSES__ = [];
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '2.4.3'),
+      appVersion: String(global.__APP_VERSION__ || '2.4.4'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
@@ -5603,7 +5617,7 @@ window.__EMBEDDED_COURSES__ = [];
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '2.4.3');
+    state.currentVersion = String(global.__APP_VERSION__ || '2.4.4');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {
@@ -5743,29 +5757,44 @@ window.__EMBEDDED_COURSES__ = [];
 
       const candidates = buildManifestCandidates();
       if (!candidates.length) throw new Error('未配置更新清单地址');
-      let manifest = null;
-      let manifestSource = '';
-      const checkErrors = [];
-      for (let i = 0; i < candidates.length; i++) {
-        const candidate = candidates[i];
-        try {
-          const m = await br.updateCheck(candidate);
-          if (!m || typeof m !== 'object') throw new Error('更新清单无效');
-          if (!normalizeVer(m.version)) throw new Error('更新清单缺少版本号');
-          manifest = m;
-          manifestSource = candidate;
-          break;
-        } catch (e) {
-          checkErrors.push((e && e.message) ? e.message : String(e));
-        }
-      }
-      if (!manifest) {
+      // 并发请求全部清单源，谁先返回有效清单就用谁：
+      // 直连时 GitHub 常常超时，而 Pages 镜像或走代理的 GitHub 很快；
+      // 竞速后检查更新不必先苦等 GitHub 10 秒超时。
+      const checkErrors = new Array(candidates.length).fill('');
+      const winner = await new Promise((resolve) => {
+        let remaining = candidates.length;
+        let finished = false;
+        const finish = (value) => {
+          if (finished) return;
+          finished = true;
+          resolve(value);
+        };
+        candidates.forEach((candidate, idx) => {
+          Promise.resolve()
+            .then(() => br.updateCheck(candidate))
+            .then(m => {
+              if (!m || typeof m !== 'object') throw new Error('更新清单无效');
+              if (!normalizeVer(m.version)) throw new Error('更新清单缺少版本号');
+              finish({ manifest: m, source: candidate });
+            })
+            .catch(e => {
+              checkErrors[idx] = (e && e.message) ? e.message : String(e);
+            })
+            .then(() => {
+              remaining -= 1;
+              if (remaining === 0) finish(null);
+            });
+        });
+      });
+      if (!winner) {
         const detail = summarizeCheckErrors(checkErrors);
         const combined = candidates.length > 1
           ? '检查更新失败：GitHub 更新源与备用镜像均无法连接，请检查网络或开启系统代理/加速器后重试，也可点击「发布页」手动下载。'
           : '检查更新失败。';
         throw new Error(combined + (detail ? '（' + detail + '）' : ''));
       }
+      const manifest = winner.manifest;
+      const manifestSource = winner.source;
 
       const now = Date.now();
       state.lastCheckedAt = now;
@@ -16912,7 +16941,7 @@ window.__EMBEDDED_COURSES__ = [];
           <canvas class="brand-tear-canvas" aria-label="Serenty 交互品牌标志"></canvas>
         </div>
         <div style="font-size:11.5px;color:var(--ink3);line-height:1.45;flex:1;min-width:140px;">
-          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.3')} · 固定签名与三端更新</b>
+          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.4')} · 固定签名与三端更新</b>
           悬停划过体验相位撕裂，轻点脉冲重组
         </div>
       </div>
@@ -16943,7 +16972,7 @@ window.__EMBEDDED_COURSES__ = [];
 
   function renderUpdateCardHtml(st) {
     const upd = UQ.updater;
-    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.3' });
+    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.4' });
     const platLabel = getUpdatePlatformLabel(u);
     const hasNew = u.status === 'available' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'need_permission' || u.status === 'installing' || u.status === 'restarting' || u.status === 'pwa_ready';
     const isBusy = u.status === 'checking' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'installing' || u.status === 'restarting';
@@ -17010,7 +17039,7 @@ window.__EMBEDDED_COURSES__ = [];
 
     return `<div class="upd-card ${hasNew ? 'has-new' : ''}">
       <div class="upd-head">
-        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.3')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
+        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.4')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
         ${badgeHtml}
       </div>
       ${u.autoBackupAt ? `<div style="font-size:11px;color:var(--green);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"><span>已于 ${esc(fmtSyncTime(u.autoBackupAt))} 完成自动整机备份</span><button style="font-size:11px;color:var(--accent);font-weight:650;" data-act="restore-auto-backup">从此快照恢复</button></div>` : ''}
@@ -17176,7 +17205,7 @@ window.__EMBEDDED_COURSES__ = [];
         <div id="settings-update-slot" style="margin-bottom:12px;">${renderUpdateCardHtml()}</div>
         <div class="panel-h">当前课程质检摘要</div>
         <div style="padding:10px 12px;border-radius:10px;background:var(--surface2);font-size:12.5px;line-height:1.7;border:1px solid var(--card-border);">
-          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.3')}</strong></div>
+          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.4')}</strong></div>
           <div>题库统计：共 <strong>${st.total || 0}</strong> 题（单选 ${st.single || 0} / 多选 ${st.multi || 0} / 判断 ${st.judge || 0} / 填空 ${st.cloze || 0} / 抽背 ${st.flashcard || 0} / 简答计算 ${st.calc || 0}）</div>
           <div>增强覆盖：含傻瓜教学 <strong>${st.expTeach || 0}</strong> 题 · 矢量图 <strong>${st.svgAssets || 0}</strong> 张 · 原图 <strong>${st.imgAssets || 0}</strong> 张 · 校验错误 <strong>${rt.validation ? rt.validation.errors.length : 0}</strong></div>
         </div>
