@@ -3723,7 +3723,7 @@ button.v2-btn[data-open="settings-modal"],
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.4.1';
+window.__APP_VERSION__ = '2.4.2';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = 'generic';
 
@@ -5380,7 +5380,7 @@ window.__EMBEDDED_COURSES__ = [];
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '2.4.1'),
+    currentVersion: String(global.__APP_VERSION__ || '2.4.2'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
@@ -5501,7 +5501,7 @@ window.__EMBEDDED_COURSES__ = [];
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '2.4.1'),
+      appVersion: String(global.__APP_VERSION__ || '2.4.2'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
@@ -5554,7 +5554,7 @@ window.__EMBEDDED_COURSES__ = [];
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '2.4.1');
+    state.currentVersion = String(global.__APP_VERSION__ || '2.4.2');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {
@@ -5958,6 +5958,7 @@ window.__EMBEDDED_COURSES__ = [];
   const UQ = (global.UQ = global.UQ || {});
 
   const BASE_URL = 'http://jwzx.hrbust.edu.cn/academic/';
+  const ROOM_WEEK_URL = BASE_URL + 'teacher/teachresource/roomschedule_week.jsdo';
   const DEFAULT_EXAMS_URL = BASE_URL + 'manager/examstu/studentQueryAllExam.do?sortColumnVLID=s.examRoom.exam.endTime&pagingPageVLID=1&sortDirectionVLID=-1&pagingNumberPerVLID=100';
   const DEFAULT_CURRICULUM_URL = BASE_URL + 'student/currcourse/currcourse.jsdo';
   const DEFAULT_TIMETABLE_URL = BASE_URL + 'manager/coursearrange/showTimetable.do';
@@ -6796,7 +6797,85 @@ window.__EMBEDDED_COURSES__ = [];
     return grid;
   }
 
-  function parseRoomOccupancyDoc(doc) {
+  function decodeScheduleHtmlText(html) {
+    let s = String(html || '')
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(/<[^>]*>/g, ' ');
+    s = s.replace(/&(#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi, (m, ent) => {
+      const k = String(ent).toLowerCase();
+      if (k === 'nbsp') return ' ';
+      if (k === 'amp') return '&';
+      if (k === 'lt') return '<';
+      if (k === 'gt') return '>';
+      if (k === 'quot') return '"';
+      if (k === 'apos') return "'";
+      const code = k.startsWith('#x') ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    });
+    return cleanText(s);
+  }
+
+  function parseRoomWeekScheduleHtml(html) {
+    const source = String(html || '');
+    const rooms = [];
+    let rowsSeen = 0;
+    const rowRe = /<tr\b[^>]*\bid\s*=\s*["']?tr(\d+)["']?[^>]*>([\s\S]*?)(?=<tr\b[^>]*\bid\s*=\s*["']?tr\d+|<\/table>\s*<\/body>|$)/gi;
+    let m;
+    while ((m = rowRe.exec(source)) !== null) {
+      const seg = m[2] || '';
+      const firstNested = seg.search(/<table\b/i);
+      if (firstNested < 0) continue;
+      rowsSeen++;
+      const preHead = seg.slice(0, firstNested);
+      const info = [];
+      const infoRe = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+      let im;
+      while ((im = infoRe.exec(preHead)) !== null) info.push(decodeScheduleHtmlText(im[1]));
+      const rName = (info[0] || '').trim();
+      if (!rName) continue;
+
+      const nested = seg.slice(firstNested);
+      const rawCells = [];
+      const cellRe = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+      let cm;
+      while ((cm = cellRe.exec(nested)) !== null) rawCells.push(cm[1]);
+      const slotCells = [];
+      for (let i = 0; i < rawCells.length; i++) {
+        const raw = rawCells[i];
+        const text = decodeScheduleHtmlText(raw);
+        const hasBusyMark = /[●•◉🔴]/.test(text);
+        if (!hasBusyMark && (/第\s*\d+\s*节/.test(text) || /^\s*\d+\s*[-~—]\s*\d+\s*节/.test(text) || /座位数|排课|考试|桌椅|教室名|星期|节次/.test(text))) continue;
+        const busy = hasBusyMark || (/occupied|busy/i.test(raw)) || (!!text && !/^(空|空闲|无|○|〇|◯|-|—)$/.test(text));
+        slotCells.push({ busy, text });
+      }
+      if (slotCells.length === 0) continue;
+
+      let perBigSlot;
+      if (slotCells.length <= 6) {
+        perBigSlot = slotCells.map(c => c.busy);
+      } else {
+        perBigSlot = [];
+        for (let k = 0; k < 6; k++) {
+          const idxs = [k * 2, k * 2 + 1].filter(idx => idx < slotCells.length);
+          perBigSlot.push(idxs.some(idx => slotCells[idx].busy));
+        }
+      }
+      const slots = [];
+      for (let k = 0; k < perBigSlot.length && k < 6; k++) {
+        const free = !perBigSlot[k];
+        slots.push({
+          periodIdx: k,
+          period: (PERIOD_SLOTS[k] && PERIOD_SLOTS[k].label) || `第${k + 1}大节`,
+          free,
+          detail: free ? '空闲' : '占用'
+        });
+      }
+      if (slots.length > 0) rooms.push({ name: rName, slots, allFree: slots.every(s => s.free) });
+    }
+    return { rooms, rowsSeen };
+  }
+
+  function parseRoomOccupancyDoc(doc, sourceHtml) {
     const tables = Array.from(doc.querySelectorAll('table'));
     const tableSummaries = [];
     let bestTable = null;
@@ -6811,6 +6890,26 @@ window.__EMBEDDED_COURSES__ = [];
     const periodRowRe = /1-2|3-4|5-6|7-8|9-10|11-12|01-02|第一大节|第二大节|第三大节|第1节|第2节|第1大节|上午|下午|晚上/;
     const weekdayHeaderRe = /周一|周二|周三|周四|周五|周六|周日|星期一|星期二|星期三|星期四|星期五|星期六|星期日/;
     const cnWeekShort = ['一', '二', '三', '四', '五', '六', '日'];
+
+    // roomschedule_week.jsdo returns one outer <tr id="trNNN"> per room with a nested
+    // period table (11~12 small periods, occupied cells marked ●). Parse that layout
+    // before the older flat-table heuristics and collapse small periods into 6 big slots.
+    const weekLayout = parseRoomWeekScheduleHtml(sourceHtml || '');
+    if (weekLayout.rooms.length > 0) {
+      return {
+        rooms: weekLayout.rooms,
+        rawTableHtml: sanitizeRawTableHtml(tables.find(t => /schedule|room/i.test((t.id || '') + ' ' + (t.className || ''))) || tables[0] || null),
+        diagMeta: {
+          tableCount: tables.length,
+          matchedHeaderRow: -1,
+          headers: [],
+          firstRowSample: [],
+          layout: 'room-week-nested',
+          rowsSeen: weekLayout.rowsSeen,
+          roomCount: weekLayout.rooms.length
+        }
+      };
+    }
 
     for (let i = 0; i < tables.length; i++) {
       const t = tables[i];
@@ -7100,6 +7199,64 @@ window.__EMBEDDED_COURSES__ = [];
   }
 
   async function queryRoomsLive(formMeta, selectedValues, opts) {
+    const pickSelected = (role, nameRe, fallback) => {
+      let sel = (formMeta.selects || []).find(s => s.role === role) || (formMeta.selects || []).find(s => nameRe.test(s.name || ''));
+      if (!sel) return fallback || '';
+      const raw = (selectedValues && selectedValues[sel.name] !== undefined) ? selectedValues[sel.name] : sel.value;
+      const clean = sanitizeRoomParamValue(sel, raw);
+      return clean === '' ? (fallback || '') : clean;
+    };
+    const aid = pickSelected('area', /^(aid|area|campus|campusid)$/i, '');
+    const buildingId = pickSelected('building', /^(buildingid|buildid|bid)$/i, '');
+    const whichWeek = pickSelected('week', /^(whichweek|weekno|weeknum)$/i, '');
+    const weekday = pickSelected('weekday', /^(week|weekday|day|dayofweek)$/i, '');
+    const weekParams = [
+      ['aid', aid],
+      ['buildingid', buildingId],
+      ['room', '-1'],
+      ['whichweek', whichWeek],
+      ['week', weekday]
+    ];
+    let directError = null;
+
+    // The page at roomschedulequery.jsdo is only the filter form; submitting it to
+    // itself just returns the same form. The real occupancy endpoint is
+    // roomschedule_week.jsdo with room=-1, which returns the whole building's matrix.
+    if (aid && buildingId && whichWeek && weekday) {
+      try {
+        const directReq = {
+          method: 'POST',
+          url: withCacheBuster(ROOM_WEEK_URL),
+          form: weekParams,
+          formCharset: formMeta.charset || 'gbk',
+          referer: formMeta.sourceUrl,
+          noCache: true
+        };
+        if (opts && opts.reqId) directReq.reqId = opts.reqId;
+        const directRes = await requestHtml(directReq);
+        if (directRes.loginRequired) return { ok: false, loginRequired: true };
+        const directParsed = parseRoomOccupancyDoc(directRes.doc, directRes.html);
+        if (directParsed.rooms.length > 0) {
+          const directMeta = extractFormMeta(directRes);
+          return {
+            ok: true,
+            status: directRes.status,
+            byteLen: (directRes.html || '').length,
+            charset: directRes.charset || '',
+            finalUrl: directRes.finalUrl || ROOM_WEEK_URL,
+            fetchedAt: Date.now(),
+            elapsedMs: directRes.elapsedMs,
+            rooms: directParsed.rooms,
+            rawTableHtml: directParsed.rawTableHtml,
+            diagMeta: Object.assign({ requestMode: 'week', formFields: weekParams.map(p => p[0]) }, directParsed.diagMeta),
+            formMeta: directMeta.selects.length > 0 ? directMeta : formMeta
+          };
+        }
+      } catch (e) {
+        directError = e;
+      }
+    }
+
     const pairs = (formMeta.hidden || []).slice();
     (formMeta.extraInputs || []).forEach(p => {
       if (p && p[0]) pairs.push([p[0], p[1]]);
@@ -7189,7 +7346,7 @@ window.__EMBEDDED_COURSES__ = [];
       elapsedMs: res.elapsedMs,
       rooms: parsed.rooms,
       rawTableHtml: parsed.rawTableHtml,
-      diagMeta: parsed.diagMeta,
+      diagMeta: Object.assign({ requestMode: 'legacy' }, parsed.diagMeta),
       formMeta: nextMeta.selects.length > 0 ? nextMeta : formMeta
     };
   }
@@ -7200,7 +7357,9 @@ window.__EMBEDDED_COURSES__ = [];
     if (!bSel) return await queryRoomsLive(formMeta, selectedValues, o);
     const buildings = (bSel.options || []).filter(opt => {
       const clean = sanitizeRoomParamValue(bSel, opt.value);
-      return clean !== '' && !/全部|所有/.test(String(opt.label || ''));
+      const label = String(opt.label || '').trim();
+      if (!clean || clean === '__ALL__' || clean === '-1' || clean === '0') return false;
+      return !/请选择|全部|所有|^--/.test(label);
     });
     if (buildings.length === 0) return await queryRoomsLive(formMeta, selectedValues, o);
 
@@ -16660,7 +16819,7 @@ window.__EMBEDDED_COURSES__ = [];
           <canvas class="brand-tear-canvas" aria-label="Serenty 交互品牌标志"></canvas>
         </div>
         <div style="font-size:11.5px;color:var(--ink3);line-height:1.45;flex:1;min-width:140px;">
-          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.1')} · 固定签名与三端更新</b>
+          <b style="color:var(--ink2);display:block;font-size:12px;">v${esc(window.__APP_VERSION__ || '2.4.2')} · 固定签名与三端更新</b>
           悬停划过体验相位撕裂，轻点脉冲重组
         </div>
       </div>
@@ -16691,7 +16850,7 @@ window.__EMBEDDED_COURSES__ = [];
 
   function renderUpdateCardHtml(st) {
     const upd = UQ.updater;
-    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.1' });
+    const u = st || (upd ? upd.getState() : { status: 'unsupported', currentVersion: window.__APP_VERSION__ || '2.4.2' });
     const platLabel = getUpdatePlatformLabel(u);
     const hasNew = u.status === 'available' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'need_permission' || u.status === 'installing' || u.status === 'restarting' || u.status === 'pwa_ready';
     const isBusy = u.status === 'checking' || u.status === 'downloading' || u.status === 'verifying' || u.status === 'installing' || u.status === 'restarting';
@@ -16755,7 +16914,7 @@ window.__EMBEDDED_COURSES__ = [];
 
     return `<div class="upd-card ${hasNew ? 'has-new' : ''}">
       <div class="upd-head">
-        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.1')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
+        <div class="upd-ver-row"><span>v${esc(u.currentVersion || window.__APP_VERSION__ || '2.4.2')}</span><span style="font-weight:500;font-size:11.5px;color:var(--ink3);">· ${esc(platLabel)}</span></div>
         ${badgeHtml}
       </div>
       ${u.autoBackupAt ? `<div style="font-size:11px;color:var(--green);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;"><span>已于 ${esc(fmtSyncTime(u.autoBackupAt))} 完成自动整机备份</span><button style="font-size:11px;color:var(--accent);font-weight:650;" data-act="restore-auto-backup">从此快照恢复</button></div>` : ''}
@@ -16921,7 +17080,7 @@ window.__EMBEDDED_COURSES__ = [];
         <div id="settings-update-slot" style="margin-bottom:12px;">${renderUpdateCardHtml()}</div>
         <div class="panel-h">当前课程质检摘要</div>
         <div style="padding:10px 12px;border-radius:10px;background:var(--surface2);font-size:12.5px;line-height:1.7;border:1px solid var(--card-border);">
-          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.1')}</strong></div>
+          <div>存储引擎：<strong>${esc(backend.backend)}</strong> · 版本：<strong>v${esc(window.__APP_VERSION__ || '2.4.2')}</strong></div>
           <div>题库统计：共 <strong>${st.total || 0}</strong> 题（单选 ${st.single || 0} / 多选 ${st.multi || 0} / 判断 ${st.judge || 0} / 填空 ${st.cloze || 0} / 抽背 ${st.flashcard || 0} / 简答计算 ${st.calc || 0}）</div>
           <div>增强覆盖：含傻瓜教学 <strong>${st.expTeach || 0}</strong> 题 · 矢量图 <strong>${st.svgAssets || 0}</strong> 张 · 原图 <strong>${st.imgAssets || 0}</strong> 张 · 校验错误 <strong>${rt.validation ? rt.validation.errors.length : 0}</strong></div>
         </div>

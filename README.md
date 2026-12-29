@@ -1,8 +1,8 @@
-# Serenty 2.3 · 校园与专业课离线工作台
+# Serenty 2.4 · 校园与专业课离线工作台
 
-**Serenty v2.3.0** 是面向高校学生的三端离线学习与校园工作台：Windows 桌面端、Android 原生 WebView 应用与 iPhone / iPad PWA 同源发布，另有零预设题库的通用高校纯净版单文件网页。
+**Serenty v2.4.2** 是面向高校学生的三端离线学习与校园工作台：Windows 桌面端、Android 固定正式签名 APK 与 iPhone / iPad PWA 同源发布，另有零预设题库的通用高校纯净版单文件网页。
 
-完整版内置哈尔滨理工大学三门严格隔离的专业课，共 **622 道题**（已通过逐题校验：`errors=0`、`warnings=0`），全部带三段式教学解析：
+完整版内置哈尔滨理工大学三门严格隔离的专业课，共 **622 道题**（逐题审计 `errors=0`、`warnings=0`），全部带三段式教学解析：
 
 | 课程 | 题量 |
 | --- | ---: |
@@ -10,59 +10,46 @@
 | 电力工程 | 125 |
 | 电工材料基础 | 272 |
 
+## v2.4.2 重要修复：空教室恢复可用
+
+- 教务的 `roomschedulequery.jsdo` 只是筛选表单页，向它回发 POST 只会拿回同一张表单（诊断中 `tableCount=2`、`matchedHeaderRow=-1`、`class=broken_tab`）。
+- 现改为读取表单里的教学区、教学楼、教学周、星期，直接 POST **`roomschedule_week.jsdo`**（`room=-1`）获取整栋楼实时占用矩阵。
+- 新增嵌套 `tr[id=trNNN]` 占用表解析：提取每间教室名与内层 11/12 小节表，识别红点 `●` 占用标记，并合并为 6 个大节供界面筛选；旧平面表格解析继续兼容。
+- 「全部教学楼（分批）」自动跳过“请选择 / 全部”占位项。
+- 回归测试模拟真实“表单回显 + 独立周占用接口 + 11 小节红点表”，并新增检查 57 精确验证占用格映射。
+
 ## 立即使用
 
 | 平台 | 推荐方式 |
 | --- | --- |
 | iPhone / iPad | 用 Safari 打开 **[Serenty PWA](https://ll5262769-cmd.github.io/serenty-quiz/)**，等待离线缓存完成后点「分享 → 添加到主屏幕」 |
-| Windows 10 / 11 x64 | 从 **[最新发布页](https://github.com/ll5262769-cmd/serenty-quiz/releases/latest)** 下载 `Serenty_2.3.0_x64-setup.exe` 安装，或下载 `Serenty-Windows-Portable.exe` 免安装运行 |
-| Android 7.0+ | 从发布页下载 `Serenty-Android.apk`（versionCode 5 / versionName 2.3.0），传到手机后允许「安装未知应用」并安装；覆盖安装保留原有进度 |
-| 通用高校纯净版 | 下载 `Serenty_Generic_Clean.html`（本地文件名 `Serenty_通用高校纯净版.html`），零预设题库，可导入自己的课程包与 `.ics` 课表 |
-| 完整版单文件离线备用 | 下载 `Serenty_Offline_Quiz.html`（本地文件名 `Serenty_三合一专业课刷题.html`），双击即可在浏览器中使用 |
+| Windows 10 / 11 x64 | 从 **[最新发布页](https://github.com/ll5262769-cmd/serenty-quiz/releases/latest)** 下载 `Serenty_2.4.2_x64-setup.exe`，或 `Serenty-Windows-Portable.exe`；应用内支持检测新版与一键更新 |
+| Android 7.0+ | 下载 `Serenty-Android.apk`（固定正式签名，versionCode 8 / v2.4.2）。v2.4.x 可直接覆盖升级；v2.3.x debug 包请先整机备份 → 卸载 → 安装 → 恢复 |
+| 通用高校纯净版 | `Serenty_Generic_Clean.html`（本地名 `Serenty_通用高校纯净版.html`），零预设题库，可导入课程包与 `.ics` 课表 |
+| 完整版单文件离线备用 | `Serenty_Offline_Quiz.html`（本地名 `Serenty_三合一专业课刷题.html`） |
 
-> GitHub Release 会自动去除中文附件名的非 ASCII 字符，因此发布页使用纯英文名：`Serenty_iPhone_PWA_Offline.zip`、`Serenty_Offline_Quiz.html`、`Serenty_Generic_Clean.html`、`Serenty_Source_and_Cloud_Build.zip`、`Serenty_Installation_Guide.md`；本机交付包与源码目录保留中文名，内容完全相同。详细步骤见 **[三端安装与使用指南](README_三端打包与使用指南.md)**。
+> GitHub Release 自动将含中文的附件显示为纯英文名；Windows 安装包、便携版、APK、`update-manifest.json`、`SHA256SUMS.txt` 名称不变。
 
-## v2.3.0 更新亮点
+## v2.4 系列功能
 
-- **Twilight Veil 晨昏过渡**：日夜切换加入日落 / 日出纱幕动画，过渡期间动态背景持续运行不冻结；品牌锁标撕裂效果补齐 PAD 留白与指针清理。
-- **3D 哈理工主楼俯视投影修正**：航空俯视视角下屋顶与地面的高低、前后关系正确，校园门户文字与模型仍保持零重叠。
-- **持久学习工具条**：`#study-toolbar` 刷题模式切换采用同节点原位滑动，列表说明支持折叠展开，切题不再重建控件。
-- **三级掌握度与学习闭环**：新增三级掌握度色阶（答对 +1、答错 -2，可跨零）、赤铜火焰徽章、本轮待办轮次、撤回上一题与循环刷题提示。
-- **移动端工作台抽屉**：390px / 360px 竖屏新增左侧学习工作台抽屉、答题卡掌握度图例与返回键关闭；移除重复图钉按钮，全程零横向溢出。
-- **分级按住确认、打印预览与设置吸顶锚点**：危险操作按等级确认，新增打印预览，设置面板三段式吸顶导航。
-- **教务与诊断增强**：空教室表格解析更稳健，诊断摘要自动脱敏，往年试卷折叠展示。
-- **v2.2 精密光轨晶格延续**：示波点阵锁相开屏、4K 立体徽章、品牌相位撕裂、44px/36px 正交微栅背景、赤铜游标刻度滑块、一软两态（哈理工 / 通用高校）与跨课程搜索全部保留。
-- **离线优先**：题库、解析、课表编辑与刷题记录均在本地；教务在线直连功能需要联网访问校园教务系统，登录信息保存在本机安全存储中。
+- **三端自主更新**：Windows 安装版 NSIS 静默更新、便携版原位替换 `.old` 后重启、Android 校验签名证书 SHA-256 与安装包哈希后唤起系统安装器、PWA 平滑切换新 Service Worker；更新前自动保存 `serenty-full-backup-v1` 整机快照，可跳过单版本。
+- **安卓固定正式签名**：RSA 正式签名由 CI Secrets 注入并由 `apksigner verify` 核验；当前 versionCode 8 / versionName 2.4.2。
+- **公式出版级排版**：高电压绝缘技术 158 处公式语义化（`.frac` 堆叠分式、`.sqrt`、`.phasor`、`.vec`、`.math-block`）。
+- **双栏独立顺滑滚动**：题目列表与右侧答题卡独立滚动、不串动，点击题号保留侧栏位置。
+- **整机备份一键恢复**：涵盖自导课程、全科进度、教务缓存与考试日程；桌面端原子落盘与备份文件、Android `fd.sync()` 加固。
+- **复习工具**：错题本 Markdown / 打印附带解析、全科搜题范围与最近搜索、顽固错题 15 分钟冲刺卷、同日考完自动折叠、教务请求 0ms 取消。
+- **一软两态**：哈理工模式（3D 新主楼、教务在线）与通用高校模式（天球星仪、`.ics` 导入、离线课表）。
+- **离线优先**：刷题与本地课表不依赖网络；教务在线（课表 / 考试 / 空教室 / 评教）需联网并在本机安全保存登录态。
 
 ### Windows 路径说明
 
-标准安装包安装到纯英文的 `%LOCALAPPDATA%\Serenty`。便携版请放在纯英文、无空格的目录（如 `D:\Serenty\` 或默认下载目录）再双击；不要直接在含中文或特殊字符的目录中运行，以免 WebView2 在非 ASCII 启动路径下异常退出。
+标准安装包安装到纯英文的 `%LOCALAPPDATA%\Serenty`。便携版请放在纯英文、无空格的目录（如 `D:\Serenty\` 或默认下载目录）再双击；不要直接在含中文或特殊字符的目录中运行旧版，以免 WebView2 在异常启动路径下退出。
 
-## 仓库结构
+## 自动构建与验证
 
-```text
-.github/workflows/        三端云端编译 + GitHub Pages 发布
-src/                      前端源码（刷题核心、校园/教务、粒子与样式、界面）
-courses/                  三门课程 JSON 题库（v2.3.0 已逐题审计）
-shells/desktop-tauri/     Tauri 2 Windows 壳（系统主题、教务请求、原子落盘与本地安全存储）
-shells/android-webview/   Kotlin + WebView Android 壳（安全区、校园代理、触感反馈）
-dist/                     已构建的完整版/通用纯净版 HTML、PWA 静态包
-scripts/build.ps1         本地重建前端、双壳资源与压缩包
-scripts/verify_shells.ps1 PWA / 双壳桥接 / v2.3.0 / 归档完整性验证
-scripts/verify_cdp.ps1    0–47 项全量浏览器回归与截图
-```
+推送 `main` 或手动运行 `.github/workflows/build-three-platforms.yml`：生成 `Windows-Tauri-EXE`、`Android-Kotlin-APK`（固定签名 Release）、`Serenty-iPhone-PWA`。推送 `v*.*.*` 标签时，`publish-release` 作业自动生成 `update-manifest.json`、校验清单并创建/更新 GitHub Release。`deploy-iphone-pwa.yml` 在 `dist/pwa/**` 更新时自动部署 Pages。
 
-## 自动构建
-
-推送 `main` 或手动运行 `.github/workflows/build-three-platforms.yml`，GitHub Actions 会并行生成：
-
-1. `Windows-Tauri-EXE`：`Serenty-Windows-Portable.exe` 与 `Serenty_2.3.0_x64-setup.exe`。
-2. `Android-Kotlin-APK`：`Serenty-Android.apk`（versionCode 5 / versionName 2.3.0，debug 签名，可直接侧载）。
-3. `Serenty-iPhone-PWA`：PWA 离线静态包。
-
-`deploy-iphone-pwa.yml` 在 `dist/pwa/**` 变化或手动触发时，自动部署到 GitHub Pages。
-
-### 本地重建与验证（Windows PowerShell 5.1+）
+本地重建（Windows PowerShell 5.1+，默认只写本地 `dist\` 与壳层，不触碰 Google Drive）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1
@@ -70,20 +57,10 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify_shells.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\verify_cdp.ps1
 ```
 
-`build.ps1` 默认只写本地 `dist\` 与 Windows / Android 壳层资源，不触碰 Google Drive；确需镜像时显式传入 `-SyncDrive`。本地产物包括：
-
-- `dist\Serenty_三合一专业课刷题.html`（完整版，622 题，SHA-256 `3CCC3D399F31B2EC9633E8A11CBC37FDB7336B6804EECB972DB23B9A9E8EFFAD`）
-- `dist\Serenty_通用高校纯净版.html`（通用高校模式，零预设题库）
-- `dist\pwa\` 与 `dist\Serenty_iPhone_PWA离线包.zip`（缓存 `serenty-pwa-v2-0fad58d0`）
-- `dist\Serenty_三端源码与云端打包工程.zip`（不含 `.git`、旧产物或嵌套压缩包）
+- `verify_shells.ps1`：S1–S6 壳层 / 固定签名 / 更新器 / PWA / 归档完整性。
+- `verify_cdp.ps1`：0–57 全量浏览器回归，其中检查 32 验证实际调用 `roomschedule_week.jsdo`（`room=-1`），检查 57 验证 11 小节红点表到 6 大节的精确映射。
+- 产物：`dist\Serenty_三合一专业课刷题.html`、`dist\Serenty_通用高校纯净版.html`、`dist\pwa\`（含 `pwa-version.json`）、PWA 与源码 ZIP。
 
 ## 产物校验
 
-发布页附带 `SHA256SUMS.txt`。下载后可在 PowerShell 中核对：
-
-```powershell
-Get-FileHash .\Serenty_2.3.0_x64-setup.exe -Algorithm SHA256
-Get-Content .\SHA256SUMS.txt
-```
-
-Windows 与 Android 安装包未使用商业代码签名证书，首次安装时系统可能出现「未知发布者 / 未识别应用」提示。Android 包为 debug 签名；文件全部由本仓库的 GitHub Actions 从已提交源码构建，可对照发布页校验值确认。
+发布页附带 `SHA256SUMS.txt` 与 `update-manifest.json`，更新器会校验 SHA-256 / 签名证书指纹。Windows 与 Android 安装包未使用商业代码签名证书，系统首次安装可能提示未知发布者；Android 自 v2.4.0 起使用固定正式签名，后续版本可直接覆盖升级。

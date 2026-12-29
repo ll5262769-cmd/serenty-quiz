@@ -1,14 +1,15 @@
 ﻿$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$htmlPath = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz\dist\Serenty_三合一专业课刷题.html'
-$outDir = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz\shots'
+$projRoot = Split-Path -Parent $PSScriptRoot
+$htmlPath = Join-Path $projRoot 'dist\Serenty_三合一专业课刷题.html'
+$outDir = Join-Path $projRoot 'shots'
 $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 $port = 9247
 $userData = Join-Path $env:TEMP ("uq_cdp_" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force $userData, $outDir | Out-Null
 
-$url = 'file:///' + ($htmlPath -replace '\\', '/')
+$url = ([System.Uri]::new($htmlPath)).AbsoluteUri
 $proc = Start-Process -FilePath $chrome -ArgumentList @(
   '--headless=new', '--disable-gpu', "--remote-debugging-port=$port",
   "--user-data-dir=$userData", '--no-first-run', '--no-default-browser-check',
@@ -1139,24 +1140,40 @@ try {
         return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: 60 };
       }
       if (u.includes('roomschedulequery.jsdo')) {
-        if (mockState.roomDelayMs > 0 && req.method === 'POST') {
+        // Only the filter form lives here. Posting back to this URL returns the same form;
+        // the real occupancy table must be fetched from roomschedule_week.jsdo.
+        const html = `<html><body><form action="http://jwzx.hrbust.edu.cn/academic/teacher/teachresource/roomschedulequery.jsdo" method="post">
+          <table id="title"><tr><td>教室时间占用</td></tr></table>
+          <table class="broken_tab">
+            <tr><td>选择教学区</td><td><select name="aid"><option value="">请选择</option><option value="1" selected>西区</option><option value="2">南区</option><option value="3">荣成</option></select></td><td>选择教学楼</td><td><select name="buildingid"><option value="">请选择</option><option value="J" selected>新教学楼J</option><option value="H">新教学楼H</option></select></td></tr>
+            <tr><td>教室</td><td colspan="3"><select name="room"><option value="" selected>请选择</option><option value="-1">全部教室</option><option value="J407">J407</option></select></td></tr>
+            <tr><td>周次</td><td><select name="whichweek"><option value="17" selected>第17周</option><option value="18">第18周</option></select></td><td>星期</td><td><select name="week"><option value="5" selected>周五</option><option value="1">周一</option></select></td></tr>
+          </table>
+          <input type="submit" name="Submit2" value="确 定" /><input type="submit" name="Submit" value="确 定" />
+        </form></body></html>`;
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: 45 };
+      }
+      if (u.includes('roomschedule_week.jsdo')) {
+        if (req.method !== 'POST') {
+          return { ok: false, status: 405, finalUrl: u, contentType: 'text/plain', bodyBase64: b64('method not allowed'), elapsedMs: 10 };
+        }
+        if (mockState.roomDelayMs > 0) {
           await new Promise(r => setTimeout(r, mockState.roomDelayMs));
         }
-        const table = req.method === 'POST' ? `<table>
-          <tr><th>教室</th><th>1-2节</th><th>3-4节</th><th>5-6节</th><th>7-8节</th><th>9-10节</th><th>11-12节</th></tr>
-          <tr><td>西-新J407</td><td></td><td></td><td></td><td></td><td></td><td></td></tr>
-          <tr><td>西-新J409</td><td bgcolor="#ffcccc">电机学</td><td></td><td bgcolor="#ffcccc">电力工程</td><td></td><td></td><td></td></tr>
-        </table>` : '';
-        const html = `<html><body><form action="http://jwzx.hrbust.edu.cn/academic/teacher/teachresource/roomschedulequery.jsdo" method="post">
-          <input type="hidden" name="token" value="roomtok" />
-          <table>
-            <tr><td>选择教学区</td><td><select name="aid"><option value="1" selected>西区</option><option value="2">南区</option></select></td></tr>
-            <tr><td>选择教学楼</td><td><select name="buildingid"><option value="J" selected>新教学楼J</option><option value="H">新教学楼H</option></select></td></tr>
-            <tr><td>选择周次</td><td><select name="week"><option value="17" selected>第17周</option><option value="18">第18周</option></select></td></tr>
-            <tr><td>选择星期</td><td><select name="weekday"><option value="5" selected>周五</option><option value="1">周一</option></select></td></tr>
-          </table>
-        </form>${table}</body></html>`;
-        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: req.method === 'POST' ? mockState.roomDelayMs : 45 };
+        const f = Object.fromEntries((req.form || []).map(x => [x[0], x[1]]));
+        if (f.room !== '-1' || !f.aid || !f.buildingid || !f.whichweek || !f.week) {
+          return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64('<html><body>参数不完整</body></html>'), elapsedMs: 30 };
+        }
+        const head = Array.from({ length: 11 }, (_, i) => `<td>第${i + 1}节</td>`).join('');
+        const freeRow = '<td>&nbsp;</td>'.repeat(11);
+        const busy409 = [0, 4].map(i => i === 0 ? '<td><font color="red">●</font></td>' : '<td><font color="red">●</font></td>');
+        const cells409 = Array.from({ length: 11 }, (_, i) => busy409[i] || '<td>&nbsp;</td>').join('');
+        const outer = (id, name, inner) => `<tr id="tr${id}"><td>${name}</td><td>60</td><td>60</td><td>60</td><td>桌椅</td><td>普通</td><td><table>${inner}</table></td></tr>`;
+        const html = `<html><body><div>第${f.whichweek}周 星期${f.week} 教室时间占用</div><table id="roomScheduleTable">
+          ${outer('407', '西-新J407', `<tr>${head}</tr><tr>${freeRow}</tr>`)}
+          ${outer('409', '西-新J409', `<tr>${head}</tr><tr>${cells409}</tr>`)}
+        </table></body></html>`;
+        return { ok: true, status: 200, finalUrl: u, contentType: 'text/html;charset=UTF-8', bodyBase64: b64(html), elapsedMs: mockState.roomDelayMs || 60 };
       }
       if (u.includes('resultlist.jsdo')) {
         const courses = [
@@ -1285,11 +1302,15 @@ try {
   const hasRaw = !!document.querySelector('#campus-view .room-raw-table');
   const progClosed = !document.getElementById('campus-progress-modal').classList.contains('open');
   const pillGone = getComputedStyle(document.getElementById('campus-bg-pill')).display === 'none';
+  const log = window.__CAMPUS_MOCK_STATE__.reqLog || [];
+  const weekReqs = log.filter(x => String(x.url || '').includes('roomschedule_week.jsdo') && x.method === 'POST');
+  const usedWeek = weekReqs.some(x => (x.form || []).some(p => p[0] === 'room' && p[1] === '-1')) && weekReqs.some(x => (x.form || []).some(p => p[0] === 'whichweek' && p[1] === '17'));
+  const usedLegacyPost = log.some(x => String(x.url || '').includes('roomschedulequery.jsdo') && x.method === 'POST');
   window.__CAMPUS_MOCK_STATE__.roomDelayMs = 0;
-  return JSON.stringify({ progModalOpen, pillVisible, roomCards, freeFirst: freeFirst.includes('J407'), hasRaw, progClosed, pillGone });
+  return JSON.stringify({ progModalOpen, pillVisible, roomCards, freeFirst: freeFirst.includes('J407'), hasRaw, progClosed, pillGone, usedWeek, usedLegacyPost });
 })()
 '@ | ConvertFrom-Json
-  Check '32. Delayed room query pops progress modal, minimizes cleanly, returns live data' ($c32.progModalOpen -and $c32.pillVisible -and $c32.roomCards -eq 2 -and $c32.freeFirst -and $c32.hasRaw -and $c32.progClosed -and $c32.pillGone) ($c32 | ConvertTo-Json -Compress)
+  Check '32. Delayed room query uses roomschedule_week (room=-1), progress modal minimizes cleanly, returns live data' ($c32.progModalOpen -and $c32.pillVisible -and $c32.roomCards -eq 2 -and $c32.freeFirst -and $c32.hasRaw -and $c32.progClosed -and $c32.pillGone -and $c32.usedWeek -and (-not $c32.usedLegacyPost)) ($c32 | ConvertTo-Json -Compress)
 
   # Capture dark mode progress popup screenshot on rooms tab
   $c32Dark = Eval-Js @'
@@ -2502,6 +2523,35 @@ try {
 '@ | ConvertFrom-Json
   Snap '49_dual_pane_independent_scroll.png'
   Check '56. Dual-pane independent scroll (wheel on .wb-sheet-grid scrolls #pc-workbench, zero leak to #main-col, jump-idx keeps sidebar scrollTop)' ($c56AfterWb.wbSt -gt 120 -and $c56AfterWb.docSt -eq 0 -and $c56AfterMain.docAfterMain -gt 200 -and $c56AfterMain.wbBeforeClick -eq $c56AfterWb.wbSt -and $c56AfterMain.wbAfterClick -gt 120 -and $c56AfterMain.errCnt -eq 0) (($c56AfterWb | ConvertTo-Json -Compress) + ' ' + ($c56AfterMain | ConvertTo-Json -Compress))
+
+  # 57. Real HRBUST room schedule shape: filter form at roomschedulequery.jsdo yields 0 rooms;
+  # roomschedule_week.jsdo nested tr[id=trNNN] + 11 small periods + red-dot occupancy parses to 6 big slots.
+  $c57 = Eval-Js @'
+(function(){
+  const parse = window.UQ.campus.parseRoomOccupancyDoc;
+  const formOnly = `<html><body><table id="title"><tr><td>教室时间占用</td></tr></table><table class="broken_tab"><tr><td>选择教学区</td><td><select name="aid"><option>西区</option></select></td><td>选择教学楼</td><td><select name="buildingid"><option>国际</option></select></td></tr><tr><td>教室</td><td><select name="room"><option>请选择</option></select></td><td></td><td></td></tr><tr><td>周次</td><td><select name="whichweek"><option>17</option></select></td><td>星期</td><td><select name="week"><option>5</option></select></td></tr></table></body></html>`;
+  const formRes = parse(new DOMParser().parseFromString(formOnly, 'text/html'), formOnly);
+  const head = Array.from({ length: 11 }, (_, i) => `<td>第${i + 1}节</td>`).join('');
+  const row = (id, name, busy) => `<tr id="tr${id}"><td>${name}</td><td>60</td><td>60</td><td>60</td><td>桌椅</td><td>普通</td><td><table><tr>${head}</tr><tr>${Array.from({ length: 11 }, (_, i) => busy.includes(i) ? '<td><font color="red">●</font></td>' : '<td>&nbsp;</td>').join('')}</tr></table></td></tr>`;
+  const scheduleHtml = `<html><body><div>第17周 星期五</div><table id="roomScheduleTable">${row('101', '西-新J101', [])}${row('203', '西-新J203', [0, 4])}${row('305', '西-新J305', [10])}</table></body></html>`;
+  const res = parse(new DOMParser().parseFromString(scheduleHtml, 'text/html'), scheduleHtml);
+  const a = res.rooms[0] || { slots: [] }, b = res.rooms[1] || { slots: [] }, c = res.rooms[2] || { slots: [] };
+  const busyIdx = arr => arr.map((s, i) => s.free ? -1 : i).filter(i => i >= 0);
+  return JSON.stringify({
+    formRooms: formRes.rooms.length,
+    roomCount: res.rooms.length,
+    layout: res.diagMeta.layout,
+    names: res.rooms.map(r => r.name),
+    slotCounts: res.rooms.map(r => r.slots.length),
+    aFree: a.allFree && a.slots.every(s => s.free),
+    bBusy: busyIdx(b.slots),
+    cBusy: busyIdx(c.slots),
+    bAllFree: b.allFree,
+    cAllFree: c.allFree
+  });
+})()
+'@ | ConvertFrom-Json
+  Check '57. HRBUST nested room-week matrix: form-only=0, 11 periods collapse to 6 big slots, red-dot occupancy exact' ($c57.formRooms -eq 0 -and $c57.roomCount -eq 3 -and $c57.layout -eq 'room-week-nested' -and (($c57.slotCounts -join ',') -eq '6,6,6') -and $c57.aFree -and (($c57.bBusy -join ',') -eq '0,2') -and (($c57.cBusy -join ',') -eq '5') -and (-not $c57.bAllFree) -and (-not $c57.cAllFree)) ($c57 | ConvertTo-Json -Compress)
 
   Write-Host ("`n=== SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

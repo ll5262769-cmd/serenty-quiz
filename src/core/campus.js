@@ -3,6 +3,7 @@
   const UQ = (global.UQ = global.UQ || {});
 
   const BASE_URL = 'http://jwzx.hrbust.edu.cn/academic/';
+  const ROOM_WEEK_URL = BASE_URL + 'teacher/teachresource/roomschedule_week.jsdo';
   const DEFAULT_EXAMS_URL = BASE_URL + 'manager/examstu/studentQueryAllExam.do?sortColumnVLID=s.examRoom.exam.endTime&pagingPageVLID=1&sortDirectionVLID=-1&pagingNumberPerVLID=100';
   const DEFAULT_CURRICULUM_URL = BASE_URL + 'student/currcourse/currcourse.jsdo';
   const DEFAULT_TIMETABLE_URL = BASE_URL + 'manager/coursearrange/showTimetable.do';
@@ -841,7 +842,85 @@
     return grid;
   }
 
-  function parseRoomOccupancyDoc(doc) {
+  function decodeScheduleHtmlText(html) {
+    let s = String(html || '')
+      .replace(/<br\s*\/?>/gi, ' ')
+      .replace(/<[^>]*>/g, ' ');
+    s = s.replace(/&(#x[0-9a-f]+|#\d+|nbsp|amp|lt|gt|quot|apos);/gi, (m, ent) => {
+      const k = String(ent).toLowerCase();
+      if (k === 'nbsp') return ' ';
+      if (k === 'amp') return '&';
+      if (k === 'lt') return '<';
+      if (k === 'gt') return '>';
+      if (k === 'quot') return '"';
+      if (k === 'apos') return "'";
+      const code = k.startsWith('#x') ? parseInt(k.slice(2), 16) : parseInt(k.slice(1), 10);
+      return Number.isFinite(code) ? String.fromCodePoint(code) : m;
+    });
+    return cleanText(s);
+  }
+
+  function parseRoomWeekScheduleHtml(html) {
+    const source = String(html || '');
+    const rooms = [];
+    let rowsSeen = 0;
+    const rowRe = /<tr\b[^>]*\bid\s*=\s*["']?tr(\d+)["']?[^>]*>([\s\S]*?)(?=<tr\b[^>]*\bid\s*=\s*["']?tr\d+|<\/table>\s*<\/body>|$)/gi;
+    let m;
+    while ((m = rowRe.exec(source)) !== null) {
+      const seg = m[2] || '';
+      const firstNested = seg.search(/<table\b/i);
+      if (firstNested < 0) continue;
+      rowsSeen++;
+      const preHead = seg.slice(0, firstNested);
+      const info = [];
+      const infoRe = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+      let im;
+      while ((im = infoRe.exec(preHead)) !== null) info.push(decodeScheduleHtmlText(im[1]));
+      const rName = (info[0] || '').trim();
+      if (!rName) continue;
+
+      const nested = seg.slice(firstNested);
+      const rawCells = [];
+      const cellRe = /<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi;
+      let cm;
+      while ((cm = cellRe.exec(nested)) !== null) rawCells.push(cm[1]);
+      const slotCells = [];
+      for (let i = 0; i < rawCells.length; i++) {
+        const raw = rawCells[i];
+        const text = decodeScheduleHtmlText(raw);
+        const hasBusyMark = /[●•◉🔴]/.test(text);
+        if (!hasBusyMark && (/第\s*\d+\s*节/.test(text) || /^\s*\d+\s*[-~—]\s*\d+\s*节/.test(text) || /座位数|排课|考试|桌椅|教室名|星期|节次/.test(text))) continue;
+        const busy = hasBusyMark || (/occupied|busy/i.test(raw)) || (!!text && !/^(空|空闲|无|○|〇|◯|-|—)$/.test(text));
+        slotCells.push({ busy, text });
+      }
+      if (slotCells.length === 0) continue;
+
+      let perBigSlot;
+      if (slotCells.length <= 6) {
+        perBigSlot = slotCells.map(c => c.busy);
+      } else {
+        perBigSlot = [];
+        for (let k = 0; k < 6; k++) {
+          const idxs = [k * 2, k * 2 + 1].filter(idx => idx < slotCells.length);
+          perBigSlot.push(idxs.some(idx => slotCells[idx].busy));
+        }
+      }
+      const slots = [];
+      for (let k = 0; k < perBigSlot.length && k < 6; k++) {
+        const free = !perBigSlot[k];
+        slots.push({
+          periodIdx: k,
+          period: (PERIOD_SLOTS[k] && PERIOD_SLOTS[k].label) || `第${k + 1}大节`,
+          free,
+          detail: free ? '空闲' : '占用'
+        });
+      }
+      if (slots.length > 0) rooms.push({ name: rName, slots, allFree: slots.every(s => s.free) });
+    }
+    return { rooms, rowsSeen };
+  }
+
+  function parseRoomOccupancyDoc(doc, sourceHtml) {
     const tables = Array.from(doc.querySelectorAll('table'));
     const tableSummaries = [];
     let bestTable = null;
@@ -856,6 +935,26 @@
     const periodRowRe = /1-2|3-4|5-6|7-8|9-10|11-12|01-02|第一大节|第二大节|第三大节|第1节|第2节|第1大节|上午|下午|晚上/;
     const weekdayHeaderRe = /周一|周二|周三|周四|周五|周六|周日|星期一|星期二|星期三|星期四|星期五|星期六|星期日/;
     const cnWeekShort = ['一', '二', '三', '四', '五', '六', '日'];
+
+    // roomschedule_week.jsdo returns one outer <tr id="trNNN"> per room with a nested
+    // period table (11~12 small periods, occupied cells marked ●). Parse that layout
+    // before the older flat-table heuristics and collapse small periods into 6 big slots.
+    const weekLayout = parseRoomWeekScheduleHtml(sourceHtml || '');
+    if (weekLayout.rooms.length > 0) {
+      return {
+        rooms: weekLayout.rooms,
+        rawTableHtml: sanitizeRawTableHtml(tables.find(t => /schedule|room/i.test((t.id || '') + ' ' + (t.className || ''))) || tables[0] || null),
+        diagMeta: {
+          tableCount: tables.length,
+          matchedHeaderRow: -1,
+          headers: [],
+          firstRowSample: [],
+          layout: 'room-week-nested',
+          rowsSeen: weekLayout.rowsSeen,
+          roomCount: weekLayout.rooms.length
+        }
+      };
+    }
 
     for (let i = 0; i < tables.length; i++) {
       const t = tables[i];
@@ -1145,6 +1244,64 @@
   }
 
   async function queryRoomsLive(formMeta, selectedValues, opts) {
+    const pickSelected = (role, nameRe, fallback) => {
+      let sel = (formMeta.selects || []).find(s => s.role === role) || (formMeta.selects || []).find(s => nameRe.test(s.name || ''));
+      if (!sel) return fallback || '';
+      const raw = (selectedValues && selectedValues[sel.name] !== undefined) ? selectedValues[sel.name] : sel.value;
+      const clean = sanitizeRoomParamValue(sel, raw);
+      return clean === '' ? (fallback || '') : clean;
+    };
+    const aid = pickSelected('area', /^(aid|area|campus|campusid)$/i, '');
+    const buildingId = pickSelected('building', /^(buildingid|buildid|bid)$/i, '');
+    const whichWeek = pickSelected('week', /^(whichweek|weekno|weeknum)$/i, '');
+    const weekday = pickSelected('weekday', /^(week|weekday|day|dayofweek)$/i, '');
+    const weekParams = [
+      ['aid', aid],
+      ['buildingid', buildingId],
+      ['room', '-1'],
+      ['whichweek', whichWeek],
+      ['week', weekday]
+    ];
+    let directError = null;
+
+    // The page at roomschedulequery.jsdo is only the filter form; submitting it to
+    // itself just returns the same form. The real occupancy endpoint is
+    // roomschedule_week.jsdo with room=-1, which returns the whole building's matrix.
+    if (aid && buildingId && whichWeek && weekday) {
+      try {
+        const directReq = {
+          method: 'POST',
+          url: withCacheBuster(ROOM_WEEK_URL),
+          form: weekParams,
+          formCharset: formMeta.charset || 'gbk',
+          referer: formMeta.sourceUrl,
+          noCache: true
+        };
+        if (opts && opts.reqId) directReq.reqId = opts.reqId;
+        const directRes = await requestHtml(directReq);
+        if (directRes.loginRequired) return { ok: false, loginRequired: true };
+        const directParsed = parseRoomOccupancyDoc(directRes.doc, directRes.html);
+        if (directParsed.rooms.length > 0) {
+          const directMeta = extractFormMeta(directRes);
+          return {
+            ok: true,
+            status: directRes.status,
+            byteLen: (directRes.html || '').length,
+            charset: directRes.charset || '',
+            finalUrl: directRes.finalUrl || ROOM_WEEK_URL,
+            fetchedAt: Date.now(),
+            elapsedMs: directRes.elapsedMs,
+            rooms: directParsed.rooms,
+            rawTableHtml: directParsed.rawTableHtml,
+            diagMeta: Object.assign({ requestMode: 'week', formFields: weekParams.map(p => p[0]) }, directParsed.diagMeta),
+            formMeta: directMeta.selects.length > 0 ? directMeta : formMeta
+          };
+        }
+      } catch (e) {
+        directError = e;
+      }
+    }
+
     const pairs = (formMeta.hidden || []).slice();
     (formMeta.extraInputs || []).forEach(p => {
       if (p && p[0]) pairs.push([p[0], p[1]]);
@@ -1234,7 +1391,7 @@
       elapsedMs: res.elapsedMs,
       rooms: parsed.rooms,
       rawTableHtml: parsed.rawTableHtml,
-      diagMeta: parsed.diagMeta,
+      diagMeta: Object.assign({ requestMode: 'legacy' }, parsed.diagMeta),
       formMeta: nextMeta.selects.length > 0 ? nextMeta : formMeta
     };
   }
@@ -1245,7 +1402,9 @@
     if (!bSel) return await queryRoomsLive(formMeta, selectedValues, o);
     const buildings = (bSel.options || []).filter(opt => {
       const clean = sanitizeRoomParamValue(bSel, opt.value);
-      return clean !== '' && !/全部|所有/.test(String(opt.label || ''));
+      const label = String(opt.label || '').trim();
+      if (!clean || clean === '__ALL__' || clean === '-1' || clean === '0') return false;
+      return !/请选择|全部|所有|^--/.test(label);
     });
     if (buildings.length === 0) return await queryRoomsLive(formMeta, selectedValues, o);
 

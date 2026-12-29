@@ -14,7 +14,7 @@
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '2.4.1'),
+    currentVersion: String(global.__APP_VERSION__ || '2.4.2'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
@@ -135,7 +135,7 @@
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '2.4.1'),
+      appVersion: String(global.__APP_VERSION__ || '2.4.2'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
@@ -188,7 +188,7 @@
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '2.4.1');
+    state.currentVersion = String(global.__APP_VERSION__ || '2.4.2');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {

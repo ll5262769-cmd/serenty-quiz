@@ -11,7 +11,7 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
+$projRoot = Split-Path -Parent $PSScriptRoot
 $css = [System.IO.File]::ReadAllText((Join-Path $projRoot 'src\styles\app.css'), $utf8NoBom)
 
 $courseIds = @('hvi-2026', 'ps-2026', 'em-2026')
@@ -400,7 +400,7 @@ $css
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.4.1';
+window.__APP_VERSION__ = '2.4.2';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
 $pwaHashJs
@@ -548,10 +548,10 @@ $manifestJson = @'
 
 $pwaVerJson = @"
 {
-  "version": "2.4.1",
+  "version": "2.4.2",
   "buildHash": "$hashHex",
   "publishedAt": "$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))",
-  "notes": "修复顶栏更新按钮空白框与题区/答题卡双栏滚动冲突 + 高电压公式精排 + 整机备份恢复与跨科搜题"
+  "notes": "v2.4.2 修复空教室实时查询：roomschedule_week 真实占用接口 + 嵌套占用矩阵解析 + 三端一键更新"
 }
 "@
 [System.IO.File]::WriteAllText((Join-Path $pwaDir 'pwa-version.json'), $pwaVerJson, $utf8NoBom)
@@ -650,6 +650,8 @@ New-PosixZip $pwaDir $pwaZipLocal $null
 $srcZipLocal = Join-Path $distDir 'Serenty_三端源码与云端打包工程.zip'
 New-PosixZip $projRoot $srcZipLocal {
   param($rel)
+  if ($rel -match '^\.git/') { return $true }
+  if ($rel -match '^dist/release/') { return $true }
   if ($rel -match '^shots/') { return $true }
   if ($rel -match '^dist/[^/]+\.html$') { return $true }
   if ($rel -match '^dist/[^/]+\.zip$') { return $true }

@@ -1,6 +1,6 @@
 {
-  "version": "2.4.1",
-  "buildHash": "52de3625",
-  "publishedAt": "2026-12-28T07:07:58Z",
-  "notes": "修复顶栏更新按钮空白框与题区/答题卡双栏滚动冲突 + 高电压公式精排 + 整机备份恢复与跨科搜题"
+  "version": "2.4.2",
+  "buildHash": "1bf1b17e",
+  "publishedAt": "2026-12-29T14:32:46Z",
+  "notes": "v2.4.2 修复空教室实时查询：roomschedule_week 真实占用接口 + 嵌套占用矩阵解析 + 三端一键更新"
 }
