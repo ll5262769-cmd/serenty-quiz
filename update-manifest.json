@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "version": "2.4.5",
+  "tag": "v2.4.5",
+  "publishedAt": "2026-12-30T01:46:39Z",
+  "releaseUrl": "https://github.com/ll5262769-cmd/serenty-quiz/releases/tag/v2.4.5",
+  "notes": "# Serenty v2.4.5 · 更新中心直连修复：jsDelivr 高速通道可用（.exe.bin）\n\n## 本次修复\n- **修复 v2.4.4 的一个直连下载问题**：jsDelivr 屏蔽 `.exe` 扩展名（返回 403 Forbidden）。现在 CDN 镜像标签里把安装版、便携版以 `<原名>.exe.bin` 存放同一份字节，更新器对 jsDelivr 源自动追加 `.bin` 后缀；下载落地文件名仍由本地更新器决定（便携版 `.new.tmp` 原子替换、安装版进入临时目录后以安装向导运行），并严格按发布清单里的 SHA-256 校验。APK 不加后缀、直接下载。\n- **普通网络直连实测**（不走任何代理）：`gcore.jsdelivr.net` 下载 3.88MB 安装包约 4.2 秒（约 900 KB/s），`testingcf.jsdelivr.net` 约 4.8 秒；APK 约 540 KB/s。同一安装包的 SHA-256 与 Release 清单完全一致。\n- **保留 v2.4.4 全部改进**：GitHub Release 与 GitHub Pages 清单并发竞速（谁先返回有效清单用谁）；下载按「jsDelivr CDN → GitHub Release → GitHub Pages 镜像」顺序尝试并自动切换；总超时 900 秒、30 秒单次读取超时（卡死即切换下一源）；错误信息附带底层原因链；Windows 系统代理 / 环境变量代理支持。\n- **版本**：Windows v2.4.5，Android versionName 2.4.5 / versionCode 11，PWA 缓存 `serenty-pwa-v2-fa7a1c77`。\n- **回归测试**：`verify_shells.ps1` S4/S5 校验 Windows 的 CDN 地址以 `.exe.bin` 结尾、Android APK 保持 `.apk`，并覆盖并发竞速与多级回退；S6 静态校验 `.bin` 映射与资源标签步骤。\n\n## 升级说明\n- v2.4.4 的 Windows 客户端检查更新已经走并发竞速，但 jsDelivr 的 exe 下载会 403，仍会回退到较慢的 GitHub/Pages；请手动安装一次 v2.4.5（同一固定正式签名链，覆盖安装不丢数据）。\n- v2.4.0–v2.4.3 的旧客户端同样请手动安装一次 v2.4.5；之后普通网络下检查更新由 Pages 清单兜底（约 1 秒内），下载优先 jsDelivr 高速通道，GitHub Release 与 Pages 版本化镜像继续作为备用回退。",
+  "windows": {
+    "nsis": {
+      "fileName": "Serenty_2.4.5_x64-setup.exe",
+      "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v2.4.5/Serenty_2.4.5_x64-setup.exe",
+      "sha256": "6FB87F5090B28E9A35CA6164572ED62807554E6E37995560A66419B9F4529F3C",
+      "size": 3879582
+    },
+    "portable": {
+      "fileName": "Serenty-Windows-Portable.exe",
+      "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v2.4.5/Serenty-Windows-Portable.exe",
+      "sha256": "CAC5A11DED778F2BBF72B9B6C3E5465125245E01E169B60526CE612ABABF039F",
+      "size": 12994560
+    }
+  },
+  "android": {
+    "fileName": "Serenty-Android.apk",
+    "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v2.4.5/Serenty-Android.apk",
+    "sha256": "C7E6FB4CC76CB2D299C5BAB7C3112195D50296C6D8B97E8B9E42CDB251F6FE60",
+    "size": 4219599,
+    "versionCode": 11,
+    "certSha256": "8B0B3D5640AFD441BCC0A96187507765E5B30C59F98FAF23D23E4FC883BB25C8"
+  },
+  "pwa": {
+    "version": "2.4.5",
+    "buildHash": "fa7a1c77",
+    "url": "https://ll5262769-cmd.github.io/serenty-quiz/"
+  },
+  "mirrors": [
+    {
+      "name": "jsdelivr-gcore",
+      "provider": "jsdelivr",
+      "tag": "assets-v2.4.5",
+      "baseUrl": "https://gcore.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v2.4.5/"
+    },
+    {
+      "name": "jsdelivr-testingcf",
+      "provider": "jsdelivr",
+      "tag": "assets-v2.4.5",
+      "baseUrl": "https://testingcf.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v2.4.5/"
+    }
+  ]
+}
