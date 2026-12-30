@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "version": "3.0.0",
+  "tag": "v3.0.0",
+  "publishedAt": "2026-12-30T04:55:55Z",
+  "releaseUrl": "https://github.com/ll5262769-cmd/serenty-quiz/releases/tag/v3.0.0",
+  "notes": "# Serenty v3.0.0 · 五板块极简学术工作台（双端平权升级）\n\n## 本次主要更新\n- **五大平权板块重构**：升级为「`今日` · `日程` · `刷题` · `成绩` · `教务`」五大平权板块。桌面端采用 `208px` 通透可折叠左侧导航轨 + 课程色点直达，切入刷题自动收起左轨保留「题卡 + 右侧答题卡」双栏舒展空间；移动端收口至左上滑出抽屉；完整保留原精密光轨测绘晶格背景。\n- **极简三层「今日」总览 & `≤45m` 顶栏微胶囊**：4 格平权细线速览、最多 3 条左 `2px` 暖赤铜竖线提要（空态自动隐去）、默认折叠已上课时间轴与近期待办轻输入；非首页距下节课 `≤45m` 时在顶栏浮现第 2 级轻提醒微胶囊（`≤15m` 轻柔脉动），平时彻底隐身。\n- **刷题双段微切复制胶囊（未配 Key 零干扰）**：全 6 大题型升级为紧凑双段复制胶囊，支持一键切换 **「带提问引导」（自动附带 `【我的误选】`）** ⇄ **「仅题目与选项」（纯净剥离提示词 / 答案 / 解析）**，零报错零弹窗一键秒复制并记忆偏好。\n- **日程增强与实时自习推荐**：支持单周/单日临时调课覆盖（`add` / `replace` / `cancel`）、4 字段 DDL + 离线微信群通知正则解析、周表顶行近期截止条，以及冷启动零打扰的逐级扫楼零缓存「现在去哪自习」推荐。\n- **方案 B 跨天巩固队列 & 专注独立收口**：错题本维持方案 B（重测攻克熄灭火苗并归入已攻克），攻克后按 `1→3→7→15天→毕业` 轻巩固（首次直接答对永不入队，答错立刻归零重回错题本）；`◎ 专注 · 3D新主楼 / 轨道星仪` 独立收口并完整保留全部 3D 与番茄钟交互。\n- **Windows + Android 双端发版（移除苹果端 PWA）**：彻底清理旧 iPhone PWA 产物与分支；完整承接 `v2.4.5` 双源并发竞速 + jsDelivr `.exe.bin` 高速下载 + GitHub Pages 镜像回退；Android 维持同一 RSA-4096 固定正式签名（`versionName 3.0.0` / `versionCode 12`）。\n\n## 升级说明\n- 已安装 `v2.4.5` 的 Windows / Android 客户端可直接打开「设置 → 软件更新」检测并一键升级（jsDelivr 高速通道 + GitHub / Pages 自动回退，SHA-256 严格校验，更新前自动保存整机备份）。\n- 更早版本（`v2.4.0`–`v2.4.4`）请手动下载安装一次 `v3.0.0`；同一固定正式签名链支持直接覆盖升级，原有进度、错题、课表与备份均完整保留。",
+  "windows": {
+    "nsis": {
+      "fileName": "Serenty_3.0.0_x64-setup.exe",
+      "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.0.0/Serenty_3.0.0_x64-setup.exe",
+      "sha256": "E16C4A401DCB885523AB1696B1BC5F841DD4D4E178AD8AF84106F68B6CC52781",
+      "size": 3898642
+    },
+    "portable": {
+      "fileName": "Serenty-Windows-Portable.exe",
+      "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.0.0/Serenty-Windows-Portable.exe",
+      "sha256": "36CC83352FA37D37FB8AFFD8CC158145396B413FF4828E9CC203E60415A17A9D",
+      "size": 13014528
+    }
+  },
+  "android": {
+    "fileName": "Serenty-Android.apk",
+    "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.0.0/Serenty-Android.apk",
+    "sha256": "840264F434B5F186F8176B859D8A615B6EA5BF2AC8B6EEDF21EC25DCE0FEA5FE",
+    "size": 4244303,
+    "versionCode": 12,
+    "certSha256": "8B0B3D5640AFD441BCC0A96187507765E5B30C59F98FAF23D23E4FC883BB25C8"
+  },
+  "mirrors": [
+    {
+      "name": "jsdelivr-gcore",
+      "provider": "jsdelivr",
+      "tag": "assets-v3.0.0",
+      "baseUrl": "https://gcore.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.0.0/"
+    },
+    {
+      "name": "jsdelivr-testingcf",
+      "provider": "jsdelivr",
+      "tag": "assets-v3.0.0",
+      "baseUrl": "https://testingcf.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.0.0/"
+    }
+  ]
+}
