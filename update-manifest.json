@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "version": "3.2.0",
+  "tag": "v3.2.0",
+  "publishedAt": "2026-12-30T07:41:49Z",
+  "releaseUrl": "https://github.com/ll5262769-cmd/serenty-quiz/releases/tag/v3.2.0",
+  "notes": "# Serenty v3.2.0 · 成绩档案、零门槛建库、考场抢分与可选 AI 底座\n\n## 本次主要更新（汇总 v3.1.0 + v3.2.0）\n\n- **可选可切换 AI 底座（BYOK · 未配 Key 100% 零干扰）**：\n  - 预设 DeepSeek / 通义百炼 / Kimi / 自定义 OpenAI 兼容端点，随用随切；\n  - Windows Rust（DPAPI 加密独立 `ai_vault.bin`，本机回环放行 Ollama）与 Android Kotlin（KeyStore 加密 `serenty_ai_vault`，死守 HTTPS 安全基线）双端原生零 CORS 代理；\n  - **未配 Key 时 100% 保持原双模秒复制零报错**，API Key 独立隔离，**永不写入整机备份 JSON**，输入框全量屏蔽打字拖影。\n- **AI 错题私教与变式题收录**：\n  - 配好 Key 后题目卡片操作栏无损升级为 `[✦ AI 私教 | 复制 | ⇄]`，保留双模复制快捷入口；\n  - 内联流式三步私教（① 苏格拉底点拨 → ② 原理拆解 → ③ 当场出 1 道同考点变式题实测并可收录至 `course_variants`）+ 自由追问；导出纯净分享包默认剥离个人 AI 变式题。\n- **共用 AI 底座效率能力**：\n  - 书架「分段向导」新增 `AI 自动切片成库`（含失败自动重试与进度取消）；\n  - 群通知粘贴新增 `AI 拆解多条`，须用户确认勾选后才写入待办；\n  - `今日` 页提供按需点击的 `✦ 简报`（不冷启动扣额度）。\n- **成绩档案与多口径 GPA 沙盘（v3.1.0）**：\n  - 哈理工原生抓取永久归档（新出分标记）+ 通用高校网页表格粘贴与手动录入；\n  - 支持哈理工 5.0 / 标准 4.0 / 北大 4.0、五级/二级制与重修最高有效分去重、每学期趋势折线图、What-If 重修提分与目标均分对比横条、一键隐私模糊并联动「今日」第 4 格。\n- **零 Key 题库快建 & Patch Overlay 单题微调（v3.1.0）**：\n  - 支持有格式文本离线 0.5 秒成库、`.docx / .txt / .md` 免 Key 分段容错粘贴向导；\n  - 单题可视化编辑勘误（不修改只读原包，可一键恢复）与剥离个人记录的纯净分享包导出。\n- **考场抢分三件套（v3.1.0）**：\n  - 非考纲专题一键免刷过滤与恢复、主观/计算大题踩分点勾选自评（80% 智能建议）、`A4 一页纸救命速查单` 双/三栏打印排版。\n\n## 升级说明\n\n- 已安装 `v3.0.0` 或 `v2.4.5` 的 Windows / Android 客户端可直接打开「设置 → 软件更新」检测并一键升级（jsDelivr `.exe.bin` 高速通道 + GitHub Pages 镜像自动回退，更新前自动保存整机快照并校验 SHA-256）。\n- Android 维持同一 RSA-4096 固定正式签名（`versionName 3.2.0` / `versionCode 14`），`v2.4.x` / `v3.0.x` 可直接覆盖升级，原有进度、错题、课表、成绩与补丁均完整保留。",
+  "windows": {
+    "nsis": {
+      "fileName": "Serenty_3.2.0_x64-setup.exe",
+      "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.2.0/Serenty_3.2.0_x64-setup.exe",
+      "sha256": "CEDD2473233F626F3B9389CB6599520DE7AFAF22668062C03ACCC8B8252C31CF",
+      "size": 3966774
+    },
+    "portable": {
+      "fileName": "Serenty-Windows-Portable.exe",
+      "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.2.0/Serenty-Windows-Portable.exe",
+      "sha256": "268D61E0C6E02FA3C58308973FDD700E8469EE5DFEB3F1C31C87E111878FA027",
+      "size": 13193216
+    }
+  },
+  "android": {
+    "fileName": "Serenty-Android.apk",
+    "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.2.0/Serenty-Android.apk",
+    "sha256": "02293634516743BD0FE7ADDA9F1ACBFC7FB0D2FB6D378513BD0D7CC12E3D3163",
+    "size": 4303443,
+    "versionCode": 14,
+    "certSha256": "8B0B3D5640AFD441BCC0A96187507765E5B30C59F98FAF23D23E4FC883BB25C8"
+  },
+  "mirrors": [
+    {
+      "name": "jsdelivr-gcore",
+      "provider": "jsdelivr",
+      "tag": "assets-v3.2.0",
+      "baseUrl": "https://gcore.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.2.0/"
+    },
+    {
+      "name": "jsdelivr-testingcf",
+      "provider": "jsdelivr",
+      "tag": "assets-v3.2.0",
+      "baseUrl": "https://testingcf.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.2.0/"
+    }
+  ]
+}
