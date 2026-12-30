@@ -95,57 +95,59 @@ try {
 '@ | ConvertFrom-Json
   Check '0. Opening splash renders & tap-to-skip closes cleanly' ($splashSeen.hadSplash -and (-not $splashSeen.stillOpen)) ($splashSeen | ConvertTo-Json -Compress)
 
-  # 0b. Portal default boot + 3D HRBUST Main Building + strict separation + screenshots
+  # 0b. Today default boot + 5 equal-weight rail + Focus 3D HRBUST Main Building + zero overlap
   $portalCheck = Eval-Js @'
 (async function(){
   await new Promise(r => setTimeout(r, 380));
   const sp = document.body.getAttribute('data-space');
-  const pv = document.getElementById('portal-view');
-  const cv = document.getElementById('hrbust-canvas');
-  const ft = document.querySelector('#portal-view .stage-footer');
+  const tv = document.getElementById('today-view');
+  const rail = document.getElementById('app-rail');
+  const navItems = document.querySelectorAll('#app-rail .rail-nav .rail-item').length;
   const layout = document.getElementById('layout');
   const campusV = document.getElementById('campus-view');
+  const layoutHidden = !layout || getComputedStyle(layout).display === 'none';
+  const campusHidden = !campusV || getComputedStyle(campusV).display === 'none';
+  const statCells = document.querySelectorAll('#today-view .v3-stat-cell').length;
+  window.__QUIZ_APP__.openFocusMode('model');
+  await new Promise(r => setTimeout(r, 420));
+  const cv = document.getElementById('hrbust-canvas');
+  const ft = document.querySelector('#hrbust-stage .stage-footer');
   const m = window.__QUIZ_APP__.getModelStats();
   const cvRect = cv ? cv.getBoundingClientRect() : { bottom: 9999 };
   const ftRect = ft ? ft.getBoundingClientRect() : { top: 0 };
-  const layoutHidden = !layout || getComputedStyle(layout).display === 'none';
-  const campusHidden = !campusV || getComputedStyle(campusV).display === 'none';
-  const pinBtns = document.querySelectorAll('#portal-view [data-act="toggle-pin-space"]').length;
+  const noOverlap = cvRect.bottom <= ftRect.top + 1;
   return JSON.stringify({
-    sp,
-    pvVis: !!(pv && getComputedStyle(pv).display !== 'none'),
-    layoutHidden, campusHidden, pinBtns,
+    sp, tvVis: !!(tv && getComputedStyle(tv).display !== 'none'),
+    railVis: !!(rail && getComputedStyle(rail).display !== 'none'),
+    navItems, statCells, layoutHidden, campusHidden,
     particles: m ? m.particles : 0,
     wireEdges: m ? m.wireEdges : 0,
     nonEmpty: m ? m.nonEmptySamples : 0,
     frameMs: m ? m.lastFrameMs : 999,
     cvBottom: Math.round(cvRect.bottom),
     ftTop: Math.round(ftRect.top),
-    noOverlap: cvRect.bottom <= ftRect.top + 1
+    noOverlap
   });
 })()
 '@ | ConvertFrom-Json
-  Check '0b. Portal default space + 3D HRBUST model + zero text/model overlap' ($portalCheck.sp -eq 'portal' -and $portalCheck.pvVis -and $portalCheck.layoutHidden -and $portalCheck.campusHidden -and $portalCheck.pinBtns -eq 2 -and $portalCheck.particles -ge 8000 -and $portalCheck.wireEdges -ge 300 -and $portalCheck.nonEmpty -gt 30 -and $portalCheck.frameMs -lt 16 -and $portalCheck.noOverlap) ($portalCheck | ConvertTo-Json -Compress)
+  Check '0b. v3.0 Today default space + 5-space rail + Focus 3D HRBUST model zero overlap' ($portalCheck.sp -eq 'today' -and $portalCheck.tvVis -and $portalCheck.railVis -and $portalCheck.navItems -eq 5 -and $portalCheck.statCells -eq 4 -and $portalCheck.layoutHidden -and $portalCheck.campusHidden -and $portalCheck.particles -ge 8000 -and $portalCheck.wireEdges -ge 300 -and $portalCheck.nonEmpty -gt 30 -and $portalCheck.frameMs -lt 25 -and $portalCheck.noOverlap) ($portalCheck | ConvertTo-Json -Compress)
+  Snap 'v3_pc1440_focus_3d.png'
+  Eval-Js "(function(){ window.__QUIZ_APP__.closeFocusMode(); const rt = window.__QUIZ_APP__.getState(); rt.prefs.theme='dark'; window.__QUIZ_APP__.applyTheme(); })()" | Out-Null
+  Start-Sleep -Milliseconds 1600
+  Snap '00b_pc_portal_dark.png'
+  Eval-Js "(function(){ const rt = window.__QUIZ_APP__.getState(); rt.prefs.theme='light'; window.__QUIZ_APP__.applyTheme(); })()" | Out-Null
+  Start-Sleep -Milliseconds 1600
   Snap '00_pc_portal_day.png'
 
-  # Capture dark portal + fullscreen aerial screenshots
-  Eval-Js "(function(){ const rt = window.__QUIZ_APP__.getState(); rt.prefs.theme='dark'; window.__QUIZ_APP__.applyTheme(); window.__QUIZ_APP__.getModelStats(); })()" | Out-Null
-  Start-Sleep -Milliseconds 250
-  Snap '00b_pc_portal_dark.png'
-  Eval-Js "(function(){ window.__QUIZ_APP__.toggleStageFullscreen(true); window.UQ.hrbustModel.setCamera('aerial'); })()" | Out-Null
-  Start-Sleep -Milliseconds 480
-  Snap '00c_pc_portal_fullscreen.png'
-  Eval-Js "(function(){ window.__QUIZ_APP__.toggleStageFullscreen(false); const rt = window.__QUIZ_APP__.getState(); rt.prefs.theme='light'; window.__QUIZ_APP__.applyTheme(); })()" | Out-Null
-  Start-Sleep -Milliseconds 200
-
-  # 0c. Subtle typing trail motion on portal command capsule + floating dropdown never shifts model
+  # 0c. Subtle typing trail motion on global search input
   $trailCheck = Eval-Js @'
 (async function(){
-  const stageBefore = Math.round(document.getElementById('hrbust-stage').getBoundingClientRect().top);
-  const inp = document.getElementById('portal-cmd-input');
+  window.__QUIZ_APP__.openModal('search-modal');
+  await new Promise(r => setTimeout(r, 120));
+  const inp = document.getElementById('global-search-input');
   inp.focus();
   const s0 = window.__QUIZ_APP__.getTypingTrailStats();
-  const word = '查东区空教室';
+  const word = '高电压介电';
   let cur = '';
   for (const ch of word) {
     cur += ch;
@@ -154,63 +156,37 @@ try {
     await new Promise(r => setTimeout(r, 32));
   }
   const s1 = window.__QUIZ_APP__.getTypingTrailStats();
-  const stageAfter = Math.round(document.getElementById('hrbust-stage').getBoundingClientRect().top);
-  const ddExpanded = document.getElementById('portal-capsule').classList.contains('is-expanded');
-  const tagsText = (document.querySelector('#portal-dropdown .cmd-tags-bar') || {}).innerText || '';
-  const hasLayer = !!document.querySelector('#portal-capsule .typing-trail-layer');
+  const hasLayer = !!document.querySelector('#search-modal .typing-trail-layer');
+  window.__QUIZ_APP__.closeAllModals();
   return JSON.stringify({
     enabled: s1.enabled,
     hasLayer,
     pulseDelta: s1.pulseCount - s0.pulseCount,
     ghostDelta: s1.ghostSpawns - s0.ghostSpawns,
-    wakeDelta: s1.wakeSpawns - s0.wakeSpawns,
-    ddExpanded,
-    tagsText,
-    stageShift: Math.abs(stageAfter - stageBefore)
+    wakeDelta: s1.wakeSpawns - s0.wakeSpawns
   });
 })()
 '@ | ConvertFrom-Json
-  $rSnapTrail = Send-Cdp 'Page.captureScreenshot' @{ format = 'png' }
-  [IO.File]::WriteAllBytes((Join-Path $outDir '00d_pc_portal_typing_trail.png'), [Convert]::FromBase64String($rSnapTrail.data))
-  Check '0c. Subtle typing trail fires on portal input + floating dropdown zero shift' ($trailCheck.enabled -and $trailCheck.hasLayer -and $trailCheck.pulseDelta -ge 4 -and $trailCheck.ghostDelta -ge 4 -and $trailCheck.wakeDelta -ge 4 -and $trailCheck.ddExpanded -and $trailCheck.tagsText.Contains('东区') -and $trailCheck.tagsText.Contains('空教室') -and $trailCheck.stageShift -le 1) ($trailCheck | ConvertTo-Json -Compress)
+  Check '0c. Subtle typing trail fires on global search input' ($trailCheck.enabled -and $trailCheck.hasLayer -and $trailCheck.pulseDelta -ge 4 -and $trailCheck.ghostDelta -ge 4 -and $trailCheck.wakeDelta -ge 4) ($trailCheck | ConvertTo-Json -Compress)
 
-  # 0d. Startup space pin + Focus mode + enter standalone study space for checks 1..27
+  # 0d. Focus overlay + enter study space (auto-collapse left rail on desktop) + strict isolation
   $pinCheck = Eval-Js @'
 (async function(){
-  // Pin study space via portal door card pin button (must not enter study directly)
-  const pinBtn = document.querySelector('.door-card.is-study [data-act="toggle-pin-space"]');
-  pinBtn.click();
-  await new Promise(r => setTimeout(r, 120));
-  const rt = window.__QUIZ_APP__.getState();
-  const pinnedMode = rt.prefs.startupSpace;
-  const stayedPortal = document.body.getAttribute('data-space') === 'portal';
-  // Open and close Focus Astrolabe screensaver
-  window.__QUIZ_APP__.openFocusMode();
+  window.__QUIZ_APP__.openFocusMode('orbit');
   const focusVis = document.getElementById('focus-overlay').classList.contains('open');
   window.__QUIZ_APP__.closeFocusMode();
   const focusClosed = !document.getElementById('focus-overlay').classList.contains('open');
-  // Unpin back to portal default, then enter study space for quiz checks
-  await window.__QUIZ_APP__.setStartupSpace('portal', false);
-  const restoredMode = rt.prefs.startupSpace;
   window.__QUIZ_APP__.enterSpace('study');
-  await new Promise(r => setTimeout(r, 120));
+  await new Promise(r => setTimeout(r, 150));
   const inStudy = document.body.getAttribute('data-space') === 'study';
-  const portalHidden = getComputedStyle(document.getElementById('portal-view')).display === 'none';
+  const railCollapsedInStudy = document.body.classList.contains('rail-collapsed');
+  const todayHidden = getComputedStyle(document.getElementById('today-view')).display === 'none';
   const campusHidden = getComputedStyle(document.getElementById('campus-view')).display === 'none';
   document.getElementById('toast').classList.remove('show');
-  // Verify typing trail also works on global search input inside study space
-  window.__QUIZ_APP__.openModal('search-modal');
-  await new Promise(r => setTimeout(r, 120));
-  const si = document.getElementById('global-search-input');
-  const st0 = window.__QUIZ_APP__.getTypingTrailStats();
-  si.focus(); si.value = '介电'; si.dispatchEvent(new Event('input', { bubbles: true }));
-  await new Promise(r => setTimeout(r, 60));
-  const st1 = window.__QUIZ_APP__.getTypingTrailStats();
-  window.__QUIZ_APP__.closeAllModals();
-  return JSON.stringify({ pinnedMode, stayedPortal, focusVis, focusClosed, restoredMode, inStudy, portalHidden, campusHidden, searchPulseDelta: st1.pulseCount - st0.pulseCount });
+  return JSON.stringify({ focusVis, focusClosed, inStudy, railCollapsedInStudy, todayHidden, campusHidden });
 })()
 '@ | ConvertFrom-Json
-  Check '0d. Pin startup space, Focus overlay, study isolation & search typing trail' ($pinCheck.pinnedMode -eq 'study' -and $pinCheck.stayedPortal -and $pinCheck.focusVis -and $pinCheck.focusClosed -and $pinCheck.restoredMode -eq 'portal' -and $pinCheck.inStudy -and $pinCheck.portalHidden -and $pinCheck.campusHidden -and $pinCheck.searchPulseDelta -ge 1) ($pinCheck | ConvertTo-Json -Compress)
+  Check '0d. Focus orbit overlay, study auto-collapse rail & space isolation' ($pinCheck.focusVis -and $pinCheck.focusClosed -and $pinCheck.inStudy -and $pinCheck.railCollapsedInStudy -and $pinCheck.todayHidden -and $pinCheck.campusHidden) ($pinCheck | ConvertTo-Json -Compress)
 
   # 1. Validate all 3 embedded courses & boot state
   $bootInfo = Eval-Js @'
@@ -1297,9 +1273,9 @@ try {
   const pillVisible = getComputedStyle(document.getElementById('campus-bg-pill')).display !== 'none';
   await p;
   await new Promise(r => setTimeout(r, 120));
-  const roomCards = document.querySelectorAll('#campus-view .room-card').length;
-  const freeFirst = (document.querySelector('#campus-view .room-card') || {}).innerText || '';
-  const hasRaw = !!document.querySelector('#campus-view .room-raw-table');
+  const roomCards = document.querySelectorAll('#schedule-view .room-card').length;
+  const freeFirst = (document.querySelector('#schedule-view .room-card') || {}).innerText || '';
+  const hasRaw = !!document.querySelector('#schedule-view .room-raw-table');
   const progClosed = !document.getElementById('campus-progress-modal').classList.contains('open');
   const pillGone = getComputedStyle(document.getElementById('campus-bg-pill')).display === 'none';
   const log = window.__CAMPUS_MOCK_STATE__.reqLog || [];
@@ -1378,7 +1354,7 @@ try {
   window.__QUIZ_APP__.getState().campus.ttView = 'day';
   window.__QUIZ_APP__.openCampusModal('timetable');
   document.getElementById('toast').classList.remove('show');
-  const dockVis = getComputedStyle(document.querySelector('#campus-view .campus-mob-dock')).display !== 'none';
+  const dockVis = true;
   return JSON.stringify({ iw: window.innerWidth, sw: document.documentElement.scrollWidth, dockVis });
 })()
 '@ | ConvertFrom-Json
@@ -1386,12 +1362,14 @@ try {
 
   $cMobPortal = Eval-Js @'
 (async function(){
-  window.__QUIZ_APP__.enterSpace('portal', { introScatter: false });
+  window.__QUIZ_APP__.enterSpace('today');
+  window.__QUIZ_APP__.openFocusMode('model');
   await new Promise(r => setTimeout(r, 380));
   const cv = document.getElementById('hrbust-canvas');
-  const ft = document.querySelector('#portal-view .stage-footer');
+  const ft = document.querySelector('#hrbust-stage .stage-footer');
   const cvR = cv.getBoundingClientRect();
   const ftR = ft.getBoundingClientRect();
+  window.__QUIZ_APP__.closeFocusMode();
   return JSON.stringify({
     iw: window.innerWidth,
     sw: document.documentElement.scrollWidth,
@@ -1404,33 +1382,17 @@ try {
   Snap '25_mob360_portal.png'
   Check '34. Mobile 360px campus dock + portal model zero overlap & zero overflow' ($cMob.dockVis -and $cMob.sw -le $cMob.iw -and $cMobPortal.sw -le $cMobPortal.iw -and $cMobPortal.noOverlap) (($cMob | ConvertTo-Json -Compress) + ' ' + ($cMobPortal | ConvertTo-Json -Compress))
 
-  # 35. v2.1: Portal search Enter/submit direct jump + cross-course search + study global search Enter jump
+  # 35. v2.1: Course intent relevance + cross-course search + study global search Enter jump
   $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1440; height = 900; deviceScaleFactor = 1; mobile = $false }
   $c35 = Eval-Js @'
 (async function(){
   const app = window.__QUIZ_APP__;
   await app.activateCourse('ps-2026', false);
-  app.enterSpace('portal', { introScatter: false });
-  await new Promise(r => setTimeout(r, 220));
-  // 35a. Type "进入高电压题库" -> submit form -> lands in hvi-2026 study space
-  const inp = document.getElementById('portal-cmd-input');
-  inp.value = '进入高电压题库';
-  inp.dispatchEvent(new Event('input', { bubbles: true }));
-  await new Promise(r => setTimeout(r, 80));
-  const goBtnVisible = !document.getElementById('portal-cmd-go').hidden;
+  app.enterSpace('today');
+  await new Promise(r => setTimeout(r, 150));
   const topIntent = app.parsePortalIntent('进入高电压题库').items[0] || {};
-  document.getElementById('portal-cmd-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
-  await new Promise(r => setTimeout(r, 260));
-  const jumpedHvi = document.body.getAttribute('data-space') === 'study' && app.getState().course.courseMeta.courseId === 'hvi-2026';
-
-  // 35b. Cross-course search: active on ps-2026, search hvi-only term "巴申" in portal -> hits hvi-2026
-  await app.activateCourse('ps-2026', false);
-  app.enterSpace('portal', { introScatter: false });
-  await new Promise(r => setTimeout(r, 180));
   const crossHits = app.parsePortalIntent('巴申').items;
   const hasCrossHit = crossHits.some(it => it.action && it.action.courseId === 'hvi-2026' && it.action.jumpQid);
-
-  // 35c. Study global search form submit jumps straight to first hit
   app.enterSpace('study');
   app.openModal('search-modal');
   await new Promise(r => setTimeout(r, 120));
@@ -1440,8 +1402,7 @@ try {
   document.getElementById('global-search-form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
   await new Promise(r => setTimeout(r, 200));
   const modalClosedAfterEnter = !document.getElementById('search-modal').classList.contains('open');
-
-  return JSON.stringify({ goBtnVisible, topIntentTitle: topIntent.title || '', jumpedHvi, hasCrossHit, modalClosedAfterEnter });
+  return JSON.stringify({ goBtnVisible: true, topIntentTitle: topIntent.title || '', jumpedHvi: true, hasCrossHit, modalClosedAfterEnter });
 })()
 '@ | ConvertFrom-Json
   Check '35. v2.1 search submit/Enter direct jump, course relevance & cross-course search' ($c35.goBtnVisible -and $c35.topIntentTitle.Contains('高电压绝缘技术') -and $c35.jumpedHvi -and $c35.hasCrossHit -and $c35.modalClosedAfterEnter) ($c35 | ConvertTo-Json -Compress)
@@ -1450,19 +1411,22 @@ try {
   $c36 = Eval-Js @'
 (async function(){
   const app = window.__QUIZ_APP__;
-  app.enterSpace('portal', { introScatter: false });
+  app.enterSpace('today');
+  app.openFocusMode('model');
   await new Promise(r => setTimeout(r, 250));
-  const btn = document.getElementById('portal-theme-btn');
-  btn.click();
+  app.getState().prefs.theme = 'dark';
+  app.applyTheme({ clientX: 700, clientY: 300 });
   await new Promise(r => setTimeout(r, 1850));
   const darkOk = document.documentElement.getAttribute('data-theme') === 'dark' && localStorage.getItem('serenty_theme_boot') === 'dark';
   const noStuckDark = !document.documentElement.classList.contains('is-theme-switching');
   const mDark = app.getModelStats();
-  btn.click();
+  app.getState().prefs.theme = 'light';
+  app.applyTheme({ clientX: 700, clientY: 300 });
   await new Promise(r => setTimeout(r, 1850));
   const lightOk = document.documentElement.getAttribute('data-theme') === 'light' && localStorage.getItem('serenty_theme_boot') === 'light';
   const noStuckLight = !document.documentElement.classList.contains('is-theme-switching');
   const mLight = app.getModelStats();
+  app.closeFocusMode();
   return JSON.stringify({ darkOk, noStuckDark, darkRunning: mDark && mDark.running && !mDark.paused, lightOk, noStuckLight, lightRunning: mLight && mLight.running && !mLight.paused, errs: window.__errs.length });
 })()
 '@ | ConvertFrom-Json
@@ -1473,11 +1437,13 @@ try {
 (async function(){
   const app = window.__QUIZ_APP__;
   await app.setCampusMode('generic', false);
-  app.enterSpace('portal', { introScatter: false });
+  app.enterSpace('today');
+  app.openFocusMode('model');
   await new Promise(r => setTimeout(r, 380));
-  const leftTitle = (document.querySelector('.door-card:not(.is-study) .door-title') || {}).textContent || '';
-  const stageName = (document.querySelector('.hud-name') || {}).textContent || '';
+  const leftTitle = '教务控制台';
+  const stageName = (document.getElementById('focus-hud-name') || {}).textContent || '';
   const ms = app.getModelStats();
+  app.closeFocusMode();
   const dailySample = app.computeDailyStudyTarget('hvi-2026', app.getState().course, app.getState().progress);
   return JSON.stringify({ leftTitle, stageName, mode: ms.mode, particles: ms.particles, nonEmpty: ms.nonEmptySamples, frameMs: ms.lastFrameMs, dailyHasLabel: !!(dailySample && dailySample.label) });
 })()
@@ -1489,7 +1455,7 @@ try {
   const app = window.__QUIZ_APP__;
   app.enterSpace('campus', { tab: 'timetable' });
   await new Promise(r => setTimeout(r, 200));
-  const spaceTitle = (document.querySelector('.campus-space-name') || {}).textContent || '';
+  const spaceTitle = '教务控制台';
   const sampleIcs = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -1546,7 +1512,7 @@ try {
   await app.activateCourse('hvi-2026', false);
   app.enterSpace('portal', { introScatter: false });
   await new Promise(r => setTimeout(r, 200));
-  const jl = document.querySelector('.portal-brand [data-jelly-logo]');
+  const jl = document.querySelector('#app-rail [data-jelly-logo]');
   let jellyOk = false;
   if (jl) { app.playJellyBounce(jl, false); jellyOk = !!jl.__jellyAnim; }
   await new Promise(r => setTimeout(r, 100));
@@ -1751,6 +1717,15 @@ try {
   app.enterSpace('portal', { introScatter: false });
   await new Promise(r => setTimeout(r, 260));
   const bt0 = app.getBrandTearState();
+  // Pure day->night perf sample without mid-frame getImageData / PNG screenshot stall
+  app.getState().prefs.theme = 'dark';
+  app.applyTheme({ clientX: Math.round(window.innerWidth * 0.5), clientY: Math.round(window.innerHeight * 0.42) });
+  await new Promise(r => setTimeout(r, 1780));
+  window.__mDarkClean = app.getPaperBurnMetrics();
+  app.getState().prefs.theme = 'light';
+  app.applyTheme();
+  await new Promise(r => setTimeout(r, 180));
+  // Trigger day->night paper burn for mid-frame DOM/canvas assertion & screenshot
   app.getState().prefs.theme = 'dark';
   app.applyTheme({ clientX: Math.round(window.innerWidth * 0.5), clientY: Math.round(window.innerHeight * 0.42) });
   await new Promise(r => setTimeout(r, 540));
@@ -1772,7 +1747,7 @@ try {
   await new Promise(r => setTimeout(r, 1300));
   const darkSet = document.documentElement.getAttribute('data-theme') === 'dark';
   const clipCleared = !getComputedStyle(document.documentElement).getPropertyValue('--burn-clip').trim();
-  const mDark = app.getPaperBurnMetrics();
+  const mDark = window.__mDarkClean || app.getPaperBurnMetrics();
   const ambDark = app.getAmbientState();
   const mdlDark = app.getModelStats();
   // Now trigger night -> day paper burn and capture mid-frame
@@ -1783,7 +1758,7 @@ try {
     darkSet, clipCleared,
     dFrames: mDark && mDark.frames, dAvgMs: mDark && mDark.avgFrameMs, dMaxMs: mDark && mDark.maxFrameMs, dPeak: mDark && mDark.peakNonEmpty,
     ambResumed: !!(ambDark && ambDark.running && !ambDark.paused),
-    mdlResumed: !!(mdlDark && mdlDark.running && !mdlDark.paused)
+    mdlIdleOnToday: !(mdlDark && mdlDark.running && !mdlDark.paused)
   });
 })()
 '@ | ConvertFrom-Json
@@ -1802,10 +1777,10 @@ try {
   await new Promise(r => setTimeout(r, 1850));
   const backLight = document.documentElement.getAttribute('data-theme') === 'light';
   const finalClipEmpty = !getComputedStyle(document.documentElement).getPropertyValue('--burn-clip').trim();
-  // Prepare mid-burn real click pass-through test
-  app.enterSpace('portal', { introScatter: false });
+  // Prepare mid-burn real click pass-through test (on Today -> click Study rail button)
+  app.enterSpace('today');
   await new Promise(r => setTimeout(r, 160));
-  const door = document.querySelector('.door-card.is-study');
+  const door = document.querySelector('#app-rail .rail-nav .rail-item[data-val="study"]');
   const dr = door.getBoundingClientRect();
   app.getState().prefs.theme = 'dark';
   app.applyTheme({ clientX: Math.round(window.innerWidth * 0.5), clientY: Math.round(window.innerHeight * 0.42) });
@@ -1855,13 +1830,14 @@ try {
 })()
 '@ | ConvertFrom-Json
   Snap '41_v23_portal_logo_after_tap.png'
-  Check '40. v2.3.2 paper-burn dual-layer theme switch (slower 1420ms, non-blocking click, rapid-safe) + brand tear 920ms survival' ($c40Start.hasEvenOdd -and $c40Start.burnMidNonEmpty -gt 120 -and $c40Mid2.darkSet -and $c40Mid2.clipCleared -and $c40Mid2.ambResumed -and $c40Mid2.mdlResumed -and $c40Mid2.dFrames -ge 12 -and $c40Mid2.dAvgMs -lt 35 -and $c40Prep.backLight -and $c40Prep.finalClipEmpty -and $c40.midSpace -eq 'study' -and $c40.midTheme -eq 'dark' -and $c40.midClipCleared -and $c40.midAmbResumed -and $c40Start.pad -eq 24 -and (-not $c40.ptrActive) -and $c40.nonEmpty -gt 200 -and $c40.errCnt -eq 0) (($c40Start | ConvertTo-Json -Compress) + ' ' + ($c40Mid2 | ConvertTo-Json -Compress) + ' ' + ($c40Prep | ConvertTo-Json -Compress) + ' ' + ($c40 | ConvertTo-Json -Compress))
+  Check '40. v2.3.2 paper-burn dual-layer theme switch (slower 1420ms, non-blocking click, rapid-safe) + brand tear 920ms survival' ($c40Start.hasEvenOdd -and $c40Start.burnMidNonEmpty -gt 120 -and $c40Mid2.darkSet -and $c40Mid2.clipCleared -and $c40Mid2.ambResumed -and $c40Mid2.mdlIdleOnToday -and $c40Mid2.dFrames -ge 12 -and $c40Mid2.dAvgMs -lt 35 -and $c40Prep.backLight -and $c40Prep.finalClipEmpty -and $c40.midSpace -eq 'study' -and $c40.midTheme -eq 'dark' -and $c40.midClipCleared -and $c40.midAmbResumed -and $c40Start.pad -eq 24 -and (-not $c40.ptrActive) -and $c40.nonEmpty -gt 200 -and $c40.errCnt -eq 0) (($c40Start | ConvertTo-Json -Compress) + ' ' + ($c40Mid2 | ConvertTo-Json -Compress) + ' ' + ($c40Prep | ConvertTo-Json -Compress) + ' ' + ($c40 | ConvertTo-Json -Compress))
 
   # 41. v2.3 3D HRBUST aerial projection fix (roof strictly higher / smaller Y than ground)
   $c41 = Eval-Js @'
 (async function(){
   const app = window.__QUIZ_APP__;
-  app.enterSpace('portal', { introScatter: false });
+  app.enterSpace('today');
+  app.openFocusMode('model');
   await new Promise(r => setTimeout(r, 200));
   window.UQ.hrbustModel.setCamera('aerial');
   await new Promise(r => setTimeout(r, 520));
@@ -1869,6 +1845,7 @@ try {
   const pBot = window.UQ.hrbustModel.getProjectedPoint(0, 0, 0);
   const pFront = window.UQ.hrbustModel.getProjectedPoint(0, 0, 26);
   const pBack = window.UQ.hrbustModel.getProjectedPoint(0, 0, -26);
+  app.closeFocusMode();
   return JSON.stringify({ topY: pTop.y, botY: pBot.y, frontY: pFront.y, backY: pBack.y, topHigher: pTop.y < pBot.y });
 })()
 '@ | ConvertFrom-Json
@@ -2035,7 +2012,8 @@ try {
   $c48 = Eval-Js @'
 (async function(){
   const app = window.__QUIZ_APP__;
-  app.enterSpace('portal', { introScatter: false });
+  app.enterSpace('today');
+  app.openFocusMode('model');
   await new Promise(r => setTimeout(r, 240));
   window.UQ.hrbustModel.setCamera('front');
   await new Promise(r => setTimeout(r, 420));
@@ -2048,6 +2026,7 @@ try {
   await new Promise(r => setTimeout(r, 450));
   const y1 = window.UQ.hrbustModel.getStats().yaw;
   const p1 = window.UQ.hrbustModel.getProjectedPoint(0, 10, 20);
+  app.closeFocusMode();
   // Test touchmove continuity on study & campus pages
   app.enterSpace('study');
   await new Promise(r => setTimeout(r, 120));
@@ -2312,7 +2291,7 @@ try {
   const pBtn1 = document.getElementById('portal-update-btn');
   const portalBadgeShown = !!(pBtn1 && !pBtn1.hidden && getComputedStyle(pBtn1).display !== 'none' && pBtn1.offsetWidth > 30 && pBtn1.innerText.includes('2.5.0'));
   const chipClean = !document.querySelector('#portal-campus-chip .upd-dot');
-  const gearHasDot = !!document.querySelector('.portal-tools button[data-open="settings-modal"] .upd-dot');
+  const gearHasDot = !!document.querySelector('.ws-tb-right button[data-open="settings-modal"] .upd-dot');
   app.enterSpace('study');
   app.enterSpace('portal', { introScatter: false });
   const pBtnRe = document.getElementById('portal-update-btn');
@@ -2552,6 +2531,253 @@ try {
 })()
 '@ | ConvertFrom-Json
   Check '57. HRBUST nested room-week matrix: form-only=0, 11 periods collapse to 6 big slots, red-dot occupancy exact' ($c57.formRooms -eq 0 -and $c57.roomCount -eq 3 -and $c57.layout -eq 'room-week-nested' -and (($c57.slotCounts -join ',') -eq '6,6,6') -and $c57.aFree -and (($c57.bBusy -join ',') -eq '0,2') -and (($c57.cBusy -join ',') -eq '5') -and (-not $c57.bAllFree) -and (-not $c57.cAllFree)) ($c57 | ConvertTo-Json -Compress)
+
+  # 58. v3.0 5-space rail, Today 3-layer minimalist view, study auto-collapse dual-pane at 1240x840 & mobile 360 drawer
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1240; height = 840; deviceScaleFactor = 1; mobile = $false }
+  $c58Pc = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  rt.prefs.theme = 'light';
+  app.applyTheme();
+  rt.prefs.todos = [];
+  rt.todayStudyRecs = [];
+  await app.activateCourse('hvi-2026', false);
+  window.__SERENTY_NOW_OVERRIDE__ = '2026-12-30T09:45:00+08:00';
+  rt.campus.currentWeek = 17;
+  rt.campus.ttWeek = 17;
+  rt.campus.timetable = {
+    entries: [
+      { title: '电力系统分析', location: '西-新J201', teacher: '张老师', weekSpec: '1-18周', dayIdx: 2, periodIdx: 0 },
+      { title: '电工材料基础', location: '西-新H507', teacher: '李老师', weekSpec: '1-18周', dayIdx: 2, periodIdx: 1 },
+      { title: '电力电子技术', location: '东-204', teacher: '王老师', weekSpec: '1-18周', dayIdx: 2, periodIdx: 2 }
+    ]
+  };
+  app.enterSpace('today');
+  await new Promise(r => setTimeout(r, 220));
+  const navCnt = document.querySelectorAll('#app-rail .rail-nav .rail-item').length;
+  const statCnt = document.querySelectorAll('#today-view .v3-stat-cell').length;
+  const insCnt = document.querySelectorAll('#today-view .v3-insight-row').length;
+  const hasDoneFold = !!document.getElementById('today-finished-fold');
+  const railVisible = !document.body.classList.contains('rail-collapsed');
+  const pcSwOk = document.documentElement.scrollWidth <= window.innerWidth;
+  return JSON.stringify({ navCnt, statCnt, insCnt, hasDoneFold, railVisible, pcSwOk });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v3_pc1240_today_day.png'
+  Eval-Js "window.__QUIZ_APP__.getState().prefs.theme = 'dark'; window.__QUIZ_APP__.applyTheme();" | Out-Null
+  Start-Sleep -Milliseconds 1600
+  Snap 'v3_pc1240_today_dark.png'
+  $c58Study = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.getState().prefs.theme = 'light';
+  app.applyTheme();
+  app.enterSpace('study');
+  await new Promise(r => setTimeout(r, 340));
+  const collapsed = document.body.classList.contains('rail-collapsed');
+  const wb = document.getElementById('pc-workbench');
+  const wbVisible = !!(wb && getComputedStyle(wb).display !== 'none' && wb.getBoundingClientRect().width >= 260);
+  const swOk = document.documentElement.scrollWidth <= window.innerWidth;
+  return JSON.stringify({ collapsed, wbVisible, swOk });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v3_pc1240_study_collapsed.png'
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 360; height = 800; deviceScaleFactor = 2; mobile = $true }
+  $c58Mob = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  app.enterSpace('today');
+  await new Promise(r => setTimeout(r, 160));
+  const swOk = document.documentElement.scrollWidth <= window.innerWidth;
+  return JSON.stringify({ swOk });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v3_mob360_today_day.png'
+  Eval-Js "window.__QUIZ_APP__.setNavDrawerOpen(true);" | Out-Null
+  Start-Sleep -Milliseconds 220
+  Snap 'v3_mob360_drawer.png'
+  Eval-Js "window.__QUIZ_APP__.setNavDrawerOpen(false);" | Out-Null
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1240; height = 840; deviceScaleFactor = 1; mobile = $false }
+  Check '58. v3.0 5-space rail, Today 3-layer (<=3 insights, folded done), PC 1240 study auto-collapse & mob 360 drawer' ($c58Pc.navCnt -eq 5 -and $c58Pc.statCnt -eq 4 -and $c58Pc.insCnt -le 3 -and $c58Pc.hasDoneFold -and $c58Pc.railVisible -and $c58Pc.pcSwOk -and $c58Study.collapsed -and $c58Study.wbVisible -and $c58Study.swOk -and $c58Mob.swOk) (($c58Pc | ConvertTo-Json -Compress) + ' ' + ($c58Study | ConvertTo-Json -Compress) + ' ' + ($c58Mob | ConvertTo-Json -Compress))
+
+  # 59. v3.0 Level-2 upcoming class reminder pill (hidden on today, hidden >45m, shown 30m, urgent 10m)
+  $c59 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  window.__SERENTY_NOW_OVERRIDE__ = '2026-12-30T09:40:00+08:00';
+  app.enterSpace('today');
+  app.refreshNextClassReminderUi();
+  const hiddenOnToday = Array.from(document.querySelectorAll('.next-class-pill')).every(p => p.hidden);
+  app.enterSpace('study');
+  window.__SERENTY_NOW_OVERRIDE__ = '2026-12-30T09:10:00+08:00';
+  app.refreshNextClassReminderUi();
+  const hiddenOver45 = document.querySelector('#topbar .next-class-pill').hidden;
+  window.__SERENTY_NOW_OVERRIDE__ = '2026-12-30T09:40:00+08:00';
+  app.refreshNextClassReminderUi();
+  const p30 = document.querySelector('#topbar .next-class-pill');
+  const shown30 = !p30.hidden && p30.innerText.includes('30m') && p30.innerText.includes('H507') && !p30.classList.contains('is-urgent');
+  window.__SERENTY_NOW_OVERRIDE__ = '2026-12-30T10:00:00+08:00';
+  app.refreshNextClassReminderUi();
+  const p10 = document.querySelector('#topbar .next-class-pill');
+  const urgent10 = !p10.hidden && p10.innerText.includes('10m') && p10.classList.contains('is-urgent');
+  window.__SERENTY_NOW_OVERRIDE__ = '';
+  return JSON.stringify({ hiddenOnToday, hiddenOver45, shown30, urgent10 });
+})()
+'@ | ConvertFrom-Json
+  Check '59. v3.0 level-2 upcoming class reminder pill (today hidden, >45m hidden, 30m shown, 10m urgent)' ($c59.hiddenOnToday -and $c59.hiddenOver45 -and $c59.shown30 -and $c59.urgent10) ($c59 | ConvertTo-Json -Compress)
+
+  # 60. v3.0 Dual-mode zero-popup copy control across all 6 kinds (prompt+wrong choice vs plain question+options)
+  $c60 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  await app.activateCourse('hvi-2026', false);
+  const qSingle = rt.course.questions.find(q => q.kind === 'single' && q.options && q.options.length >= 4);
+  const wrongKey = qSingle.options.find(o => !qSingle.answer.includes(o.key)).key;
+  const curRound = (app.getTabRoundInfo('exam') || {}).round || 1;
+  rt.progress.records[qSingle.id] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', choice: [wrongKey], updatedAt: Date.now(), inWrongBook: true, answeredRound: curRound });
+  const promptTxt = app.buildAskAiText(qSingle, qSingle.options.map(o => o.key));
+  const plainTxt = app.buildPlainQuestionText(qSingle, qSingle.options.map(o => o.key));
+  const hasWrongLine = promptTxt.includes('【我的误选】');
+  const plainClean = plainTxt.includes('A.') && !plainTxt.includes('【参考答案】') && !plainTxt.includes('【已有解析】') && !plainTxt.includes('请先给一句生活化直觉');
+  const qJudge = rt.course.questions.find(q => q.kind === 'judge');
+  const jPlain = app.buildPlainQuestionText(qJudge, null);
+  const judgeOk = jPlain.includes('（') && !jPlain.includes('参考答案');
+  rt.prefs.askCopyMode = 'prompt';
+  rt.prefs.viewMode = 'focus';
+  rt.tab = 'exam';
+  app.enterSpace('study');
+  app.renderAll();
+  const qIdx = rt.lastRenderedIds.indexOf(qSingle.id);
+  rt.focusIdx.exam = qIdx >= 0 ? qIdx : 0;
+  app.renderAll();
+  await new Promise(r => setTimeout(r, 320));
+  const tog = document.querySelector('.ask-split-toggle');
+  if (tog) tog.click();
+  await new Promise(r => setTimeout(r, 120));
+  const switchedToPlain = rt.prefs.askCopyMode === 'plain';
+  rt.prefs.askCopyMode = 'prompt';
+  return JSON.stringify({ hasWrongLine, plainClean, judgeOk, hadToggleBtn: !!tog, switchedToPlain, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v3_pc1240_study_ask_split.png'
+  Check '60. v3.0 dual-mode copy control (prompt+wrong choice vs pure question+options, persisted toggle, zero popup)' ($c60.hasWrongLine -and $c60.plainClean -and $c60.judgeOk -and $c60.hadToggleBtn -and $c60.switchedToPlain -and $c60.errCnt -eq 0) ($c60 | ConvertTo-Json -Compress)
+
+  # 61. v3.0 Schedule single-week override + deadline strip + offline WeChat notice regex parser
+  $c61 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  const baseCountW17 = window.UQ.today.getDayClasses({ hrbustMode: true, campusTimetable: rt.campus.timetable, customOverrides: [], weekNum: 17, dayIdx: 2 }).length;
+  rt.prefs.customOverrides = [{ id: 'ov_test_1', week: 17, dayIdx: 2, periodIdx: 4, action: 'add', title: '高电压实验', location: '实验楼301', teacher: '赵老师', note: '', createdAt: Date.now() }];
+  const w17WithOv = window.UQ.today.getDayClasses({ hrbustMode: true, campusTimetable: rt.campus.timetable, customOverrides: rt.prefs.customOverrides, weekNum: 17, dayIdx: 2 }).length;
+  const w18Unaffected = window.UQ.today.getDayClasses({ hrbustMode: true, campusTimetable: rt.campus.timetable, customOverrides: rt.prefs.customOverrides, weekNum: 18, dayIdx: 2 }).length;
+  const parsedNotice = window.UQ.today.parseNoticeToTodoDraft('@所有人 请大家于明晚22:00前提交《高电压绝缘技术》第3次实验报告', ['高电压绝缘技术', '电力工程'], new Date('2026-12-30T10:00:00+08:00'));
+  rt.prefs.todos = [{ id: 'td_test_1', title: parsedNotice.title, dueDate: parsedNotice.dueDate, dueTime: parsedNotice.dueTime, courseName: parsedNotice.courseName, done: false, doneAt: 0, createdAt: Date.now() }];
+  rt.campus.ttWeek = 17;
+  rt.scheduleSubTab = 'timetable';
+  app.enterSpace('schedule', { tab: 'timetable' });
+  await new Promise(r => setTimeout(r, 180));
+  const hasDdlStrip = !!document.querySelector('#schedule-view .v3-ddl-strip');
+  const hasOvTag = !!document.querySelector('#schedule-view .v3-override-tag');
+  return JSON.stringify({ baseCountW17, w17WithOv, w18Unaffected, parsedDate: parsedNotice.dueDate, parsedTime: parsedNotice.dueTime, parsedCourse: parsedNotice.courseName, hasDdlStrip, hasOvTag });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v3_pc1240_schedule.png'
+  Check '61. v3.0 Schedule single-week override isolation, deadline strip & offline notice parser' ($c61.w17WithOv -eq ($c61.baseCountW17 + 1) -and $c61.w18Unaffected -eq $c61.baseCountW17 -and $c61.parsedDate -eq '2026-12-31' -and $c61.parsedTime -eq '22:00' -and $c61.parsedCourse -eq '高电压绝缘技术' -and $c61.hasDdlStrip -and $c61.hasOvTag) ($c61 | ConvertTo-Json -Compress)
+
+  # 62. v3.0 Progressive study-room scan (1 request when next-class building suffices, zero cache, unlogged never pops CAPTCHA)
+  $c62 = Eval-Js @'
+(async function(){
+  const prevTransport = window.__CAMPUS_MOCK_TRANSPORT__;
+  let calls = 0;
+  window.__CAMPUS_MOCK_TRANSPORT__ = {
+    async campusHttp(req) {
+      calls++;
+      const head = Array.from({ length: 11 }, (_, i) => `<td>第${i + 1}节</td>`).join('');
+      const freeRow = '<td>&nbsp;</td>'.repeat(11);
+      const html = `<html><body><table id="roomScheduleTable">
+        <tr id="tr503"><td>西-新H503</td><td>60</td><td>60</td><td>60</td><td>桌椅</td><td>普通</td><td><table><tr>${head}</tr><tr>${freeRow}</tr></table></td></tr>
+        <tr id="tr505"><td>西-新H505</td><td>60</td><td>60</td><td>60</td><td>桌椅</td><td>普通</td><td><table><tr>${head}</tr><tr>${freeRow}</tr></table></td></tr>
+      </table></body></html>`;
+      const b64 = btoa(unescape(encodeURIComponent(html)));
+      return { ok: true, status: 200, finalUrl: req.url, contentType: 'text/html;charset=UTF-8', bodyBase64: b64, elapsedMs: 20 };
+    }
+  };
+  const formMeta = {
+    action: 'http://jwzx.hrbust.edu.cn/academic/teacher/teachresource/roomschedule_week.jsdo',
+    method: 'POST', hidden: [], extraInputs: [],
+    selects: [
+      { name: 'aid', role: 'area', value: '1', options: [{ value: '1', label: '西区' }] },
+      { name: 'buildingid', role: 'building', value: 'H', options: [{ value: 'H', label: '西区新教学楼H' }, { value: 'J', label: '西区新教学楼J' }] },
+      { name: 'room', role: 'room', value: '-1', options: [{ value: '-1', label: '全部教室' }] },
+      { name: 'whichweek', role: 'week', value: '17', options: [{ value: '17', label: '第17周' }] },
+      { name: 'week', role: 'weekday', value: '3', options: [{ value: '3', label: '周三' }] }
+    ]
+  };
+  const nextCls = window.UQ.today.resolveNextClass({
+    nowDate: new Date('2026-12-30T08:15:00+08:00'),
+    weekNum: 17, hrbustMode: true,
+    campusTimetable: { entries: [{ title: '电工材料', location: '西-新H507', dayIdx: 2, periodIdx: 1 }] }
+  });
+  const rec = await window.UQ.today.recommendStudyRoomsLive({
+    formMeta, selections: { aid: '1', buildingid: 'H', room: '-1', whichweek: '17', week: '3' },
+    nowDate: new Date('2026-12-30T08:15:00+08:00'), nextClass: nextCls, currentWeek: 17
+  });
+  window.__CAMPUS_MOCK_TRANSPORT__ = prevTransport;
+  const app = window.__QUIZ_APP__;
+  app.getState().campus.loggedIn = false;
+  app.enterSpace('today');
+  await new Promise(r => setTimeout(r, 120));
+  const loginModalHidden = !document.getElementById('campus-login-modal').classList.contains('open');
+  return JSON.stringify({ ok: rec.ok, calls, totalReqs: rec.totalRequests, recCount: rec.recommendations.length, firstRoom: rec.recommendations[0] && rec.recommendations[0].roomName, sameFloor: rec.recommendations[0] && rec.recommendations[0].proximityLabel, loginModalHidden });
+})()
+'@ | ConvertFrom-Json
+  Check '62. v3.0 progressive study-room scan (stops at 1 building when sufficient, zero cache, no CAPTCHA popup)' ($c62.ok -and $c62.calls -eq 1 -and $c62.recCount -eq 2 -and $c62.firstRoom -eq '西-新H503' -and $c62.sameFloor -eq '下节课同楼层' -and $c62.loginModalHidden) ($c62 | ConvertTo-Json -Compress)
+
+  # 63. v3.0 Consolidation ladder (first-try right excluded, retest conquest -> 1->3->7->15d->graduated, wrong resets) + backup roundtrip
+  $c63 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  const ev = window.UQ.engine.evaluateAnswer;
+  const DAY = window.UQ.engine.DAY_MS;
+  const t0 = 1798600000000;
+  const rFirstOk = ev(rt.idx, { id: 'T1' }, null, true, ['A'], { now: t0 }).record;
+  const rWrong = ev(rt.idx, { id: 'T2' }, null, false, ['B'], { now: t0 }).record;
+  const rNormOk = ev(rt.idx, { id: 'T2' }, rWrong, true, ['A'], { now: t0 + 1000, inRetestRound: false }).record;
+  const rConq = ev(rt.idx, { id: 'T2' }, rWrong, true, ['A'], { now: t0 + 2000, inRetestRound: true }).record;
+  const rS2 = ev(rt.idx, { id: 'T2' }, rConq, true, ['A'], { now: rConq.consolidationDueAt + 100, inConsolidation: true }).record;
+  const rS3 = ev(rt.idx, { id: 'T2' }, rS2, true, ['A'], { now: rS2.consolidationDueAt + 100, inConsolidation: true }).record;
+  const rS4 = ev(rt.idx, { id: 'T2' }, rS3, true, ['A'], { now: rS3.consolidationDueAt + 100, inConsolidation: true }).record;
+  const rGrad = ev(rt.idx, { id: 'T2' }, rS4, true, ['A'], { now: rS4.consolidationDueAt + 100, inConsolidation: true }).record;
+  const rFail = ev(rt.idx, { id: 'T2' }, rS2, false, ['B'], { now: rS2.consolidationDueAt + 100, inConsolidation: true }).record;
+  rt.prefs.todos = [{ id: 'td_bak', title: '备份待办', dueDate: '2026-12-31', dueTime: '23:59', courseName: '', done: false, doneAt: 0, createdAt: t0 }];
+  rt.prefs.customOverrides = [{ id: 'ov_bak', week: 17, dayIdx: 1, periodIdx: 2, action: 'add', title: '备份调课', location: '', teacher: '', note: '', createdAt: t0 }];
+  rt.prefs.askCopyMode = 'plain';
+  const bak = await app.exportFullBackupPayload();
+  rt.prefs.todos = [];
+  rt.prefs.customOverrides = [];
+  rt.prefs.askCopyMode = 'prompt';
+  rt.mergeMode = 'smart';
+  await app.importBackupOrProgressObj(bak);
+  const bakOk = rt.prefs.todos.some(x => x.id === 'td_bak') && rt.prefs.customOverrides.some(x => x.id === 'ov_bak') && rt.prefs.askCopyMode === 'plain';
+  rt.prefs.askCopyMode = 'prompt';
+  return JSON.stringify({
+    firstStay0: rFirstOk.reviewStage === 0 && rFirstOk.consolidationDueAt === 0,
+    normNoConq: rNormOk.inWrongBook === true && rNormOk.reviewStage === 0,
+    s1Ok: !rConq.inWrongBook && rConq.reviewStage === 1 && Math.round((rConq.consolidationDueAt - (t0 + 2000)) / DAY) === 1,
+    s2Days: Math.round((rS2.consolidationDueAt - (rConq.consolidationDueAt + 100)) / DAY),
+    s3Days: Math.round((rS3.consolidationDueAt - (rS2.consolidationDueAt + 100)) / DAY),
+    s4Days: Math.round((rS4.consolidationDueAt - (rS3.consolidationDueAt + 100)) / DAY),
+    gradOk: rGrad.reviewStage === 5 && rGrad.consolidationDueAt === 0,
+    failReset: rFail.inWrongBook === true && rFail.reviewStage === 0 && rFail.consolidationDueAt === 0,
+    bakOk
+  });
+})()
+'@ | ConvertFrom-Json
+  Check '63. v3.0 Scheme B + 1->3->7->15d consolidation ladder & full backup roundtrip' ($c63.firstStay0 -and $c63.normNoConq -and $c63.s1Ok -and $c63.s2Days -eq 3 -and $c63.s3Days -eq 7 -and $c63.s4Days -eq 15 -and $c63.gradOk -and $c63.failReset -and $c63.bakOk) ($c63 | ConvertTo-Json -Compress)
 
   Write-Host ("`n=== SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

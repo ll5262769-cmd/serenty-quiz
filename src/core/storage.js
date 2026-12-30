@@ -33,7 +33,6 @@
     lastCourseId: '',
     sidebarOpen: true,
     unsyncedOps: 0,
-    startupSpace: 'portal',      // 'portal' | 'campus' | 'study'
     modelWireframe: true,
     typingTrailEnabled: true,
     campusMode: (global.__DEFAULT_CAMPUS_MODE__ === 'generic') ? 'generic' : 'hrbust', // 'hrbust' | 'generic'
@@ -43,19 +42,63 @@
     hiddenBuiltinIds: [],
     deletedBuiltinIds: [],
     customTimetable: [],
+    customOverrides: [],
+    todos: [],
+    semesterStartMonday: '',
     customExams: [],
     examSchedules: {},
     dailyTotals: {},
     recentSearches: [],
     printWithExp: true,
+    askCopyMode: 'prompt',       // 'prompt' | 'plain'
     skippedUpdateVersion: '',
     lastUpdateCheckAt: 0
   };
 
+  function normTodoItem(it) {
+    if (!it || typeof it !== 'object') return null;
+    const title = typeof it.title === 'string' ? it.title.trim().slice(0, 80) : '';
+    if (!title) return null;
+    return {
+      id: typeof it.id === 'string' && it.id.trim() ? it.id.trim() : ('td_' + Math.random().toString(36).slice(2, 10)),
+      title,
+      dueDate: typeof it.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(it.dueDate.trim()) ? it.dueDate.trim() : '',
+      dueTime: typeof it.dueTime === 'string' && /^\d{1,2}:\d{2}$/.test(it.dueTime.trim()) ? it.dueTime.trim() : '',
+      courseName: typeof it.courseName === 'string' ? it.courseName.trim().slice(0, 40) : '',
+      done: !!it.done,
+      doneAt: Number(it.doneAt) || 0,
+      createdAt: Number(it.createdAt) || Date.now()
+    };
+  }
+
+  function normOverrideItem(ov) {
+    if (!ov || typeof ov !== 'object') return null;
+    const week = parseInt(ov.week, 10);
+    const dayIdx = parseInt(ov.dayIdx, 10);
+    const periodIdx = parseInt(ov.periodIdx, 10);
+    if (!week || week < 1 || week > 30) return null;
+    if (isNaN(dayIdx) || dayIdx < 0 || dayIdx > 6) return null;
+    if (isNaN(periodIdx) || periodIdx < 0 || periodIdx > 5) return null;
+    const action = (ov.action === 'cancel' || ov.action === 'replace') ? ov.action : 'add';
+    return {
+      id: typeof ov.id === 'string' && ov.id.trim() ? ov.id.trim() : ('ov_' + Math.random().toString(36).slice(2, 10)),
+      week,
+      dayIdx,
+      periodIdx,
+      action,
+      title: typeof ov.title === 'string' ? ov.title.trim().slice(0, 60) : '',
+      location: typeof ov.location === 'string' ? ov.location.trim().slice(0, 40) : '',
+      teacher: typeof ov.teacher === 'string' ? ov.teacher.trim().slice(0, 30) : '',
+      note: typeof ov.note === 'string' ? ov.note.trim().slice(0, 80) : '',
+      createdAt: Number(ov.createdAt) || Date.now()
+    };
+  }
+
   function clonePrefs(src) {
     const defCampus = (global.__DEFAULT_CAMPUS_MODE__ === 'generic') ? 'generic' : 'hrbust';
-    const out = Object.assign({}, DEFAULT_PREFS, src || {});
-    out.startupSpace = (out.startupSpace === 'campus' || out.startupSpace === 'study') ? out.startupSpace : 'portal';
+    const cleanSrc = Object.assign({}, src || {});
+    delete cleanSrc.startupSpace;
+    const out = Object.assign({}, DEFAULT_PREFS, cleanSrc);
     out.campusMode = (out.campusMode === 'generic' || out.campusMode === 'hrbust') ? out.campusMode : defCampus;
     out.schoolName = typeof out.schoolName === 'string' ? out.schoolName.trim().slice(0, 40) : '';
     out.modelWireframe = out.modelWireframe !== false;
@@ -67,6 +110,14 @@
     out.hiddenBuiltinIds = Array.isArray(out.hiddenBuiltinIds) ? out.hiddenBuiltinIds.slice() : [];
     out.deletedBuiltinIds = Array.isArray(out.deletedBuiltinIds) ? out.deletedBuiltinIds.slice() : [];
     out.customTimetable = Array.isArray(out.customTimetable) ? out.customTimetable.slice() : [];
+    out.customOverrides = Array.isArray(out.customOverrides)
+      ? out.customOverrides.map(normOverrideItem).filter(Boolean).slice(0, 200)
+      : [];
+    out.todos = Array.isArray(out.todos)
+      ? out.todos.map(normTodoItem).filter(Boolean).slice(0, 300)
+      : [];
+    out.semesterStartMonday = (typeof out.semesterStartMonday === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(out.semesterStartMonday.trim()))
+      ? out.semesterStartMonday.trim() : '';
     out.customExams = Array.isArray(out.customExams) ? out.customExams.slice() : [];
     out.examSchedules = (out.examSchedules && typeof out.examSchedules === 'object' && !Array.isArray(out.examSchedules))
       ? Object.assign({}, out.examSchedules) : {};
@@ -76,6 +127,7 @@
       ? out.recentSearches.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim().slice(0, 40)).slice(0, 8)
       : [];
     out.printWithExp = out.printWithExp !== false;
+    out.askCopyMode = out.askCopyMode === 'plain' ? 'plain' : 'prompt';
     out.skippedUpdateVersion = typeof out.skippedUpdateVersion === 'string' ? out.skippedUpdateVersion.trim().slice(0, 32) : '';
     out.lastUpdateCheckAt = Number(out.lastUpdateCheckAt) || 0;
     return out;

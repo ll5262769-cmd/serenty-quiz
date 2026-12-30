@@ -9,12 +9,12 @@
   let listeners = new Set();
 
   const state = {
-    status: 'idle', // idle | checking | up_to_date | available | downloading | verifying | need_permission | installing | restarting | pwa_ready | error | unsupported
+    status: 'idle', // idle | checking | up_to_date | available | downloading | verifying | need_permission | installing | restarting | error | unsupported
     platform: 'web',
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '2.4.5'),
+    currentVersion: String(global.__APP_VERSION__ || '3.0.0'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
@@ -34,9 +34,6 @@
     lastCheckedAt: 0,
     hasUnreadBadge: false,
     apkReady: false,
-    pwaWaitingReg: null,
-    pwaRemoteHash: '',
-    pwaCurrentHash: String(global.__PWA_BUILD_HASH__ || ''),
     autoBackupAt: 0
   };
 
@@ -143,15 +140,6 @@
       .join(' | ');
   }
 
-  function isPwaContext() {
-    return !!(
-      !mockAdapter &&
-      !(global.__QUIZ_BRIDGE__ && global.__QUIZ_BRIDGE__.capabilities && global.__QUIZ_BRIDGE__.capabilities.canNativeUpdate) &&
-      (global.location && /^https?:$/i.test(global.location.protocol)) &&
-      (global.__PWA_BUILD_HASH__ || (global.navigator && global.navigator.serviceWorker))
-    );
-  }
-
   function getActiveBridge() {
     if (mockAdapter) return mockAdapter;
     const br = global.__QUIZ_BRIDGE__;
@@ -202,7 +190,7 @@
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '2.4.5'),
+      appVersion: String(global.__APP_VERSION__ || '3.0.0'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
@@ -255,7 +243,7 @@
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '2.4.5');
+    state.currentVersion = String(global.__APP_VERSION__ || '3.0.0');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {
@@ -273,14 +261,6 @@
           state.releasePageUrl = `https://github.com/${state.repo}/releases/latest`;
         }
       } catch (e) {}
-      emit();
-      return getState();
-    }
-
-    if (isPwaContext()) {
-      state.platform = 'pwa';
-      state.installMode = 'pwa';
-      state.manifestUrl = './pwa-version.json';
       emit();
       return getState();
     }
@@ -349,43 +329,6 @@
     emit();
 
     try {
-      if (state.platform === 'pwa' && !mockAdapter) {
-        const res = await fetch('./pwa-version.json?t=' + Date.now(), { cache: 'no-store' });
-        if (!res.ok) throw new Error('拉取版本清单失败（HTTP ' + res.status + '）');
-        const pv = await res.json();
-        const now = Date.now();
-        state.lastCheckedAt = now;
-        if (rt && rt.prefs && store) {
-          rt.prefs.lastUpdateCheckAt = now;
-          store.saveGlobalPrefs(rt.prefs).catch(() => {});
-        }
-        const remVer = normalizeVer(pv && pv.version);
-        const remHash = String((pv && pv.buildHash) || '');
-        state.remoteVersion = remVer;
-        state.pwaRemoteHash = remHash;
-        state.releaseNotes = String((pv && pv.notes) || '');
-        const hasNew = (compareSemver(remVer, state.currentVersion) > 0) ||
-          (!!state.pwaCurrentHash && !!remHash && remHash !== state.pwaCurrentHash);
-        if (hasNew) {
-          state.status = 'available';
-          state.hasUnreadBadge = !(silent && skippedVer && skippedVer === remVer);
-          if (global.navigator && global.navigator.serviceWorker) {
-            try {
-              const reg = await global.navigator.serviceWorker.getRegistration();
-              if (reg) {
-                await reg.update();
-                if (reg.waiting) state.pwaWaitingReg = reg;
-              }
-            } catch (e) {}
-          }
-        } else {
-          state.status = 'up_to_date';
-          state.hasUnreadBadge = false;
-        }
-        emit();
-        return getState();
-      }
-
       const br = getActiveBridge();
       if (!br || typeof br.updateCheck !== 'function') {
         state.status = 'unsupported';
@@ -504,15 +447,6 @@
     emit();
   }
 
-  function notifyPwaWaiting(reg) {
-    state.pwaWaitingReg = reg || null;
-    if (state.status !== 'downloading' && state.status !== 'installing') {
-      state.status = 'pwa_ready';
-      state.hasUnreadBadge = true;
-    }
-    emit();
-  }
-
   async function startUpdate(opts) {
     const o = opts || {};
     const store = o.store || null;
@@ -524,37 +458,6 @@
     }
     if (store && rt) {
       await saveAutoPreUpdateBackup(store, rt);
-    }
-
-    if (state.platform === 'pwa' && !mockAdapter) {
-      if (state.pwaWaitingReg && state.pwaWaitingReg.waiting) {
-        const sw = state.pwaWaitingReg.waiting;
-        global.navigator.serviceWorker.addEventListener('controllerchange', () => {
-          global.location.reload();
-        }, { once: true });
-        sw.postMessage({ type: 'SERENTY_SKIP_WAITING' });
-        state.status = 'restarting';
-        emit();
-        return getState();
-      }
-      if (global.navigator && global.navigator.serviceWorker) {
-        const reg = await global.navigator.serviceWorker.getRegistration();
-        if (reg) {
-          await reg.update();
-          if (reg.waiting) {
-            state.pwaWaitingReg = reg;
-            global.navigator.serviceWorker.addEventListener('controllerchange', () => {
-              global.location.reload();
-            }, { once: true });
-            reg.waiting.postMessage({ type: 'SERENTY_SKIP_WAITING' });
-            state.status = 'restarting';
-            emit();
-            return getState();
-          }
-        }
-      }
-      global.location.reload();
-      return getState();
     }
 
     const br = getActiveBridge();
@@ -703,7 +606,6 @@
     openPermissionSettings,
     openReleasePage,
     handleNativeProgress,
-    notifyPwaWaiting,
     buildFullBackupPayload,
     saveAutoPreUpdateBackup,
     loadAutoPreUpdateBackup,

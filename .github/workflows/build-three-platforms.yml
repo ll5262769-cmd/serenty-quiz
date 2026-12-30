@@ -1,4 +1,4 @@
-name: Build Serenty (Windows EXE + Android APK + iPhone PWA)
+name: Build Serenty (Windows EXE + Android APK)
 
 on:
   workflow_dispatch:
@@ -158,29 +158,10 @@ jobs:
           name: Android-Kotlin-APK
           path: out-android/*
 
-  build-iphone-pwa:
-    name: iPhone PWA Offline Bundle
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Verify PWA version manifest
-        run: |
-          test -f dist/pwa/index.html
-          test -f dist/pwa/pwa-version.json
-          cat dist/pwa/pwa-version.json
-
-      - name: Upload Serenty-iPhone-PWA
-        uses: actions/upload-artifact@v4
-        with:
-          name: Serenty-iPhone-PWA
-          path: dist/pwa/
-
   publish-release:
     name: Publish GitHub Release & Update Manifest
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-windows-tauri, build-android-apk, build-iphone-pwa]
+    needs: [build-windows-tauri, build-android-apk]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -206,7 +187,6 @@ jobs:
           cp "dist/Serenty_三合一专业课刷题.html" release-assets/Serenty_Offline_Quiz.html
           cp "dist/Serenty_通用高校纯净版.html" release-assets/Serenty_Generic_Clean.html
           cp "README_三端打包与使用指南.md" release-assets/Serenty_Installation_Guide.md
-          (cd ci-artifacts/Serenty-iPhone-PWA && zip -r ../../release-assets/Serenty_iPhone_PWA_Offline.zip .)
 
           python3 - <<'PY' "$REPO" "$TAG" "$CERT_SHA256"
           import datetime, hashlib, json, os, re, sys
@@ -215,13 +195,10 @@ jobs:
           version = tag.lstrip('vV')
           assets_dir = 'release-assets'
 
-          with open('ci-artifacts/Serenty-iPhone-PWA/pwa-version.json', 'r', encoding='utf-8') as f:
-              pwa_meta = json.load(f)
-
           with open('shells/android-webview/app/build.gradle.kts', 'r', encoding='utf-8') as f:
               g_txt = f.read()
           m_vc = re.search(r'versionCode\s*=\s*(\d+)', g_txt)
-          version_code = int(m_vc.group(1)) if m_vc else 6
+          version_code = int(m_vc.group(1)) if m_vc else 12
 
           def file_info(fname):
               path = os.path.join(assets_dir, fname)
@@ -241,17 +218,14 @@ jobs:
           portable_name = 'Serenty-Windows-Portable.exe' if 'Serenty-Windows-Portable.exe' in files else None
           apk_name = 'Serenty-Android.apk' if 'Serenty-Android.apk' in files else None
 
-          pwa_notes = str(pwa_meta.get('notes') or '').strip()
           if os.path.exists('RELEASE_NOTES.md'):
               with open('RELEASE_NOTES.md', 'r', encoding='utf-8') as rf:
                   notes = rf.read().strip()
-          elif pwa_notes:
-              notes = f"Serenty v{version}\n{pwa_notes}"
           else:
               notes = (
-                  f"Serenty v{version} · 安卓固定正式签名 + 三端自主检测与一键更新闭环\n"
-                  "1. Android 采用 RSA-4096 固定正式签名，支持直接覆盖升级。\n"
-                  "2. Windows（安装版 / 便携版）、Android、iPhone PWA 均支持自动检测新版、校验 SHA-256 与一键更新（更新前自动整机备份）。"
+                  f"Serenty v{version} · Windows + Android 双端个人学术工作台\n"
+                  "1. 五板块平权工作台：今日总览、日程与自习推荐、专业刷题、成绩档案（v3.1 就绪）、校园教务。\n"
+                  "2. Android 采用 RSA-4096 固定正式签名，支持应用内校验 SHA-256 与直接覆盖升级。"
               )
 
           manifest = {
@@ -262,12 +236,7 @@ jobs:
               'releaseUrl': f'https://github.com/{repo}/releases/tag/{tag}',
               'notes': notes,
               'windows': {},
-              'android': None,
-              'pwa': {
-                  'version': pwa_meta.get('version', version),
-                  'buildHash': pwa_meta.get('buildHash', ''),
-                  'url': f"https://{repo.split('/')[0]}.github.io/{repo.split('/')[1]}/"
-              }
+              'android': None
           }
           owner, repo_name = repo.split('/', 1)
           asset_tag = f'assets-{tag}'
@@ -321,13 +290,13 @@ jobs:
             REL_TITLE=$(head -n 1 RELEASE_NOTES.md | sed 's/^#* *//')
           else
             NOTES_FILE="release-notes.md"
-            REL_TITLE="Serenty ${TAG} · 安卓固定签名与三端一键更新"
+            REL_TITLE="Serenty ${TAG} · 双端个人学术工作台"
             cat > "$NOTES_FILE" <<EOF
-          # Serenty ${TAG} · 安卓固定签名与三端一键更新闭环
+          # Serenty ${TAG} · 双端个人学术工作台
 
           ## 主要更新
-          - **Android 固定正式签名（RSA-4096）**：经 \`apksigner verify\` 校验后发布 Release APK。
-          - **三端自主检测与一键更新**：Windows 安装版/便携版、Android APK、iPhone PWA 均支持自动检测新版、校验 SHA-256 与一键更新。
+          - **Windows + Android 双端固定签名与高速更新**：经 \`apksigner verify\` 校验后发布 Release APK，jsDelivr \`.exe.bin\` 竞速 + GitHub Pages 镜像回退。
+          - **五板块平权工作台**：今日总览、日程与实时自习推荐、双模复制刷题与跨天巩固、成绩档案、教务工具。
 
           ## 校验说明
           所有附件 SHA-256 见 \`SHA256SUMS.txt\`；更新元数据见 \`update-manifest.json\`。
@@ -373,12 +342,12 @@ jobs:
           git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${ASSET_TAG}"
           echo "Pushed asset mirror tag ${ASSET_TAG} (served by jsDelivr /gh)."
 
-      - name: Trigger Pages site deploy (PWA + update mirror)
+      - name: Trigger Pages update mirror deploy
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
           # workflow_run does not fire for tag pushes in this repository, so dispatch the
-          # Pages deploy explicitly on main (workflow_dispatch is allowed with GITHUB_TOKEN).
-          gh workflow run deploy-iphone-pwa.yml --ref main
-          echo "Dispatched Pages deploy on main for release ${TAG}."
+          # Pages update mirror deploy explicitly on main.
+          gh workflow run deploy-update-mirror.yml --ref main
+          echo "Dispatched Pages update mirror deploy on main for release ${TAG}."

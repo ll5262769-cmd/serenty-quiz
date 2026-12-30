@@ -30,6 +30,7 @@ $jsFiles = @(
   'src\core\updater.js',
   'src\core\campus.js',
   'src\core\engine.js',
+  'src\core\today.js',
   'src\core\particles.js',
   'src\core\hrbust-model.js',
   'src\core\typing-trail.js',
@@ -42,46 +43,10 @@ $jsBundle = ($jsFiles | ForEach-Object {
 $faviconSvg = [System.IO.File]::ReadAllText((Join-Path $projRoot 'assets\icons\favicon-adaptive.svg'), $utf8NoBom).Trim()
 $faviconUri = 'data:image/svg+xml;charset=utf-8,' + [Uri]::EscapeDataString($faviconSvg)
 
-function Build-AppHtml([bool]$withPwa, [string]$editionMode = 'hrbust', [string]$pwaBuildHash = '') {
+function Build-AppHtml([string]$editionMode = 'hrbust') {
   $isGeneric = ($editionMode -eq 'generic')
   $embedJs = if ($isGeneric) { '[]' } else { $coursesArrayJs }
   $defaultCampusMode = if ($isGeneric) { 'generic' } else { 'hrbust' }
-  $pwaHashJs = if ($withPwa -and $pwaBuildHash) { "window.__PWA_BUILD_HASH__ = '$pwaBuildHash';" } else { '' }
-  $pwaHead = ''
-  $pwaSw = ''
-  if ($withPwa) {
-    $pwaHead = @"
-<link rel="manifest" href="./manifest.webmanifest" />
-<link id="app-touch-icon" rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon-180.png" />
-<meta name="apple-mobile-web-app-title" content="Serenty" />
-"@
-    $pwaSw = @"
-<script>
-if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
-  window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js', { scope: './' }).then(function(reg) {
-      if (reg.waiting && navigator.serviceWorker.controller && window.UQ && window.UQ.updater) {
-        window.UQ.updater.notifyPwaWaiting(reg);
-      }
-      reg.addEventListener('updatefound', function() {
-        var nw = reg.installing;
-        if (!nw) return;
-        nw.addEventListener('statechange', function() {
-          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-            if (window.UQ && window.UQ.updater && typeof window.UQ.updater.notifyPwaWaiting === 'function') {
-              window.UQ.updater.notifyPwaWaiting(reg);
-            }
-            var t = document.getElementById('toast');
-            if (t) { t.textContent = '发现新版本，可在「设置 → 应用更新」点击更新'; t.classList.add('show'); setTimeout(function(){ t.classList.remove('show'); }, 3200); }
-          }
-        });
-      });
-    }).catch(function() {});
-  });
-}
-</script>
-"@
-  }
 
   return @"
 <!DOCTYPE html>
@@ -92,11 +57,8 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 <meta name="color-scheme" content="light dark" />
 <meta name="theme-color" content="#F5F4EF" id="meta-theme" />
 <meta name="format-detection" content="telephone=no, email=no, address=no" />
-<meta name="apple-mobile-web-app-capable" content="yes" />
-<meta name="apple-mobile-web-app-status-bar-style" content="default" />
 <link id="app-favicon" rel="icon" type="image/svg+xml" href="$faviconUri" />
-$pwaHead
-<title>Serenty · 校园与专业课工作台</title>
+<title>Serenty · 个人学术工作台</title>
 <script>
 (function(){try{var t=localStorage.getItem('serenty_theme_boot');if(t==='dark'||(!t&&window.matchMedia&&window.matchMedia('(prefers-color-scheme:dark)').matches)){document.documentElement.setAttribute('data-theme','dark');var m=document.getElementById('meta-theme');if(m)m.setAttribute('content','#1F1E1D');}}catch(e){}})();
 </script>
@@ -104,23 +66,38 @@ $pwaHead
 $css
 </style>
 </head>
-<body data-space="portal">
-<!-- Space 1: Serenty Astrolabe Portal (with 3D HRBUST Main Building) -->
-<section id="portal-view" class="portal-view" aria-label="Serenty 星仪门户"></section>
+<body data-space="today">
+<!-- Unified Equal-Weight Left Rail (Desktop >=960px collapsible, Mobile & Study auto-drawer) -->
+<div class="nav-drawer-mask" id="nav-drawer-mask" aria-hidden="true"></div>
+<aside class="app-rail" id="app-rail" aria-label="主导航"></aside>
 
-<!-- Space 2: Standalone Campus Academic Space -->
-<section id="campus-view" class="campus-view" aria-label="校园教务空间"></section>
+<div class="app-stage" id="app-stage">
+  <!-- Minimalist Workspace Topbar (shown on today | schedule | grades | campus) -->
+  <header class="ws-topbar" id="ws-topbar"></header>
 
-<!-- Space 3: Standalone Quiz Study Space (existing DOM preserved) -->
-<header class="topbar" id="topbar"></header>
-<button class="zen-exit-btn" data-act="toggle-zen" title="退出纯净模式 (Esc / Z)">退出纯净</button>
+  <!-- Space 1: Today Overview (default landing) -->
+  <section id="today-view" class="ws-view today-view" aria-label="今日总览"></section>
 
-<div class="layout" id="layout">
-  <main class="main-col" id="main-col"></main>
-  <aside class="pc-workbench" id="pc-workbench" aria-label="学习工作台"></aside>
+  <!-- Space 2: Schedule & Live Study Room Space -->
+  <section id="schedule-view" class="ws-view schedule-view" aria-label="日程与自习空间"></section>
+
+  <!-- Space 4: Grades Archive (Stage 2 Ready) -->
+  <section id="grades-view" class="ws-view grades-view" aria-label="成绩档案"></section>
+
+  <!-- Space 5: Campus Academic Tools -->
+  <section id="campus-view" class="campus-view" aria-label="校园教务工具"></section>
+
+  <!-- Space 3: Study Space (preserved dual-pane DOM for zero regression) -->
+  <header class="topbar" id="topbar"></header>
+  <button class="zen-exit-btn" data-act="toggle-zen" title="退出纯净模式 (Esc / Z)">退出纯净</button>
+
+  <div class="layout" id="layout">
+    <main class="main-col" id="main-col"></main>
+    <aside class="pc-workbench" id="pc-workbench" aria-label="学习工作台"></aside>
+  </div>
+
+  <nav class="mobile-tabbar" id="mobile-tabbar" aria-label="题库分区"></nav>
 </div>
-
-<nav class="mobile-tabbar" id="mobile-tabbar" aria-label="题库分区"></nav>
 
 <!-- Mobile Workbench Drawer (Left, <1024px) -->
 <div class="modal-mask drawer-left" id="workbench-drawer" role="dialog" aria-modal="true" aria-label="学习面板">
@@ -366,23 +343,53 @@ $css
   <div class="lb-stage"><div class="lb-inner" id="lb-inner"></div></div>
 </div>
 
-<!-- Focus Astrolabe Screensaver Overlay (On-demand, 0% idle cost) -->
-<div class="focus-overlay" id="focus-overlay" role="dialog" aria-modal="true" aria-label="专注星仪">
+<!-- Focus 3D Main Building & Astrolabe Screensaver Overlay (On-demand, 0% idle cost) -->
+<div class="focus-overlay" id="focus-overlay" role="dialog" aria-modal="true" aria-label="专注 · 3D 新主楼与星仪">
   <canvas id="focus-dust-canvas"></canvas>
-  <div class="focus-stage">
-    <div class="orbit-scene" id="orbit-scene">
-      <svg class="orbit-ring-svg" viewBox="0 0 290 290" aria-hidden="true">
-        <ellipse cx="145" cy="145" rx="122" ry="50" fill="none" stroke="var(--line)" stroke-width="1" opacity="0.5" transform="rotate(-18 145 145)"/>
-        <ellipse cx="145" cy="145" rx="108" ry="70" fill="none" stroke="var(--accent-line)" stroke-width="1" opacity="0.45" transform="rotate(24 145 145)"/>
-      </svg>
-      <div id="focus-astrolabe-slot"></div>
+  <div class="focus-topbar">
+    <div class="focus-tb-left">
+      <span class="focus-tb-title" id="focus-stage-title">专注 · 哈尔滨理工大学 新主楼</span>
+      <span class="focus-timer-inline" id="focus-timer">25:00</span>
     </div>
-    <div class="focus-timer" id="focus-timer">25:00</div>
-    <div style="font-size:12.5px;color:var(--ink2);margin-top:-10px;">专注星仪 · 电工公式轨道屏保</div>
-    <div class="focus-controls">
-      <button class="btn-primary" style="height:36px;padding:0 18px;" id="focus-toggle-btn">开始专注</button>
-      <button class="btn-soft" style="height:36px;padding:0 16px;" id="focus-reset-btn">重置</button>
-      <button class="btn-soft" style="height:36px;padding:0 16px;" id="focus-close-btn">返回</button>
+    <div class="focus-tb-right">
+      <div class="tier-seg" id="seg-focus-visual" role="group" aria-label="专注背景切换">
+        <button class="on" data-act="focus-set-visual" data-val="model" id="focus-vis-model-btn">3D 新主楼</button>
+        <button data-act="focus-set-visual" data-val="orbit">轨道星仪</button>
+      </div>
+      <button class="btn-primary" style="height:32px;padding:0 14px;font-size:12.5px;" id="focus-toggle-btn">开始专注</button>
+      <button class="btn-soft" style="height:32px;padding:0 12px;font-size:12.5px;" id="focus-reset-btn">重置</button>
+      <button class="btn-soft" style="height:32px;padding:0 12px;font-size:12.5px;" id="focus-close-btn">返回</button>
+    </div>
+  </div>
+  <div class="focus-visual-area">
+    <div class="hrbust-stage" id="hrbust-stage">
+      <div class="hrbust-canvas-box">
+        <canvas id="hrbust-canvas" aria-label="3D点云模型"></canvas>
+      </div>
+      <div class="stage-footer">
+        <div class="stage-hud-left">
+          <span class="hud-name" id="focus-hud-name">哈尔滨理工大学 · 新主楼</span>
+          <span class="hud-hint">拖拽 360° 旋转 · 滚轮缩放 · 双击全屏 · 点击波纹</span>
+        </div>
+        <div class="stage-hud-right" role="toolbar" aria-label="3D模型视角控制">
+          <button class="cam-btn active" data-act="portal-cam" data-val="hero">斜仰视</button>
+          <button class="cam-btn" data-act="portal-cam" data-val="front">正立面</button>
+          <button class="cam-btn" data-act="portal-cam" data-val="aerial">鸟瞰</button>
+          <span class="cam-sep"></span>
+          <button class="cam-btn active" data-act="portal-wire">线框</button>
+          <button class="cam-btn" data-act="portal-reassemble">星尘重组</button>
+        </div>
+      </div>
+    </div>
+    <div class="focus-stage" id="focus-orbit-wrap" hidden>
+      <div class="orbit-scene" id="orbit-scene">
+        <svg class="orbit-ring-svg" viewBox="0 0 290 290" aria-hidden="true">
+          <ellipse cx="145" cy="145" rx="122" ry="50" fill="none" stroke="var(--line)" stroke-width="1" opacity="0.5" transform="rotate(-18 145 145)"/>
+          <ellipse cx="145" cy="145" rx="108" ry="70" fill="none" stroke="var(--accent-line)" stroke-width="1" opacity="0.45" transform="rotate(24 145 145)"/>
+        </svg>
+        <div id="focus-astrolabe-slot"></div>
+      </div>
+      <div class="focus-orbit-sub" id="focus-orbit-sub">专注星仪 · 电工公式轨道屏保</div>
     </div>
   </div>
 </div>
@@ -400,16 +407,14 @@ $css
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.4.5';
+window.__APP_VERSION__ = '3.0.0';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
-$pwaHashJs
 window.__EMBEDDED_COURSES__ = $embedJs;
 </script>
 <script>
 $jsBundle
 </script>
-$pwaSw
 </body>
 </html>
 "@
@@ -448,7 +453,7 @@ $distDir = Join-Path $projRoot 'dist'
 New-Item -ItemType Directory -Force $distDir | Out-Null
 
 # Always generate lightweight generic pure edition (0 preset courses, generic mode)
-$genericHtml = Build-AppHtml $false 'generic'
+$genericHtml = Build-AppHtml 'generic'
 $outDistGeneric = Join-Path $distDir 'Serenty_通用高校纯净版.html'
 [System.IO.File]::WriteAllText($outDistGeneric, $genericHtml, $utf8NoBom)
 
@@ -459,7 +464,7 @@ if ($Edition -eq 'generic') {
   exit 0
 }
 
-$singleHtml = Build-AppHtml $false 'hrbust'
+$singleHtml = Build-AppHtml 'hrbust'
 
 $outDistSerenty = Join-Path $distDir 'Serenty_三合一专业课刷题.html'
 $outDistLegacy = Join-Path $distDir '三合一专业课_考前交互刷题版.html'
@@ -481,177 +486,21 @@ $androidFrontDir = Join-Path $projRoot 'shells\android-webview\app\src\main\asse
 New-Item -ItemType Directory -Force $androidFrontDir | Out-Null
 [System.IO.File]::WriteAllText((Join-Path $androidFrontDir 'index.html'), $singleHtml, $utf8NoBom)
 
-# 4. iPhone PWA Offline Bundle (dist/pwa)
-$pwaDir = Join-Path $distDir 'pwa'
-$pwaIconsDir = Join-Path $pwaDir 'icons'
-if (Test-Path -LiteralPath $pwaDir) { Remove-Item -Recurse -Force $pwaDir }
-New-Item -ItemType Directory -Force $pwaIconsDir | Out-Null
-
-$pwaHtmlPre = Build-AppHtml $true 'hrbust' ''
-$pwaIndexPath = Join-Path $pwaDir 'index.html'
-$shaObj = [System.Security.Cryptography.SHA256]::Create()
-$preBytes = $utf8NoBom.GetBytes($pwaHtmlPre)
-$hashHex = ([System.BitConverter]::ToString($shaObj.ComputeHash($preBytes)) -replace '-', '').Substring(0, 8).ToLowerInvariant()
-$shaObj.Dispose()
-$pwaHtml = Build-AppHtml $true 'hrbust' $hashHex
-[System.IO.File]::WriteAllText($pwaIndexPath, $pwaHtml, $utf8NoBom)
-
-$iconSrcDir = Join-Path $projRoot 'assets\icons'
-$pwaIconFiles = @(
-  'apple-touch-icon-180.png',
-  'icon-192.png',
-  'icon-512.png',
-  'icon-512-maskable.png',
-  'apple-touch-icon-180-dark.png',
-  'icon-192-dark.png',
-  'icon-512-dark.png',
-  'icon-512-maskable-dark.png'
-)
-foreach ($fn in $pwaIconFiles) {
-  Copy-Item -LiteralPath (Join-Path $iconSrcDir $fn) -Destination (Join-Path $pwaIconsDir $fn) -Force
+# 4. Clean legacy iPhone PWA artifacts (retired in v3.0.0)
+$legacyPwaDir = Join-Path $distDir 'pwa'
+if (Test-Path -LiteralPath $legacyPwaDir) { Remove-Item -Recurse -Force $legacyPwaDir }
+foreach ($legacyZip in @('Serenty_iPhone_PWA离线包.zip', 'Serenty_三端源码与云端打包工程.zip')) {
+  $lzPath = Join-Path $distDir $legacyZip
+  if (Test-Path -LiteralPath $lzPath) { Remove-Item -Force $lzPath }
 }
 
-$manifestJson = @'
-{
-  "name": "Serenty",
-  "short_name": "Serenty",
-  "description": "Serenty 校园教务与三合一专业课离线工作台",
-  "start_url": "./",
-  "scope": "./",
-  "display": "standalone",
-  "orientation": "portrait-primary",
-  "background_color": "#F5F4EF",
-  "theme_color": "#F5F4EF",
-  "icons": [
-    {
-      "src": "./icons/icon-192.png",
-      "sizes": "192x192",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "./icons/icon-512.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "any"
-    },
-    {
-      "src": "./icons/icon-512-maskable.png",
-      "sizes": "512x512",
-      "type": "image/png",
-      "purpose": "maskable"
-    }
-  ]
-}
-'@
-[System.IO.File]::WriteAllText((Join-Path $pwaDir 'manifest.webmanifest'), $manifestJson, $utf8NoBom)
-
-$pwaVerJson = @"
-{
-  "version": "2.4.5",
-  "buildHash": "$hashHex",
-  "publishedAt": "$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))",
-  "notes": "v2.4.5 修复 jsDelivr 直连下载：exe 以 .exe.bin 分发 + GitHub/Pages 清单并发竞速 + 失败自动切换"
-}
-"@
-[System.IO.File]::WriteAllText((Join-Path $pwaDir 'pwa-version.json'), $pwaVerJson, $utf8NoBom)
-
-$swJs = @"
-const CACHE_NAME = 'serenty-pwa-v2-$hashHex';
-const PRECACHE_URLS = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './icons/apple-touch-icon-180.png',
-  './icons/icon-192.png',
-  './icons/icon-512.png',
-  './icons/icon-512-maskable.png',
-  './icons/apple-touch-icon-180-dark.png',
-  './icons/icon-192-dark.png',
-  './icons/icon-512-dark.png',
-  './icons/icon-512-maskable-dark.png'
-];
-
-self.addEventListener('install', (event) => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE_URLS))
-  );
-});
-
-self.addEventListener('message', (event) => {
-  if (event && event.data && event.data.type === 'SERENTY_SKIP_WAITING') {
-    self.skipWaiting();
-  }
-});
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))
-    ).then(() => self.clients.claim())
-  );
-});
-
-self.addEventListener('fetch', (event) => {
-  const req = event.request;
-  if (req.method !== 'GET') return;
-  const url = new URL(req.url);
-  if (url.origin !== self.location.origin) return;
-  if (url.pathname.endsWith('/pwa-version.json')) {
-    event.respondWith(fetch(req, { cache: 'no-store' }));
-    return;
-  }
-
-  if (req.mode === 'navigate') {
-    event.respondWith(
-      caches.match('./index.html').then((cached) =>
-        cached || fetch(req).then((resp) => {
-          const clone = resp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', clone));
-          return resp;
-        })
-      ).catch(() => caches.match('./index.html'))
-    );
-    return;
-  }
-
-  event.respondWith(
-    caches.match(req).then((cached) => {
-      if (cached) return cached;
-      return fetch(req).then((resp) => {
-        if (resp && resp.status === 200 && resp.type === 'basic') {
-          const clone = resp.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
-        }
-        return resp;
-      });
-    })
-  );
-});
-"@
-[System.IO.File]::WriteAllText((Join-Path $pwaDir 'sw.js'), $swJs, $utf8NoBom)
-
-$headersTxt = @"
-/sw.js
-  Cache-Control: no-cache
-/pwa-version.json
-  Cache-Control: no-cache
-  Content-Type: application/json; charset=utf-8
-/manifest.webmanifest
-  Cache-Control: no-cache
-  Content-Type: application/manifest+json; charset=utf-8
-"@
-[System.IO.File]::WriteAllText((Join-Path $pwaDir '_headers'), $headersTxt, $utf8NoBom)
-
-# 5. Package clean POSIX ZIP archives locally in dist\ (+ mirror to Google Drive when mounted)
-$pwaZipLocal = Join-Path $distDir 'Serenty_iPhone_PWA离线包.zip'
-New-PosixZip $pwaDir $pwaZipLocal $null
-
-$srcZipLocal = Join-Path $distDir 'Serenty_三端源码与云端打包工程.zip'
+# 5. Package clean POSIX ZIP source archive locally in dist\ (+ mirror to Google Drive only with -SyncDrive)
+$srcZipLocal = Join-Path $distDir 'Serenty_源码与云端打包工程.zip'
 New-PosixZip $projRoot $srcZipLocal {
   param($rel)
   if ($rel -match '^\.git/') { return $true }
   if ($rel -match '^dist/release/') { return $true }
+  if ($rel -match '^dist/pwa/') { return $true }
   if ($rel -match '^shots/') { return $true }
   if ($rel -match '^dist/[^/]+\.html$') { return $true }
   if ($rel -match '^dist/[^/]+\.zip$') { return $true }
@@ -661,9 +510,8 @@ New-PosixZip $projRoot $srcZipLocal {
 }
 
 if ($SyncDrive -and $hasDrive) {
-  Copy-Item -LiteralPath $pwaZipLocal -Destination (Join-Path $driveDir 'Serenty_iPhone_PWA离线包.zip') -Force
-  Copy-Item -LiteralPath $srcZipLocal -Destination (Join-Path $driveDir 'Serenty_三端源码与云端打包工程.zip') -Force
-  Copy-Item -LiteralPath (Join-Path $projRoot 'README_三端打包与使用指南.md') -Destination (Join-Path $driveDir 'Serenty_三端安装与使用指南.md') -Force
+  Copy-Item -LiteralPath $srcZipLocal -Destination (Join-Path $driveDir 'Serenty_源码与云端打包工程.zip') -Force
+  Copy-Item -LiteralPath (Join-Path $projRoot 'README_三端打包与使用指南.md') -Destination (Join-Path $driveDir 'Serenty_安装与使用指南.md') -Force
   Write-Output "Drive synced: True (-SyncDrive enabled)"
 } else {
   Write-Output "Drive synced: False (skipped by default; pass -SyncDrive to mirror)"
@@ -671,10 +519,7 @@ if ($SyncDrive -and $hasDrive) {
 
 $fiHtml = Get-Item -LiteralPath $outDistSerenty
 $fiGen = Get-Item -LiteralPath $outDistGeneric
-$fiPwaZip = Get-Item -LiteralPath $pwaZipLocal
 $fiSrcZip = Get-Item -LiteralPath $srcZipLocal
 Write-Output ("BUILD OK! Single HTML: {0:N0} bytes ({1:N2} MB)" -f $fiHtml.Length, ($fiHtml.Length / 1MB))
 Write-Output ("Generic Pure HTML: {0:N0} bytes ({1:N2} MB)" -f $fiGen.Length, ($fiGen.Length / 1MB))
-Write-Output ("PWA Cache: serenty-pwa-v2-$hashHex")
-Write-Output ("PWA ZIP:   {0:N0} bytes -> $pwaZipLocal" -f $fiPwaZip.Length)
 Write-Output ("SRC ZIP:   {0:N0} bytes -> $srcZipLocal" -f $fiSrcZip.Length)

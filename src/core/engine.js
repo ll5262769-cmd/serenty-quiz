@@ -3,6 +3,8 @@
   const UQ = (global.UQ = global.UQ || {});
 
   const DISP_KEYS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H'];
+  const DAY_MS = 86400000;
+  const CONSOLIDATION_DAYS = [1, 3, 7, 15];
 
   function shuffleArr(arr) {
     const res = arr.slice();
@@ -128,6 +130,7 @@
     const now = (opts && opts.now) || Date.now();
     const cooldownMs = ((opts && opts.cooldownSec) !== undefined ? opts.cooldownSec : 600) * 1000;
     const inRetestRound = !!(opts && opts.inRetestRound);
+    const inConsolidation = !!(opts && opts.inConsolidation);
     const roundNum = Math.max(1, Number(opts && opts.round) || 1);
 
     const next = Object.assign({}, UQ.merge.normRec(rec));
@@ -137,21 +140,34 @@
     next.mastery = stepMastery(next.mastery, isOk);
     next.answeredRound = roundNum;
 
-    let feedback = { movedOut: false, conquered: false, antiFakeBlocked: false, streakNow: next.streak, mastery: next.mastery };
+    let feedback = {
+      movedOut: false,
+      conquered: false,
+      antiFakeBlocked: false,
+      streakNow: next.streak,
+      mastery: next.mastery,
+      consolidationAdvanced: false,
+      consolidationGraduated: false,
+      nextConsolidationDays: 0
+    };
 
     if (isOk) {
       next.status = 'correct';
       if (wasInWrongBook) {
         if (inRetestRound) {
           // Scheme B: only retest round conquest extinguishes the flame & archives into "已攻克"
+          // After conquest, enter cross-day anti-forgetting ladder stage 1 (1d -> 3d -> 7d -> 15d).
           next.inWrongBook = false;
           next.conqueredAt = now;
           next.wrongBookUpdatedAt = now;
           next.streak = (next.streak || 0) + 1;
           next.lastValidCorrectAt = now;
           next.nextReviewAt = 0;
+          next.reviewStage = 1;
+          next.consolidationDueAt = now + CONSOLIDATION_DAYS[0] * DAY_MS;
           feedback.movedOut = true;
           feedback.conquered = true;
+          feedback.nextConsolidationDays = CONSOLIDATION_DAYS[0];
         } else {
           // Normal practice answer right does NOT extinguish flame or leave active wrong book
           next.lastValidCorrectAt = now;
@@ -161,6 +177,20 @@
         next.streak = (next.streak || 0) + 1;
         next.lastValidCorrectAt = now;
         next.nextReviewAt = 0;
+        // Advance ONLY questions already inside the consolidation ladder (never enqueue first-try correct items).
+        if (next.reviewStage >= 1 && next.reviewStage <= 4 && (inConsolidation || (next.consolidationDueAt > 0 && now >= next.consolidationDueAt))) {
+          if (next.reviewStage < 4) {
+            next.reviewStage += 1;
+            const days = CONSOLIDATION_DAYS[next.reviewStage - 1];
+            next.consolidationDueAt = now + days * DAY_MS;
+            feedback.consolidationAdvanced = true;
+            feedback.nextConsolidationDays = days;
+          } else {
+            next.reviewStage = 5;
+            next.consolidationDueAt = 0;
+            feedback.consolidationGraduated = true;
+          }
+        }
       }
       feedback.streakNow = next.streak;
     } else {
@@ -172,6 +202,8 @@
       next.conqueredAt = 0;
       next.wrongBookUpdatedAt = now;
       next.nextReviewAt = now + cooldownMs;
+      next.reviewStage = 0;
+      next.consolidationDueAt = 0;
       feedback.streakNow = 0;
     }
     return { record: next, feedback };
@@ -405,16 +437,57 @@
     return out.map(x => x.id);
   }
 
-  function countDueWrong(idx, progress) {
+  function countDueWrong(idx, progress, now) {
     if (!idx) return 0;
     const recs = (progress && progress.records) || {};
-    const now = Date.now();
+    const ts = Number(now) || Date.now();
     let cnt = 0;
     idx.qMap.forEach(q => {
       const r = recs[q.id];
-      if (r && r.inWrongBook && (Number(r.nextReviewAt) || 0) <= now) cnt++;
+      if (r && r.inWrongBook && (Number(r.nextReviewAt) || 0) <= ts) cnt++;
     });
     return cnt;
+  }
+
+  function getDueConsolidationIds(idx, progress, now) {
+    if (!idx) return [];
+    const recs = (progress && progress.records) || {};
+    const ts = Number(now) || Date.now();
+    const out = [];
+    idx.qMap.forEach(q => {
+      const r = recs[q.id];
+      if (!r || r.inWrongBook) return;
+      const st = Number(r.reviewStage) || 0;
+      const dueAt = Number(r.consolidationDueAt) || 0;
+      if (st >= 1 && st <= 4 && dueAt > 0 && dueAt <= ts) {
+        out.push({ id: q.id, dueAt, stage: st });
+      }
+    });
+    out.sort((a, b) => (a.dueAt - b.dueAt) || (a.stage - b.stage));
+    return out.map(x => x.id);
+  }
+
+  function getDueReviewIds(idx, progress, now) {
+    if (!idx) return [];
+    const recs = (progress && progress.records) || {};
+    const ts = Number(now) || Date.now();
+    const seen = new Set();
+    const out = [];
+    idx.qMap.forEach(q => {
+      const r = recs[q.id];
+      if (!r || !r.inWrongBook) return;
+      if ((Number(r.nextReviewAt) || 0) <= ts) {
+        seen.add(q.id);
+        out.push(q.id);
+      }
+    });
+    getDueConsolidationIds(idx, progress, ts).forEach(id => {
+      if (!seen.has(id)) {
+        seen.add(id);
+        out.push(id);
+      }
+    });
+    return out;
   }
 
   function computeOverallStats(idx, progress) {
@@ -446,6 +519,8 @@
 
   UQ.engine = {
     DISP_KEYS,
+    DAY_MS,
+    CONSOLIDATION_DAYS,
     shuffleArr,
     shuffleDifferent,
     indexCourse,
@@ -462,6 +537,8 @@
     getWrongBookIds,
     getConqueredWrongIds,
     countDueWrong,
+    getDueConsolidationIds,
+    getDueReviewIds,
     computeOverallStats
   };
 })(window);

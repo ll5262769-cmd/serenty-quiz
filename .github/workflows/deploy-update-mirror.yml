@@ -1,14 +1,10 @@
-name: Deploy Serenty Site (PWA + Update Mirror) to GitHub Pages
+name: Deploy Serenty Update Mirror to GitHub Pages
 
 on:
   workflow_dispatch:
   workflow_run:
-    workflows: ["Build Serenty (Windows EXE + Android APK + iPhone PWA)"]
+    workflows: ["Build Serenty (Windows EXE + Android APK)"]
     types: [completed]
-  push:
-    branches: [main]
-    paths:
-      - 'dist/pwa/**'
 
 permissions:
   contents: read
@@ -30,7 +26,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Assemble site (released PWA + versioned update mirror)
+      - name: Assemble versioned update mirror site
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -38,30 +34,25 @@ jobs:
           set -euo pipefail
           rm -rf site dl
           mkdir -p site
-          # Fallback when no release exists yet: deploy the checked-in PWA bundle.
-          if [ -d dist/pwa ]; then
-            cp -a dist/pwa/. site/
-          fi
           touch site/.nojekyll
           TAG=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
           if [ -z "$TAG" ]; then
-            echo "No published release found; deploying checked-in PWA only."
+            echo "No published release found; writing minimal placeholder page."
+            cat > site/index.html <<'HTML'
+          <!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>Serenty 更新镜像</title></head><body><h1>Serenty Update Mirror</h1><p>暂无已发布版本。</p></body></html>
+          HTML
             exit 0
           fi
           echo "Latest release: $TAG"
           mkdir -p dl
           gh release download "$TAG" -R "$REPO" -D dl \
-            --pattern 'Serenty_iPhone_PWA_Offline.zip' \
             --pattern 'update-manifest.json' \
             --pattern '*.exe' \
             --pattern 'Serenty-Android.apk'
-          # The released PWA bundle is the single source of truth for the site root.
-          rm -rf site/icons site/index.html site/sw.js site/manifest.webmanifest site/pwa-version.json site/_headers
-          unzip -q -o dl/Serenty_iPhone_PWA_Offline.zip -d site
           mkdir -p "site/updates/$TAG"
           find dl -maxdepth 1 -type f \( -name '*.exe' -o -name 'Serenty-Android.apk' \) -exec cp -f {} "site/updates/$TAG/" \;
           python3 - "$TAG" "$REPO" <<'PY'
-          import json, os, sys
+          import html, json, os, sys
           tag, repo = sys.argv[1], sys.argv[2]
           owner, name = repo.split('/', 1)
           base = f'https://{owner.lower()}.github.io/{name}/'
@@ -89,6 +80,10 @@ jobs:
               raise SystemExit('release manifest has no mirrorable assets')
           with open('site/update-manifest.json', 'w', encoding='utf-8') as f:
               json.dump(manifest, f, ensure_ascii=False, indent=2)
+          links = ''.join(f'<li><a href="updates/{html.escape(tag)}/{html.escape(fn)}">{html.escape(fn)}</a></li>' for fn in mirrored)
+          page = f'<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Serenty {html.escape(tag)} 更新镜像</title><style>body{{font-family:-apple-system,"Microsoft YaHei",sans-serif;max-width:640px;margin:48px auto;padding:0 20px;background:#F5F4EF;color:#1F1E1C;line-height:1.7}}a{{color:#C96442;text-decoration:none}}code{{background:#EFEDE6;padding:2px 6px;border-radius:4px}}</style></head><body><h1>Serenty {html.escape(tag)}</h1><p>Windows / Android 双端更新镜像站。清单地址：<code><a href="update-manifest.json">update-manifest.json</a></code></p><ul>{links}</ul></body></html>'
+          with open('site/index.html', 'w', encoding='utf-8') as f:
+              f.write(page)
           print('Mirror manifest version:', manifest.get('version'), 'tag:', tag)
           for fn in mirrored:
               print('  mirror asset:', fn)

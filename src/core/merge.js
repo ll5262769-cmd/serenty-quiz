@@ -53,7 +53,9 @@
         nextReviewAt: 0,
         mastery: 0,
         conqueredAt: 0,
-        answeredRound: 0
+        answeredRound: 0,
+        reviewStage: 0,
+        consolidationDueAt: 0
       };
     }
     const status = r.status || 'unseen';
@@ -70,6 +72,9 @@
     }
     const conqueredAt = inWb ? 0 : (Number(r.conqueredAt) || 0);
     const answeredRound = Number(r.answeredRound) || ((status && status !== 'unseen') ? 1 : 0);
+    const rawStage = Number(r.reviewStage);
+    const reviewStage = inWb ? 0 : ((typeof rawStage === 'number' && !isNaN(rawStage)) ? Math.max(0, Math.min(5, Math.trunc(rawStage))) : 0);
+    const consolidationDueAt = (inWb || reviewStage < 1 || reviewStage > 4) ? 0 : (Number(r.consolidationDueAt) || 0);
     return {
       status,
       choice: r.choice === undefined ? null : r.choice,
@@ -88,7 +93,9 @@
       nextReviewAt: Number(r.nextReviewAt) || 0,
       mastery,
       conqueredAt,
-      answeredRound
+      answeredRound,
+      reviewStage,
+      consolidationDueAt
     };
   }
 
@@ -109,6 +116,11 @@
 
     const mergedInWb = wbSrc.inWrongBook;
     const mergedConqueredAt = mergedInWb ? 0 : Math.max(wbSrc.conqueredAt || 0, 0);
+    const stageSrc = (b.updatedAt >= a.updatedAt ? b : a);
+    const mergedReviewStage = mergedInWb ? 0 : Math.max(0, Math.min(5, stageSrc.reviewStage || wbSrc.reviewStage || 0));
+    const mergedConsDue = (mergedInWb || mergedReviewStage < 1 || mergedReviewStage > 4)
+      ? 0
+      : (stageSrc.consolidationDueAt || wbSrc.consolidationDueAt || 0);
 
     return {
       status: main.status,
@@ -128,7 +140,9 @@
       nextReviewAt: main.nextReviewAt,
       mastery: main.mastery,
       conqueredAt: mergedConqueredAt,
-      answeredRound: Math.max(a.answeredRound || 0, b.answeredRound || 0)
+      answeredRound: Math.max(a.answeredRound || 0, b.answeredRound || 0),
+      reviewStage: mergedReviewStage,
+      consolidationDueAt: mergedConsDue
     };
   }
 
@@ -237,7 +251,9 @@
         r.note,
         r.noteUpdatedAt,
         r.mastery,
-        r.conqueredAt
+        r.conqueredAt,
+        r.reviewStage || 0,
+        r.consolidationDueAt || 0
       ];
     });
     const payload = {
@@ -275,7 +291,9 @@
             starred: !!a[9], starredUpdatedAt: a[10],
             note: a[11] || '', noteUpdatedAt: a[12],
             mastery: a.length >= 14 ? a[13] : undefined,
-            conqueredAt: a.length >= 15 ? a[14] : 0
+            conqueredAt: a.length >= 15 ? a[14] : 0,
+            reviewStage: a.length >= 16 ? a[15] : 0,
+            consolidationDueAt: a.length >= 17 ? a[16] : 0
           });
           importedCount++;
         });

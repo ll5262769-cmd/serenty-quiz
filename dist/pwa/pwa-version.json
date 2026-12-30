@@ -1,6 +1,0 @@
-{
-  "version": "2.4.5",
-  "buildHash": "fa7a1c77",
-  "publishedAt": "2026-12-30T01:37:16Z",
-  "notes": "v2.4.5 修复 jsDelivr 直连下载：exe 以 .exe.bin 分发 + GitHub/Pages 清单并发竞速 + 失败自动切换"
-}
