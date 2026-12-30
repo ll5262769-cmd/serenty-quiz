@@ -400,7 +400,7 @@ $css
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '2.4.4';
+window.__APP_VERSION__ = '2.4.5';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
 $pwaHashJs
@@ -548,10 +548,10 @@ $manifestJson = @'
 
 $pwaVerJson = @"
 {
-  "version": "2.4.4",
+  "version": "2.4.5",
   "buildHash": "$hashHex",
   "publishedAt": "$([DateTime]::UtcNow.ToString('yyyy-MM-ddTHH:mm:ssZ'))",
-  "notes": "v2.4.4 更新中心直连优化：GitHub/Pages 清单并发竞速 + jsDelivr 高速下载镜像 + 失败自动切换"
+  "notes": "v2.4.5 修复 jsDelivr 直连下载：exe 以 .exe.bin 分发 + GitHub/Pages 清单并发竞速 + 失败自动切换"
 }
 "@
 [System.IO.File]::WriteAllText((Join-Path $pwaDir 'pwa-version.json'), $pwaVerJson, $utf8NoBom)

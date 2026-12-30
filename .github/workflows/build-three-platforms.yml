@@ -354,7 +354,13 @@ jobs:
           set -euo pipefail
           ASSET_TAG="assets-${TAG}"
           rm -rf asset-mirror && mkdir -p asset-mirror
-          cp release-assets/*.exe release-assets/Serenty-Android.apk asset-mirror/
+          cp release-assets/Serenty-Android.apk asset-mirror/
+          # jsDelivr blocks .exe downloads (403 Forbidden); store the same bytes as *.exe.bin.
+          # The updater appends .bin for jsDelivr mirrors and still verifies SHA-256 after download.
+          for f in release-assets/*.exe; do
+            [ -e "$f" ] || continue
+            cp "$f" "asset-mirror/$(basename "$f").bin"
+          done
           cp release-assets/update-manifest.json asset-mirror/update-manifest.json
           cd asset-mirror
           git init -q

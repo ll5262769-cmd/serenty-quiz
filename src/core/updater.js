@@ -14,7 +14,7 @@
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '2.4.4'),
+    currentVersion: String(global.__APP_VERSION__ || '2.4.5'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
@@ -120,7 +120,11 @@
       mirrors.forEach(m => {
         const base = String((m && (m.baseUrl || m.urlBase)) || '').trim();
         if (!base) return;
-        add((base.charAt(base.length - 1) === '/' ? base : base + '/') + fileName);
+        let mirrorName = fileName;
+        // jsDelivr 屏蔽 .exe 扩展名（403 Forbidden），CDN 侧以 .exe.bin 存放同一份字节；
+        // 下载落地后的文件名由本地更新器决定，完整性仍由清单里的 SHA-256 保证。
+        if (String((m && m.provider) || '') === 'jsdelivr' && /\.exe$/i.test(mirrorName)) mirrorName += '.bin';
+        add((base.charAt(base.length - 1) === '/' ? base : base + '/') + mirrorName);
       });
     }
     if (asset && asset.url) add(asset.url);
@@ -198,7 +202,7 @@
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '2.4.4'),
+      appVersion: String(global.__APP_VERSION__ || '2.4.5'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
@@ -251,7 +255,7 @@
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '2.4.4');
+    state.currentVersion = String(global.__APP_VERSION__ || '2.4.5');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {

@@ -231,7 +231,7 @@ try {
         if (cmd === 'reset_data_dir') { window.__MOCK_DIR__ = { dataDir: 'C:\\Users\\Demo\\AppData\\Roaming\\com.serenty.quiz', isCustomDir: false }; return window.__MOCK_DIR__; }
         if (cmd === 'pick_json_file') return { name: 'demo.json', text: JSON.stringify({ schemaVersion: 1, courseMeta: { courseId: 'tauri-demo', title: 'Tauri 测试课', version: '1.0', topics: [{ id: 't1', name: '专题一' }] }, assets: {}, questions: [{ id: 'T1', kind: 'judge', topicId: 't1', stem: '测试判断题', answer: true, expBrief: '测试' }], cheatSheets: [] }) };
         if (cmd === 'save_text_file') return true;
-        if (cmd === 'update_get_info') return { platform: 'windows-tauri', currentVersion: '2.4.4', installMode: 'portable', canWriteSelfDir: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: GH_MANIFEST_URL };
+        if (cmd === 'update_get_info') return { platform: 'windows-tauri', currentVersion: '2.4.5', installMode: 'portable', canWriteSelfDir: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: GH_MANIFEST_URL };
         if (cmd === 'update_check') {
           const u = (args && args.manifestUrl) || '';
           const isMirror = u.indexOf('github.io') >= 0;
@@ -291,16 +291,16 @@ try {
   const updStart = await window.__QUIZ_APP__.startAppUpdate();
   const hasAutoBak = window.__DUMP_KV_KEYS__().includes('meta/auto_pre_update_backup');
   const dlUrls1 = window.__TAURI_REQS__.filter(r => r.cmd === 'update_download_and_install').map(r => r.args && r.args.req && r.args.req.url);
-  const cdnFirstOk = !!(updStart && updStart.status === 'restarting' && hasAutoBak && dlUrls1.length === 1 && dlUrls1[0].indexOf('gcore.jsdelivr.net') >= 0 && window.__TAURI_CALLS__.includes('update_download_and_install'));
+  const cdnFirstOk = !!(updStart && updStart.status === 'restarting' && hasAutoBak && dlUrls1.length === 1 && dlUrls1[0].indexOf('gcore.jsdelivr.net') >= 0 && dlUrls1[0].endsWith('Serenty-Windows-Portable.exe.bin') && window.__TAURI_CALLS__.includes('update_download_and_install'));
   // GitHub manifest reachable, but jsDelivr CDN + GitHub asset downloads blocked -> automatic Pages retry
   window.__MOCK_GH_UP__ = true;
   window.__MOCK_CDN_BLOCKED__ = true;
   const updChk2 = await window.__QUIZ_APP__.checkUpdates({ silent: false });
   const assets2 = (updChk2 && Array.isArray(updChk2.assetUrls)) ? updChk2.assetUrls : [];
-  const primaryChkOk = !!(updChk2 && updChk2.status === 'available' && updChk2.usedMirror === false && assets2.length === 3 && assets2[0].indexOf('gcore.jsdelivr.net') >= 0 && assets2[1].indexOf('github.com') >= 0 && assets2[2].indexOf('github.io') >= 0);
+  const primaryChkOk = !!(updChk2 && updChk2.status === 'available' && updChk2.usedMirror === false && assets2.length === 3 && assets2[0].indexOf('gcore.jsdelivr.net') >= 0 && assets2[0].endsWith('Serenty-Windows-Portable.exe.bin') && assets2[1].indexOf('github.com') >= 0 && assets2[2].indexOf('github.io') >= 0);
   const updStart2 = await window.__QUIZ_APP__.startAppUpdate();
   const dlUrls = window.__TAURI_REQS__.filter(r => r.cmd === 'update_download_and_install').map(r => r.args && r.args.req && r.args.req.url);
-  const dlRetryOk = !!(updStart2 && updStart2.status === 'restarting' && dlUrls.length === 4 && dlUrls[1].indexOf('gcore.jsdelivr.net') >= 0 && dlUrls[2].indexOf('github.com') >= 0 && dlUrls[3].indexOf('github.io') >= 0);
+  const dlRetryOk = !!(updStart2 && updStart2.status === 'restarting' && dlUrls.length === 4 && dlUrls[1].indexOf('gcore.jsdelivr.net') >= 0 && dlUrls[1].endsWith('Serenty-Windows-Portable.exe.bin') && dlUrls[2].indexOf('github.com') >= 0 && dlUrls[3].indexOf('github.io') >= 0);
   const updOk = mirrorChkOk && checkTriedBoth && cdnFirstOk && primaryChkOk && dlRetryOk;
   return JSON.stringify({ hasDirSection, noBuiltinRedundancy, dirSwitched, saveCalled, themeCalled, darkFavOk, updOk, mirrorChkOk, checkTriedBoth, cdnFirstOk, primaryChkOk, dlRetryOk, dlUrls, calls: window.__TAURI_CALLS__.slice(0, 18) });
 })()
@@ -369,7 +369,7 @@ try {
     campusVaultGet: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ username: '2026000001', remember: true })), 10),
     campusVaultSet: (reqId, payload) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10),
     campusVaultClear: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10),
-    updateGetInfo: () => JSON.stringify({ platform: 'android-webview', currentVersion: '2.4.4', versionCode: 10, certSha256: '11'.repeat(32), canInstallPackages: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' }),
+    updateGetInfo: () => JSON.stringify({ platform: 'android-webview', currentVersion: '2.4.5', versionCode: 11, certSha256: '11'.repeat(32), canInstallPackages: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' }),
     updateCheck: (reqId, u) => setTimeout(() => {
       const url = String(u || '');
       window.__AND_UPDATE_CHECK_URLS__.push(url);
@@ -434,12 +434,12 @@ try {
   window.__AND_CDN_BLOCKED__ = true;
   const updChk2 = await window.__QUIZ_APP__.checkUpdates({ silent: false });
   const andAssets2 = (updChk2 && Array.isArray(updChk2.assetUrls)) ? updChk2.assetUrls : [];
-  const andPrimaryOk = !!(updChk2 && updChk2.status === 'available' && updChk2.usedMirror === false && updChk2.signatureMismatch && andAssets2.length === 3 && andAssets2[0].indexOf('gcore.jsdelivr.net') >= 0 && andAssets2[1].indexOf('github.com') >= 0 && andAssets2[2].indexOf('github.io') >= 0);
+  const andPrimaryOk = !!(updChk2 && updChk2.status === 'available' && updChk2.usedMirror === false && updChk2.signatureMismatch && andAssets2.length === 3 && andAssets2[0].indexOf('gcore.jsdelivr.net') >= 0 && andAssets2[0].endsWith('Serenty-Android.apk') && andAssets2[1].indexOf('github.com') >= 0 && andAssets2[2].indexOf('github.io') >= 0);
   const updStart = await window.__QUIZ_APP__.startAppUpdate();
   window.__AND_GH_DL_BLOCKED__ = false;
   window.__AND_CDN_BLOCKED__ = false;
   const andDlUrls = window.__AND_DL_URLS__.slice();
-  const andRetryOk = !!(updStart && updStart.status === 'installing' && andDlUrls.length === 3 && andDlUrls[0].indexOf('gcore.jsdelivr.net') >= 0 && andDlUrls[1].indexOf('github.com') >= 0 && andDlUrls[2].indexOf('github.io') >= 0);
+  const andRetryOk = !!(updStart && updStart.status === 'installing' && andDlUrls.length === 3 && andDlUrls[0].indexOf('gcore.jsdelivr.net') >= 0 && andDlUrls[0].endsWith('Serenty-Android.apk') && andDlUrls[1].indexOf('github.com') >= 0 && andDlUrls[2].indexOf('github.io') >= 0);
   const updDl = await window.__QUIZ_BRIDGE__.updateDownloadAndInstall({ url: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v2.5.0/Serenty-Android.apk', sha256: 'B'.repeat(64) });
   return JSON.stringify({ backClosedSplash, isAndroidBackend, backClosedModal, backWhenIdle, themeSynced, saved, campusCap, cHttpOk: !!(cHttp && cHttp.ok), cVaultOk: !!(cVault && cVault.username === '2026000001'), sigWarnOk, andCheckFallbackOk, andPrimaryOk, andRetryOk, updDlOk: !!(updDl && updDl.status === 'installing') });
 })()
@@ -495,7 +495,7 @@ try {
   $null = [IO.File]::ReadAllText((Join-Path $pwaDir 'manifest.webmanifest'), $utf8NoBom) | ConvertFrom-Json
   $gAppTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\build.gradle.kts'), $utf8NoBom)
   $cargoPreTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\Cargo.toml'), $utf8NoBom)
-  $verOk = ($tauriConf.version -eq '2.4.4') -and ($cargoPreTxt -match 'version\s*=\s*"2\.4\.4"') -and ($gAppTxt -match 'versionName\s*=\s*"2\.4\.4"') -and ($gAppTxt -match 'versionCode\s*=\s*10')
+  $verOk = ($tauriConf.version -eq '2.4.5') -and ($cargoPreTxt -match 'version\s*=\s*"2\.4\.5"') -and ($gAppTxt -match 'versionName\s*=\s*"2\.4\.5"') -and ($gAppTxt -match 'versionCode\s*=\s*11')
   $tauriCapTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\capabilities\default.json'), $utf8NoBom)
   $swTxt = [IO.File]::ReadAllText((Join-Path $pwaDir 'sw.js'), $utf8NoBom)
   $ciTxt = [IO.File]::ReadAllText((Join-Path $projRoot '.github\workflows\build-three-platforms.yml'), $utf8NoBom)
@@ -524,9 +524,10 @@ try {
     -and ($deployYmlTxt -match 'workflow_run') -and ($deployYmlTxt -match 'update-manifest\.json') -and ($deployYmlTxt -match 'updates/\$TAG') -and ($deployYmlTxt -match 'gh release download') -and ($deployYmlTxt -match "'mirror'")
   $updKtTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\UpdateManager.kt'), $utf8NoBom)
   $hasV244DirectUpdate = ($updJsTxt -match 'manifest\.mirrors') -and ($updJsTxt -match 'finish\(\{ manifest: m, source: candidate \}\)') `
+    -and ($updJsTxt -match "mirrorName \+= '\.bin'") `
     -and ($updRsTxt -match 'jsdelivr\.net') -and ($updRsTxt -match 'read_timeout') -and ($updRsTxt -match 'describe_reqwest_error') `
     -and ($updKtTxt -match 'jsdelivr\.net') -and ($updKtTxt -match 'github\.io') `
-    -and ($ciTxt -match 'jsdelivr') -and ($ciTxt -match 'ASSET_TAG="assets-\$\{TAG\}"') -and ($ciTxt -match "'mirrors'")
+    -and ($ciTxt -match 'jsdelivr') -and ($ciTxt -match 'ASSET_TAG="assets-\$\{TAG\}"') -and ($ciTxt -match "'mirrors'") -and ($ciTxt -match 'basename "\$f"\)\.bin')
   $nscXml = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\res\xml\network_security_config.xml'), $utf8NoBom)
   $campusWiringOk = ($cargoTxt -match 'reqwest') -and ($cargoTxt -match 'encoding_rs') -and ($cargoTxt -match 'base64') `
     -and ($libRs -match 'campus::campus_http') -and ($libRs -match 'campus::campus_vault_get') `
@@ -574,7 +575,7 @@ try {
     $legacyHexHits += ([regex]::Matches($ltxt, '(?i)#(?:4285F4|EA4335|FBBC05|34A853)')).Count
   }
 
-  Check 'S6. Shells, configs, v2.4.4, fixed-signing, updater proxy+mirror+direct CDN, cold-start theme, generic pure HTML, POSIX zips, zero brand & legacy hex' ($missing.Count -eq 0 -and $verOk -and $hasV24Updater -and $hasV243Hardening -and $hasV244DirectUpdate -and $hasAndroidX -and $hasInsetsFix -and $hasWinBootTheme -and $hasV23Hardening -and $genPureOk -and $campusWiringOk -and $pwaZipOk -and $srcZipOk -and $brandHits -eq 0 -and $legacyHexHits -eq 0) ("miss=$($missing.Count), verOk=$verOk, v24Upd=$hasV24Updater, v243Hard=$hasV243Hardening, v244Direct=$hasV244DirectUpdate, v23Hard=$hasV23Hardening, androidX=$hasAndroidX, insetsFix=$hasInsetsFix, winBootTheme=$hasWinBootTheme, genPureOk=$genPureOk, campusWiring=$campusWiringOk, pwaZipOk=$pwaZipOk($($pwaEntries.Count)), srcZipOk=$srcZipOk($($srcEntries.Count)), brandHits=$brandHits, legacyHexHits=$legacyHexHits")
+  Check 'S6. Shells, configs, v2.4.5, fixed-signing, updater proxy+mirror+direct CDN(.exe.bin), cold-start theme, generic pure HTML, POSIX zips, zero brand & legacy hex' ($missing.Count -eq 0 -and $verOk -and $hasV24Updater -and $hasV243Hardening -and $hasV244DirectUpdate -and $hasAndroidX -and $hasInsetsFix -and $hasWinBootTheme -and $hasV23Hardening -and $genPureOk -and $campusWiringOk -and $pwaZipOk -and $srcZipOk -and $brandHits -eq 0 -and $legacyHexHits -eq 0) ("miss=$($missing.Count), verOk=$verOk, v24Upd=$hasV24Updater, v243Hard=$hasV243Hardening, v244Direct=$hasV244DirectUpdate, v23Hard=$hasV23Hardening, androidX=$hasAndroidX, insetsFix=$hasInsetsFix, winBootTheme=$hasWinBootTheme, genPureOk=$genPureOk, campusWiring=$campusWiringOk, pwaZipOk=$pwaZipOk($($pwaEntries.Count)), srcZipOk=$srcZipOk($($srcEntries.Count)), brandHits=$brandHits, legacyHexHits=$legacyHexHits")
 
   Write-Host ("`n=== SHELLS SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }

@@ -1,6 +1,6 @@
 {
-  "version": "2.4.4",
-  "buildHash": "277f96ed",
-  "publishedAt": "2026-12-29T16:08:19Z",
-  "notes": "v2.4.4 更新中心直连优化：GitHub/Pages 清单并发竞速 + jsDelivr 高速下载镜像 + 失败自动切换"
+  "version": "2.4.5",
+  "buildHash": "fa7a1c77",
+  "publishedAt": "2026-12-30T01:37:16Z",
+  "notes": "v2.4.5 修复 jsDelivr 直连下载：exe 以 .exe.bin 分发 + GitHub/Pages 清单并发竞速 + 失败自动切换"
 }
