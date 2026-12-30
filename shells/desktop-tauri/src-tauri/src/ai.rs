@@ -24,12 +24,13 @@ fn validate_ai_url(raw: &str) -> Result<(Url, bool), String> {
     if host.is_empty() {
         return Err("AI 接口地址缺少主机名".to_string());
     }
+    let loopback = is_loopback_host(host);
     let scheme = parsed.scheme();
     if scheme.eq_ignore_ascii_case("https") {
-        return Ok((parsed, is_loopback_host(host)));
+        return Ok((parsed, loopback));
     }
     if scheme.eq_ignore_ascii_case("http") {
-        if is_loopback_host(host) {
+        if loopback {
             return Ok((parsed, true));
         }
         return Err("安全限制：非本机回环端点仅允许 HTTPS 协议（明文 HTTP 仅限本机 localhost / 127.0.0.1）".to_string());
