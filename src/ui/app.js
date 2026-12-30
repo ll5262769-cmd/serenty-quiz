@@ -1,6 +1,6 @@
 (function () {
   'use strict';
-  const { sanitizer, validator, merge, storage, campus, engine, today } = window.UQ;
+  const { sanitizer, validator, merge, storage, campus, engine, today, grades, courseBuilder, aiClient } = window.UQ;
   const esc = sanitizer.escapeHtml;
   const san = sanitizer.sanitizeHtml;
   const strip = sanitizer.stripHtml;
@@ -193,6 +193,34 @@
     todayStudyRecsMeta: { scannedBuildings: [], totalRequests: 0 },
     todayStudyRecsLoadedOnce: false,
     noticePanelOpen: false,
+    // Serenty v3.1 · Grades Archive, Patch Overlay, Builder & Exam Rescue
+    gradesArchive: grades.createEmptyArchive(),
+    coursePatches: {},
+    // Serenty v3.2 · Optional AI Base (BYOK), Socratic Tutor & Course Variants
+    courseVariants: {},
+    aiCfg: aiClient ? aiClient.getConfig() : { enabled: true, provider: 'deepseek', baseUrl: '', model: '', apiKey: '' },
+    aiShowKey: false,
+    aiTestState: null,             // { testing, ok, msg, latencyMs }
+    aiTutorByQid: {},              // { [qid]: { open, step, loading, streamReqId, messages, streamBuf, error, variant, variantPicked, variantSubmitted, variantSavedId } }
+    aiChunkJob: null,              // { running, cur, total, cancelFlag, errorIdx }
+    aiNoticeDrafts: null,          // Array<{ title, dueDate, dueTime, courseName, checked }>
+    aiNoticeLoading: false,
+    aiTodayBrief: null,            // { loading, text, error, reqId, visible }
+    gradeSimOpen: false,
+    gradeSimOverrides: {},
+    gradeSimTargetAvg: '',
+    gradeSimFutureCr: '10',
+    gradeEditId: '',
+    rubricChecks: {},
+    printMode: 'wrongbook',        // 'wrongbook' | 'a4-rescue'
+    a4LayoutCols: 2,               // 2 | 3
+    cbTitle: '',
+    cbRawDraft: '',
+    cbRawPreview: null,
+    cbChunkSource: '',
+    cbChunks: [],
+    cbChunkInputs: [],
+    cbChunkResult: null,
     noticeRawText: '',
     noticeDraft: null,
     overrideFormOpen: false,
@@ -1168,12 +1196,307 @@
     });
   }
 
+  function getExemptTopicSet(courseId) {
+    const cid = courseId || (rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId) || '';
+    const map = (rt.prefs && rt.prefs.exemptTopicsByCourse) || {};
+    const arr = (cid && Array.isArray(map[cid])) ? map[cid] : [];
+    return new Set(arr);
+  }
+
+  function hydratePack(pack) {
+    let out = pack;
+    if (!out || !courseBuilder) return out;
+    if (typeof courseBuilder.applyCoursePatches === 'function') {
+      out = courseBuilder.applyCoursePatches(out, rt.coursePatches);
+    }
+    if (typeof courseBuilder.applyCourseVariants === 'function') {
+      out = courseBuilder.applyCourseVariants(out, rt.courseVariants);
+    }
+    return out;
+  }
+
+  function isAiReady() {
+    return !!(aiClient && aiClient.isConfigured());
+  }
+
+  function getAiTutorState(qid) {
+    if (!rt.aiTutorByQid[qid]) {
+      rt.aiTutorByQid[qid] = {
+        open: false,
+        step: 0,
+        loading: false,
+        streamReqId: '',
+        messages: [],
+        streamBuf: '',
+        error: '',
+        variant: null,
+        variantLoading: false,
+        variantPicked: null,
+        variantSubmitted: false,
+        variantSavedId: ''
+      };
+    }
+    return rt.aiTutorByQid[qid];
+  }
+
+  function getQuestionAnswerAnchor(q) {
+    const order = engine.getOptOrder(q, rt.progress);
+    let correctLabel = '';
+    if (Array.isArray(q.options) && q.options.length > 0) {
+      correctLabel = engine.formatDispAnswer(q, q.answer, order);
+    } else if (q.kind === 'judge') {
+      correctLabel = q.answer ? '正确（√）' : '错误（×）';
+    } else if (q.kind === 'cloze') {
+      correctLabel = (q.blanks || []).map((b, i) => `(${i + 1}) ${(b.accept || [])[0] || ''}`).join('；');
+    } else if (q.kind === 'calc') {
+      correctLabel = (q.steps || []).map(s => `${s.title}: ${strip(s.content)}`).join(' | ');
+    } else if (q.answerHtml) {
+      correctLabel = strip(q.answerHtml);
+    }
+    return {
+      courseTitle: (rt.course && rt.course.courseMeta && rt.course.courseMeta.title) || '专业课',
+      optOrder: order,
+      wrongChoiceLine: getWrongChoiceLine(q, order),
+      correctLabel
+    };
+  }
+
+  function renderAiTutorPanelHtml(q) {
+    if (!q || rt.mock) return '';
+    const ts = rt.aiTutorByQid[q.id];
+    if (!ts || !ts.open) return '';
+
+    const msgHtml = ts.messages.map(m => {
+      const roleCls = m.role === 'user' ? 'is-user' : 'is-ai';
+      const lbl = m.role === 'user' ? '我的追问' : (m.label || 'AI 私教');
+      return `<div class="ai-msg ${roleCls}"><div class="ai-msg-role">${esc(lbl)}</div><div class="ai-msg-txt">${esc(m.content).replace(/\n/g, '<br/>')}</div></div>`;
+    }).join('');
+
+    const streamingHtml = ts.loading ? `<div class="ai-msg is-ai is-streaming"><div class="ai-msg-role">${esc(ts.step === 2 ? '② 原理拆解' : (ts.step === 1 ? '① 苏格拉底点拨' : 'AI 回答中'))}</div><div class="ai-msg-txt">${esc(ts.streamBuf || '正在思考…').replace(/\n/g, '<br/>')}<span class="ai-cursor"></span></div></div>` : '';
+
+    const errHtml = ts.error ? `<div class="ai-err-line">${esc(ts.error)}</div>` : '';
+
+    let varHtml = '';
+    if (ts.variantLoading) {
+      varHtml = `<div class="ai-variant-card"><div class="ai-msg-role">③ 正在生成同考点变式题…</div></div>`;
+    } else if (ts.variant) {
+      const vq = ts.variant;
+      const isJudge = vq.kind === 'judge';
+      const isChoice = (vq.kind === 'single' || vq.kind === 'multi') && Array.isArray(vq.options);
+      let bodyHtml = '';
+      if (isChoice) {
+        bodyHtml = `<div class="ai-var-opts">${vq.options.map(opt => {
+          const picked = Array.isArray(ts.variantPicked) && ts.variantPicked.includes(opt.key);
+          const isRight = Array.isArray(vq.answer) && vq.answer.includes(opt.key);
+          let cls = 'ai-var-opt';
+          if (ts.variantSubmitted) {
+            if (isRight) cls += ' is-ok';
+            else if (picked) cls += ' is-bad';
+          } else if (picked) cls += ' is-picked';
+          return `<button type="button" class="${cls}" data-act="ai-var-pick" data-id="${esc(q.id)}" data-key="${esc(opt.key)}"><b>${esc(opt.key)}.</b> ${san(opt.html)}</button>`;
+        }).join('')}</div>`;
+      } else if (isJudge) {
+        bodyHtml = `<div class="ai-var-opts">
+          <button type="button" class="ai-var-opt ${ts.variantSubmitted ? (vq.answer === true ? 'is-ok' : (ts.variantPicked === true ? 'is-bad' : '')) : (ts.variantPicked === true ? 'is-picked' : '')}" data-act="ai-var-pick" data-id="${esc(q.id)}" data-key="true">正确（√）</button>
+          <button type="button" class="ai-var-opt ${ts.variantSubmitted ? (vq.answer === false ? 'is-ok' : (ts.variantPicked === false ? 'is-bad' : '')) : (ts.variantPicked === false ? 'is-picked' : '')}" data-act="ai-var-pick" data-id="${esc(q.id)}" data-key="false">错误（×）</button>
+        </div>`;
+      } else {
+        bodyHtml = `<div style="font-size:12.5px;color:var(--ink2);margin-top:6px;">${san(vq.answerHtml || '')}</div>`;
+      }
+      const varExp = ts.variantSubmitted ? `<div class="ai-var-exp">${esc(vq.expBrief || '已判分，可收录至题库巩固。')}</div>` : '';
+      const saved = !!ts.variantSavedId;
+      varHtml = `<div class="ai-variant-card" data-variant-card="${esc(q.id)}">
+        <div class="ai-var-hd">
+          <span>③ 当场变式检验（${isJudge ? '判断' : (isChoice ? (vq.kind === 'multi' ? '多选' : '单选') : '问答')}）</span>
+          <button type="button" class="pill-btn ${saved ? 'active' : 'is-teal'}" style="height:24px;font-size:11px;padding:0 9px;" data-act="ai-var-save" data-id="${esc(q.id)}" ${saved ? 'disabled' : ''}>${saved ? '✓ 已收录变式' : '+ 收录为本题库变式'}</button>
+        </div>
+        <div class="ai-var-stem">${san(vq.stem)}</div>
+        ${bodyHtml}
+        ${varExp}
+      </div>`;
+    }
+
+    return `<div class="ai-tutor-panel" data-ai-tutor="${esc(q.id)}">
+      <div class="ai-tutor-hd">
+        <span class="ai-tutor-title">${ic('sparkles', 'ic-sm')}AI 错题私教 · ${esc(aiClient ? aiClient.getProviderLabel() : '')}</span>
+        <div style="display:flex;gap:5px;align-items:center;">
+          ${ts.loading ? `<button type="button" class="pill-btn is-danger" style="height:24px;font-size:11px;" data-act="ai-tutor-stop" data-id="${esc(q.id)}">停止</button>` : ''}
+          <button type="button" class="pill-btn" style="height:24px;font-size:11px;" data-act="ai-tutor-close" data-id="${esc(q.id)}">收起</button>
+        </div>
+      </div>
+      <div class="ai-tutor-body">
+        ${msgHtml}${streamingHtml}${errHtml}${varHtml}
+      </div>
+      <div class="ai-tutor-steps">
+        <button type="button" class="chip ${ts.step === 1 ? 'on' : ''}" style="height:26px;font-size:11.5px;" data-act="ai-tutor-step" data-id="${esc(q.id)}" data-val="1" ${ts.loading ? 'disabled' : ''}>① 苏格拉底点拨</button>
+        <button type="button" class="chip ${ts.step === 2 ? 'on' : ''}" style="height:26px;font-size:11.5px;" data-act="ai-tutor-step" data-id="${esc(q.id)}" data-val="2" ${ts.loading ? 'disabled' : ''}>② 原理拆解</button>
+        <button type="button" class="chip ${ts.variant ? 'on-teal' : ''}" style="height:26px;font-size:11.5px;" data-act="ai-tutor-variant" data-id="${esc(q.id)}" ${ts.loading || ts.variantLoading ? 'disabled' : ''}>③ 出 1 道变式题</button>
+      </div>
+      <form class="ai-tutor-ask-form" data-ai-ask-for="${esc(q.id)}" novalidate>
+        <input type="text" class="ai-tutor-input" id="ai-ask-input-${esc(q.id)}" placeholder="继续追问（如：为什么不是另一个选项？）" autocomplete="off" ${ts.loading ? 'disabled' : ''} />
+        <button type="submit" class="btn-soft" style="height:30px;padding:0 10px;font-size:12px;" ${ts.loading ? 'disabled' : ''}>发送</button>
+      </form>
+    </div>`;
+  }
+
+  function refreshAiTutorDomInPlace(qid) {
+    const q = rt.idx && rt.idx.qMap.get(qid);
+    if (!q) return;
+    const escId = (typeof CSS !== 'undefined' && CSS.escape) ? CSS.escape(qid) : qid;
+    const card = document.querySelector(`#main-col .q-card[data-id="${escId}"]`);
+    if (!card) return;
+    const existing = card.querySelector('.ai-tutor-panel');
+    const html = renderAiTutorPanelHtml(q);
+    if (!html) {
+      if (existing) existing.remove();
+      return;
+    }
+    const tmp = document.createElement('div');
+    tmp.innerHTML = html;
+    const nextEl = tmp.firstElementChild;
+    if (existing) {
+      // Preserve input focus & value across streaming updates
+      const oldInput = existing.querySelector('.ai-tutor-input');
+      const hadFocus = oldInput && document.activeElement === oldInput;
+      const oldVal = oldInput ? oldInput.value : '';
+      existing.replaceWith(nextEl);
+      if (hadFocus) {
+        const newInput = nextEl.querySelector('.ai-tutor-input');
+        if (newInput) { newInput.value = oldVal; newInput.focus(); }
+      }
+    } else {
+      card.appendChild(nextEl);
+    }
+  }
+
+  async function runAiTutorStep(qid, stepNum, followUpText) {
+    if (!isAiReady()) { showToast('请先在设置中配置 AI API Key'); return; }
+    const q = rt.idx && rt.idx.qMap.get(qid);
+    if (!q) return;
+    const ts = getAiTutorState(qid);
+    if (ts.streamReqId) { aiClient.cancelRequest(ts.streamReqId); ts.streamReqId = ''; }
+    ts.open = true;
+    ts.error = '';
+    ts.loading = true;
+    ts.streamBuf = '';
+    ts.step = stepNum;
+    if (followUpText) {
+      ts.messages.push({ role: 'user', content: followUpText });
+    }
+    refreshAiTutorDomInPlace(qid);
+
+    const anchor = getQuestionAnswerAnchor(q);
+    const msgs = aiClient.buildSocraticMessages(q, Object.assign({}, anchor, {
+      step: followUpText ? 3 : stepNum,
+      history: ts.messages,
+      userFollowUp: followUpText || ''
+    }));
+    const lbl = followUpText ? 'AI 私教追答' : (stepNum === 2 ? '② 原理拆解' : '① 苏格拉底点拨');
+
+    const handle = aiClient.streamChat(msgs, {
+      onDelta: (_piece, full) => {
+        ts.streamBuf = full;
+        refreshAiTutorDomInPlace(qid);
+      },
+      onDone: (full, cancelled) => {
+        ts.loading = false;
+        ts.streamReqId = '';
+        if (full && full.trim()) {
+          ts.messages.push({ role: 'assistant', content: full.trim(), label: lbl });
+        } else if (cancelled) {
+          ts.error = '已停止生成';
+        }
+        ts.streamBuf = '';
+        refreshAiTutorDomInPlace(qid);
+      },
+      onError: (err) => {
+        ts.loading = false;
+        ts.streamReqId = '';
+        ts.streamBuf = '';
+        ts.error = (err && err.message) ? err.message : '请求失败，可先使用右侧复制按钮';
+        refreshAiTutorDomInPlace(qid);
+      }
+    });
+    ts.streamReqId = handle.reqId;
+    try { await handle.promise; } catch (e) {}
+  }
+
+  async function runAiGenerateVariant(qid) {
+    if (!isAiReady()) { showToast('请先在设置中配置 AI API Key'); return; }
+    const q = rt.idx && rt.idx.qMap.get(qid);
+    if (!q) return;
+    const ts = getAiTutorState(qid);
+    ts.open = true;
+    ts.error = '';
+    ts.variantLoading = true;
+    ts.variant = null;
+    ts.variantPicked = null;
+    ts.variantSubmitted = false;
+    ts.variantSavedId = '';
+    refreshAiTutorDomInPlace(qid);
+    try {
+      const anchor = getQuestionAnswerAnchor(q);
+      const msgs = aiClient.buildVariantMessages(q, anchor);
+      const res = await aiClient.completeJson(msgs, { timeoutMs: 60000, retries: 1 });
+      const rawObj = Array.isArray(res.data) ? res.data[0] : res.data;
+      const vq = aiClient.normalizeVariantQuestion(rawObj, q);
+      if (!vq) throw new Error('未能解析出合法变式题，请重试');
+      ts.variant = vq;
+    } catch (err) {
+      ts.error = (err && err.message) ? err.message : '生成变式题失败，请重试';
+    } finally {
+      ts.variantLoading = false;
+      refreshAiTutorDomInPlace(qid);
+    }
+  }
+
+  async function saveVariantToCourse(qid) {
+    const ts = rt.aiTutorByQid[qid];
+    if (!ts || !ts.variant || !rt.course) return;
+    const cid = rt.course.courseMeta.courseId;
+    const vq = Object.assign({}, ts.variant, { _isVariant: true, _parentQid: qid });
+    if (!rt.courseVariants || typeof rt.courseVariants !== 'object') rt.courseVariants = {};
+    if (!Array.isArray(rt.courseVariants[cid])) rt.courseVariants[cid] = [];
+    if (!rt.courseVariants[cid].some(x => x.id === vq.id)) {
+      rt.courseVariants[cid].push(vq);
+    }
+    await store.saveCourseVariants(rt.courseVariants);
+    ts.variantSavedId = vq.id;
+    // Re-hydrate current course pack so variant appears immediately without losing quiz position
+    const rawPack = await store.loadCourse(cid);
+    if (rawPack) {
+      rt.course = hydratePack(rawPack);
+      rt.idx = engine.indexCourse(rt.course);
+      ensureOrders();
+    }
+    refreshAiTutorDomInPlace(qid);
+    updateWorkbenchInPlace(qid, getFilteredIds());
+    showToast('已收录为本题库变式（纯净分享默认不附带）');
+  }
+
+  async function removeVariantFromCourse(variantId) {
+    if (!rt.course || !variantId) return;
+    const cid = rt.course.courseMeta.courseId;
+    if (!rt.courseVariants || !Array.isArray(rt.courseVariants[cid])) return;
+    rt.courseVariants[cid] = rt.courseVariants[cid].filter(x => x && x.id !== variantId);
+    if (rt.courseVariants[cid].length === 0) delete rt.courseVariants[cid];
+    await store.saveCourseVariants(rt.courseVariants);
+    const rawPack = await store.loadCourse(cid);
+    if (rawPack) {
+      rt.course = hydratePack(rawPack);
+      rt.idx = engine.indexCourse(rt.course);
+    }
+    renderAll();
+    showToast('已移除该 AI 变式题');
+  }
+
   async function activateCourse(courseId, isColdStart) {
     await flushSaveProgNow();
     clearAutoNext();
     clearEasterEggTimer();
-    const pack = await store.loadCourse(courseId);
-    if (!pack) return false;
+    const rawPack = await store.loadCourse(courseId);
+    if (!rawPack) return false;
+    const pack = hydratePack(rawPack);
     rt.course = pack;
     rt.idx = engine.indexCourse(pack);
     rt.validation = validator.validateCoursePack(pack);
@@ -1275,12 +1598,17 @@
     }
     const ordered = (rt.progress.qOrder && rt.progress.qOrder[rt.tab]) || rt.idx.byTab[rt.tab] || [];
     const recs = rt.progress.records || {};
+    const exemptSet = getExemptTopicSet();
     return ordered.filter(id => {
       const q = rt.idx.qMap.get(id);
       if (!q) return false;
       if (rt.groupFilter !== 'all' && q.groupId !== rt.groupFilter) return false;
       if (rt.sourceFilter !== 'all' && q.source !== rt.sourceFilter) return false;
-      if (rt.topicFilter !== 'all' && q.topicId !== rt.topicFilter) return false;
+      if (rt.topicFilter !== 'all') {
+        if (q.topicId !== rt.topicFilter) return false;
+      } else if (exemptSet.has(q.topicId)) {
+        return false;
+      }
       const r = recs[id];
       if (rt.onlyStarred && !(r && r.starred)) return false;
       if (rt.onlyUnseen && !rt.pinnedKeepIds.has(id)) {
@@ -1407,7 +1735,7 @@
   }
 
   function renderTopbar() {
-    const stats = rt.idx ? engine.computeOverallStats(rt.idx, rt.progress) : { pct: 0, wrongBook: 0 };
+    const stats = rt.idx ? engine.computeOverallStats(rt.idx, rt.progress, getExemptTopicSet()) : { pct: 0, wrongBook: 0 };
     const meta = (rt.course && rt.course.courseMeta) || {};
     const title = meta.title || '未加载课程';
     const accentCls = 'accent-' + (meta.accent || 'navy');
@@ -1464,7 +1792,7 @@
 
   function updateTopbarStatsInPlace() {
     if (!rt.idx || !rt.progress) return;
-    const stats = engine.computeOverallStats(rt.idx, rt.progress);
+    const stats = engine.computeOverallStats(rt.idx, rt.progress, getExemptTopicSet());
     const fill = document.querySelector('#topbar .top-progress-fill');
     if (fill) fill.style.width = `${stats.pct}%`;
     const progWrap = document.querySelector('#topbar .top-progress');
@@ -1687,9 +2015,13 @@
         ${t ? `<span class="badge b-topic">${esc(t.shortName || t.name)}</span>` : ''}
         <span class="badge b-kind">${esc(q.num || q.id)} · ${isCalcTag ? '计算大题' : kindLbl}</span>
         ${isHot ? `<span class="badge b-hot">${q.tags.includes('民间错答纠偏') ? '纠偏排雷' : '高频'}</span>` : ''}
+        ${q._patched ? `<span class="badge b-patched">已微调</span>` : ''}
+        ${q._isVariant ? `<span class="badge b-variant">AI变式</span>` : ''}
         ${renderFlameBadge(rec, q.id)}
       </div>
       ${!rt.mock ? `<div class="q-quick-acts">
+        ${q._isVariant ? `<button class="q-ic-btn" data-act="remove-variant" data-id="${esc(q.id)}" title="移除此 AI 变式题" aria-label="移除变式">${ic('trash', 'ic-sm')}</button>` : ''}
+        <button class="q-ic-btn" data-act="edit-question" data-id="${esc(q.id)}" title="微调勘误（不改原包）" aria-label="编辑题目">${ic('edit', 'ic-sm')}</button>
         <button class="q-ic-btn ${isStar ? 'on-star' : ''}" data-act="toggle-star" data-id="${esc(q.id)}" title="标星收藏 (S)" aria-pressed="${isStar}">${ic('star', 'ic-sm')}<span>${isStar ? '已星标' : '星标'}</span></button>
         <button class="q-ic-btn ${inWb ? 'on-wrong' : ''}" data-act="toggle-wrong" data-id="${esc(q.id)}" title="加入或移出错题本 (W)" aria-pressed="${inWb}">${ic('bookmarkX', 'ic-sm')}<span>${inWb ? '错题' : '标错'}</span></button>
       </div>` : ''}
@@ -1767,6 +2099,7 @@
       ${submitRow}
       ${expHtml}
       ${!isMock ? renderNoteArea(q, rec) : ''}
+      ${!isMock ? renderAiTutorPanelHtml(q) : ''}
     </article>`;
   }
 
@@ -1811,6 +2144,7 @@
       </div>
       ${expHtml}
       ${!isMock ? renderNoteArea(q, rec) : ''}
+      ${!isMock ? renderAiTutorPanelHtml(q) : ''}
     </article>`;
   }
 
@@ -1823,6 +2157,66 @@
       return `<span class="cloze-pill ${isOpen ? 'open' : ''}" data-act="toggle-cloze" data-id="${esc(qid)}" data-cidx="${curIdx}" role="button" tabindex="0">${san(inner)}</span>`;
     });
     return { html: replaced, count: idx };
+  }
+
+  function buildRubricItems(q) {
+    if (!q) return [];
+    if (Array.isArray(q.rubric) && q.rubric.length > 0) {
+      return q.rubric.map((r, i) => ({
+        idx: i,
+        label: strip(r.label || r.text || `采分点 ${i + 1}`).slice(0, 64),
+        points: Math.max(1, Number(r.points) || 1)
+      }));
+    }
+    if (q.kind === 'calc' && Array.isArray(q.steps) && q.steps.length > 0) {
+      const perPts = Math.max(1, Math.round(10 / q.steps.length));
+      return q.steps.map((s, i) => ({
+        idx: i,
+        label: strip(s.title || s.content || `步骤 ${i + 1}`).slice(0, 56),
+        points: perPts
+      }));
+    }
+    if (q.kind === 'flashcard' && /\{\{[\s\S]*?\}\}/.test(q.answerHtml || '')) {
+      const out = [];
+      let idx = 0;
+      String(q.answerHtml || '').replace(/\{\{([\s\S]*?)\}\}/g, (_, inner) => {
+        const clean = strip(inner).trim();
+        if (clean && idx < 8) out.push({ idx, label: clean.slice(0, 40), points: 2 });
+        idx++;
+        return '';
+      });
+      return out;
+    }
+    return [];
+  }
+
+  function computeRubricScore(q) {
+    const items = buildRubricItems(q);
+    if (items.length === 0) return null;
+    const checked = rt.rubricChecks[q.id] instanceof Set ? rt.rubricChecks[q.id] : new Set();
+    let got = 0, total = 0;
+    items.forEach(it => {
+      total += it.points;
+      if (checked.has(it.idx)) got += it.points;
+    });
+    const pct = total > 0 ? Math.round((got / total) * 100) : 0;
+    return { items, checked, got, total, pct, hasChecked: checked.size > 0 };
+  }
+
+  function renderRubricChecklistHtml(q) {
+    const sc = computeRubricScore(q);
+    if (!sc) return '';
+    return `<div class="rubric-box" data-rubric-for="${esc(q.id)}">
+      <div class="rubric-hd">
+        <span>踩分点自评（勾选写出的要点）</span>
+        <span class="rubric-score ${sc.hasChecked && sc.pct < 80 ? 'is-low' : ''}">自评：${sc.got} / ${sc.total} 分（${sc.pct}%）</span>
+      </div>
+      ${sc.items.map(it => `<label class="rubric-item">
+        <input type="checkbox" data-act="toggle-rubric" data-id="${esc(q.id)}" data-ridx="${it.idx}" ${sc.checked.has(it.idx) ? 'checked' : ''} />
+        <span>${esc(it.label)}</span>
+        <span class="rubric-pts">+${it.points}分</span>
+      </label>`).join('')}
+    </div>`;
   }
 
   function renderFlashCard(q, idxNum) {
@@ -1873,9 +2267,13 @@
         <div>${clozeObj.html}</div>
         ${teachHtml}
         ${hasMedia && !rt.prefs.imgAlwaysShow ? renderMedia(q.answerMedia, '参考矢量图') : ''}
+        ${(isRev || (useCloze && (rt.openClozes[q.id] && rt.openClozes[q.id].size >= clozeObj.count))) ? renderRubricChecklistHtml(q) : ''}
       </div>`;
     }
 
+    const rSc = computeRubricScore(q);
+    const sugOk = rSc && rSc.hasChecked && rSc.pct >= 80;
+    const sugBad = rSc && rSc.hasChecked && rSc.pct < 80;
     const enterCls = (rt.cardAnimId === q.id) ? ' card-enter' : '';
     const cardCls = 'q-card' + enterCls + (isWrg ? ' is-wrong' : (isMas ? ' is-done' : ''));
     return `<article class="${cardCls}" data-id="${esc(q.id)}" data-kind="flashcard">
@@ -1885,12 +2283,13 @@
       ${hasMedia && rt.prefs.imgAlwaysShow ? renderMedia(q.answerMedia, '参考矢量图（常显）') : ''}
       ${ansArea}
       <div class="submit-row">
-        <button class="btn-ok-outline ${isMas ? 'active' : ''}" data-act="mark-master" data-id="${esc(q.id)}">${ic('check', 'ic-sm')}<span>${isMas ? '已掌握' : '标记掌握'}</span></button>
-        <button class="btn-bad-outline ${isWrg ? 'active' : ''}" data-act="mark-wrong-bank" data-id="${esc(q.id)}">${ic('bookmarkX', 'ic-sm')}<span>${isWrg ? '在错题本' : '加入错题'}</span></button>
+        <button class="btn-ok-outline ${isMas ? 'active' : ''}${sugOk ? ' is-suggested' : ''}" data-act="mark-master" data-id="${esc(q.id)}">${ic('check', 'ic-sm')}<span>${isMas ? '已掌握' : (sugOk ? '建议掌握' : '标记掌握')}</span></button>
+        <button class="btn-bad-outline ${isWrg ? 'active' : ''}${sugBad ? ' is-suggested' : ''}" data-act="mark-wrong-bank" data-id="${esc(q.id)}">${ic('bookmarkX', 'ic-sm')}<span>${isWrg ? '在错题本' : (sugBad ? '建议标错' : '加入错题')}</span></button>
         ${renderAskCopyControl(q, 'tall')}
         <button class="btn-soft" style="height:40px;" data-act="edit-note" data-id="${esc(q.id)}" title="添加便签 (N)">${ic('note', 'ic-sm')}</button>
       </div>
       ${renderNoteArea(q, rec)}
+      ${renderAiTutorPanelHtml(q)}
     </article>`;
   }
 
@@ -1956,6 +2355,7 @@
         <button class="btn-soft" style="height:40px;" data-act="edit-note" data-id="${esc(q.id)}" title="添加便签 (N)">${ic('note', 'ic-sm')}</button>
       </div>
       ${renderNoteArea(q, rec)}
+      ${renderAiTutorPanelHtml(q)}
     </article>`;
   }
 
@@ -2000,6 +2400,9 @@
       </div>`;
     }
 
+    const rSc = computeRubricScore(q);
+    const sugOk = rSc && rSc.hasChecked && rSc.pct >= 80;
+    const sugBad = rSc && rSc.hasChecked && rSc.pct < 80;
     const enterCls = (rt.cardAnimId === q.id) ? ' card-enter' : '';
     const cardCls = 'q-card' + enterCls + (isWrg ? ' is-wrong' : (isMas ? ' is-done' : ''));
     return `<article class="${cardCls}" data-id="${esc(q.id)}" data-kind="calc">
@@ -2009,18 +2412,19 @@
       ${hasAnsMedia && rt.prefs.imgAlwaysShow ? renderMedia(q.answerMedia, '参考图示（常显）') : ''}
       ${shown === 0 ? `<button class="flash-mask" data-act="calc-next-step" data-id="${esc(q.id)}" style="width:100%;">
         ${ic('eye')}<span>${steps.length > 1 ? `分步展开提示（共 ${steps.length} 步）` : '点击展开参考答案'}</span>
-      </button>` : `${stepsHtml}${allShown && hasAnsMedia && !rt.prefs.imgAlwaysShow ? renderMedia(q.answerMedia, '参考图示') : ''}${teachBlock}`}
+      </button>` : `${stepsHtml}${allShown && hasAnsMedia && !rt.prefs.imgAlwaysShow ? renderMedia(q.answerMedia, '参考图示') : ''}${allShown ? renderRubricChecklistHtml(q) : ''}${teachBlock}`}
       <div class="submit-row" style="margin-top:8px;">
         ${!allShown ? `<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="calc-next-step" data-id="${esc(q.id)}">看下一步（${shown}/${steps.length}）</button>` : ''}
         ${!allShown ? `<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="calc-show-all" data-id="${esc(q.id)}">展开全部</button>` : `<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="calc-hide-all" data-id="${esc(q.id)}">${ic('eyeOff', 'ic-sm')}<span>收起解答</span></button>`}
       </div>
       <div class="submit-row">
-        <button class="btn-ok-outline ${isMas ? 'active' : ''}" data-act="mark-master" data-id="${esc(q.id)}">${ic('check', 'ic-sm')}<span>${isMas ? '已掌握' : '标记掌握'}</span></button>
-        <button class="btn-bad-outline ${isWrg ? 'active' : ''}" data-act="mark-wrong-bank" data-id="${esc(q.id)}">${ic('bookmarkX', 'ic-sm')}<span>${isWrg ? '在错题本' : '加入错题'}</span></button>
+        <button class="btn-ok-outline ${isMas ? 'active' : ''}${sugOk ? ' is-suggested' : ''}" data-act="mark-master" data-id="${esc(q.id)}">${ic('check', 'ic-sm')}<span>${isMas ? '已掌握' : (sugOk ? '建议掌握' : '标记掌握')}</span></button>
+        <button class="btn-bad-outline ${isWrg ? 'active' : ''}${sugBad ? ' is-suggested' : ''}" data-act="mark-wrong-bank" data-id="${esc(q.id)}">${ic('bookmarkX', 'ic-sm')}<span>${isWrg ? '在错题本' : (sugBad ? '建议标错' : '加入错题')}</span></button>
         ${renderAskCopyControl(q, 'tall')}
         <button class="btn-soft" style="height:40px;" data-act="edit-note" data-id="${esc(q.id)}" title="添加便签 (N)">${ic('note', 'ic-sm')}</button>
       </div>
       ${renderNoteArea(q, rec)}
+      ${renderAiTutorPanelHtml(q)}
     </article>`;
   }
 
@@ -2087,6 +2491,12 @@
     let html = '';
     if (rt.mock) {
       html += renderMockBanner();
+    } else if (rt.tab !== 'wrong' && rt.topicFilter !== 'all' && getExemptTopicSet().has(rt.topicFilter)) {
+      const tObj = rt.idx.topicMap.get(rt.topicFilter);
+      html += `<div class="exempt-banner">
+        <span>当前专题「${esc((tObj && (tObj.shortName || tObj.name)) || rt.topicFilter)}」已设为非考纲免刷，默认不计入总进度。</span>
+        <button class="pill-btn" style="height:26px;font-size:11.5px;" data-act="toggle-exempt-topic" data-val="${esc(rt.topicFilter)}">恢复该专题</button>
+      </div>`;
     } else if (rt.tab === 'wrong') {
       if (ids.length > 0) {
         if (rt.retestRoundIds) {
@@ -2279,7 +2689,7 @@
   }
 
   function buildWorkbenchInnerHtml(ids, inDrawer) {
-    const stats = engine.computeOverallStats(rt.idx, rt.progress);
+    const stats = engine.computeOverallStats(rt.idx, rt.progress, getExemptTopicSet());
     const diag = engine.computeTopicDiagnostics(rt.idx, rt.progress);
     const curIdx = getCurrentSheetIdx();
     const sheetSlice = ids.slice(0, 120);
@@ -2350,7 +2760,7 @@
 
   function updateWorkbenchInPlace(qid, ids) {
     if (!rt.idx || !rt.progress) return;
-    const stats = engine.computeOverallStats(rt.idx, rt.progress);
+    const stats = engine.computeOverallStats(rt.idx, rt.progress, getExemptTopicSet());
     const list = ids || rt.lastRenderedIds || [];
     const idx = list.indexOf(qid);
     const curIdx = getCurrentSheetIdx();
@@ -2552,7 +2962,19 @@
               <div class="chip-scroll-row">
                 <button class="chip ${rt.topicFilter === 'all' ? 'on' : ''}" data-act="set-topic" data-val="all">全部专题</button>
                 ${topics.map(t => `<button class="chip ${rt.topicFilter === t.id ? 'on-teal' : ''}" data-act="set-topic" data-val="${esc(t.id)}">${esc(t.shortName || t.name)}</button>`).join('')}
-              </div>` : ''}
+              </div>
+              ${(() => {
+                const exSet = getExemptTopicSet();
+                let exQ = 0;
+                if (rt.idx && exSet.size > 0) rt.idx.qMap.forEach(q => { if (exSet.has(q.topicId)) exQ++; });
+                return `<div class="filter-dim-label" style="margin-top:8px;">非考纲免刷（${exSet.size > 0 ? `已免刷 ${exSet.size} 章 / ${exQ} 题` : '全部纳入进度'}）</div>
+                <div class="chip-scroll-row">
+                  ${topics.map(t => {
+                    const isEx = exSet.has(t.id);
+                    return `<button class="chip ${isEx ? 'on' : ''}" data-act="toggle-exempt-topic" data-val="${esc(t.id)}" title="${isEx ? '点击恢复纳入复习' : '点击标记非考纲免刷'}">${isEx ? '已免刷 · ' : ''}${esc(t.shortName || t.name)}</button>`;
+                  }).join('')}
+                </div>`;
+              })()}` : ''}
             </div>
           </div>
         </div>
@@ -2737,6 +3159,16 @@
     const mode = getAskCopyMode();
     const isPlain = mode === 'plain';
     const szCls = sizeMode === 'compact' ? ' is-compact' : (sizeMode === 'tall' ? ' is-tall' : '');
+    if (isAiReady()) {
+      const copyLbl = isPlain ? '仅题' : '复制';
+      const copyTitle = isPlain ? '仅复制纯净题目与选项（不含答案与提示词）' : '复制带提问引导与误选错因的提示词';
+      const toggleTitle = isPlain ? '切换为「带提问引导」并立即复制' : '切换为「仅题目与选项」并立即复制';
+      return `<span class="ask-split is-ai-on${szCls}" data-mode="${mode}" data-ask-split="1">
+        <button type="button" class="ask-split-tutor" data-act="open-ai-tutor" data-id="${esc(q.id)}" title="呼出 AI 错题私教（苏格拉底点拨 / 原理拆解 / 变式题）">${ic('sparkles', 'ic-sm')}<span>${sizeMode === 'tall' ? '私教' : 'AI 私教'}</span></button>
+        <button type="button" class="ask-split-main" data-act="ask-ai" data-id="${esc(q.id)}" title="${copyTitle}">${ic('copy', 'ic-sm')}<span data-ask-lbl="1">${copyLbl}</span></button>
+        <button type="button" class="ask-split-toggle" data-act="toggle-ask-copy-mode" data-id="${esc(q.id)}" title="${toggleTitle}" aria-label="${toggleTitle}">${ic('swap', 'ic-sm')}</button>
+      </span>`;
+    }
     const lbl = sizeMode === 'tall'
       ? (isPlain ? '仅题' : '问AI')
       : (sizeMode === 'compact' ? (isPlain ? '仅题' : '问 AI') : (isPlain ? '仅题目与选项' : '问 AI · 带引导'));
@@ -2757,13 +3189,18 @@
     const isPlain = mode === 'plain';
     document.querySelectorAll('.ask-split[data-ask-split="1"]').forEach(wrap => {
       wrap.setAttribute('data-mode', mode);
+      const isAiOn = wrap.classList.contains('is-ai-on');
       const isTall = wrap.classList.contains('is-tall');
       const isCompact = wrap.classList.contains('is-compact');
       const lbl = wrap.querySelector('[data-ask-lbl="1"]');
       if (lbl) {
-        lbl.textContent = isTall
-          ? (isPlain ? '仅题' : '问AI')
-          : (isCompact ? (isPlain ? '仅题' : '问 AI') : (isPlain ? '仅题目与选项' : '问 AI · 带引导'));
+        if (isAiOn) {
+          lbl.textContent = isPlain ? '仅题' : '复制';
+        } else {
+          lbl.textContent = isTall
+            ? (isPlain ? '仅题' : '问AI')
+            : (isCompact ? (isPlain ? '仅题' : '问 AI') : (isPlain ? '仅题目与选项' : '问 AI · 带引导'));
+        }
       }
       const mainBtn = wrap.querySelector('.ask-split-main');
       if (mainBtn) {
@@ -2980,11 +3417,29 @@
     if (document.getElementById('bookshelf-modal').classList.contains('open')) renderBookshelfModal();
   }
 
-  async function exportCoursePack(courseId) {
-    const pack = await store.loadCourse(courseId);
-    if (!pack) { showToast('未找到该课程数据包'); return false; }
-    const ok = await downloadFile(`${courseId}.course.json`, JSON.stringify(pack, null, 2));
-    if (ok) showToast(`已导出《${pack.courseMeta.title}》题库包，可分享给同学直接导入`);
+  async function exportCoursePack(courseId, opts) {
+    const rawPack = await store.loadCourse(courseId);
+    if (!rawPack) { showToast('未找到该课程数据包'); return false; }
+    const varList = (rt.courseVariants && Array.isArray(rt.courseVariants[courseId])) ? rt.courseVariants[courseId] : [];
+    const includeVariants = !!(opts && opts.includeVariants);
+    if (!opts && varList.length > 0 && typeof openConfirmModal === 'function') {
+      openConfirmModal({
+        title: '导出纯净分享课程包',
+        messageHtml: `将自动合并勘误并剥离所有个人作答、错题与便签。<br/>检测到本课有 <strong>${varList.length}</strong> 道个人 AI 变式题，默认不附带导出以保持原课纯净。<br/><label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12.5px;color:var(--ink);cursor:pointer;"><input type="checkbox" id="export-include-variants-chk" /> 附带导出这 ${varList.length} 道 AI 变式题</label>`,
+        okLabel: '导出分享包',
+        cancelLabel: '取消',
+        onConfirm: async () => {
+          const chk = document.getElementById('export-include-variants-chk');
+          await exportCoursePack(courseId, { includeVariants: !!(chk && chk.checked) });
+        }
+      });
+      return true;
+    }
+    const purePack = (courseBuilder && typeof courseBuilder.buildPureShareCoursePack === 'function')
+      ? courseBuilder.buildPureShareCoursePack(rawPack, rt.coursePatches, { includeVariants, courseVariants: rt.courseVariants })
+      : rawPack;
+    const ok = await downloadFile(`${courseId}.pure.course.json`, JSON.stringify(purePack, null, 2));
+    if (ok) showToast(`已导出纯净分享包《${purePack.courseMeta.title}》（${includeVariants ? '含 AI 变式题' : '已剥离个人变式与记录'}）`);
     return ok;
   }
 
@@ -3110,7 +3565,64 @@
     const promptText = buildAiCoursePrompt(pd);
     const kindOptions = [['single', '单选'], ['multi', '多选'], ['judge', '判断'], ['cloze', '填空'], ['flashcard', '抽背'], ['calc', '计算大题']];
 
-    const bottomHtml = rt.bookshelfTab === 'prompt' ? `
+    const bsTab = rt.bookshelfTab || 'import';
+    const rawPrev = rt.cbRawPreview;
+    const rawTabHtml = `
+      <div class="bs-panel-card">
+        <div class="bs-field">
+          <label for="cb-raw-title">课程名称</label>
+          <input id="cb-raw-title" class="bs-input" type="text" placeholder="如：信号与系统复习" value="${esc(rt.cbTitle || '')}" />
+        </div>
+        <div class="bs-field">
+          <label for="cb-raw-text">粘贴题库文本或导入 .txt / .md / .docx（纯离线 0.5 秒解析）</label>
+          <textarea id="cb-raw-text" class="code-area" style="height:126px;" placeholder="示例：\n1. 以下说法正确的是（ ）。\nA. 选项一\nB. 选项二\n答案：B\n解析：简要说明…">${esc(rt.cbRawDraft || '')}</textarea>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="trigger-import-doc" data-val="raw">${ic('upload', 'ic-sm')}选择 Word/TXT</button>
+          <button class="btn-primary" style="flex:1;height:34px;font-size:12.5px;" data-act="cb-parse-raw">离线解析预览</button>
+        </div>
+        ${rawPrev ? `<div class="cb-preview-box">
+          <div>共识别 <strong>${rawPrev.stats.total}</strong> 题（单选 ${rawPrev.stats.single} · 多选 ${rawPrev.stats.multi} · 判断 ${rawPrev.stats.judge} · 填空 ${rawPrev.stats.cloze} · 问答 ${rawPrev.stats.flashcard}）${rawPrev.stats.warnings > 0 ? ` · 跳过 ${rawPrev.stats.warnings} 段` : ''}</div>
+          ${rawPrev.validation && rawPrev.validation.errors && rawPrev.validation.errors.length > 0 ? `<div style="color:var(--red);margin-top:4px;">校验问题：${esc(rawPrev.validation.errors.slice(0, 2).join('；'))}</div>` : `<button class="btn-primary" style="width:100%;height:34px;font-size:12.5px;margin-top:8px;" data-act="cb-import-raw-pack">一键入库并开刷</button>`}
+        </div>` : ''}
+      </div>`;
+
+    const chunks = Array.isArray(rt.cbChunks) ? rt.cbChunks : [];
+    const chunkTabHtml = `
+      <div class="bs-panel-card">
+        <div class="bs-field">
+          <label for="cb-chunk-title">目标课程名称</label>
+          <input id="cb-chunk-title" class="bs-input" type="text" placeholder="如：自动控制原理重点" value="${esc(rt.cbTitle || '')}" />
+        </div>
+        <div class="bs-field">
+          <label for="cb-chunk-source">粘入长资料 / 讲义（免 API Key 自动分段）</label>
+          <textarea id="cb-chunk-source" class="code-area" style="height:90px;" placeholder="把长篇复习提纲、教材章节或 Word 文本贴在这里…">${esc(rt.cbChunkSource || '')}</textarea>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn-soft" style="height:32px;font-size:12px;" data-act="trigger-import-doc" data-val="chunk">${ic('upload', 'ic-sm')}读 Word/TXT</button>
+          <button class="btn-primary" style="flex:1;height:32px;font-size:12.5px;" data-act="cb-split-chunks">智能分段生成提示词</button>
+        </div>
+        ${chunks.length > 0 ? `<div style="display:flex;flex-direction:column;gap:6px;margin-top:8px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;color:var(--ink2);">
+            <span>已切分 <strong>${chunks.length}</strong> 段（${isAiReady() ? '可自动调用 AI 或手动复制' : '逐段复制发给网页 AI，将 JSON 贴回下方'}）：</span>
+            ${isAiReady() ? (rt.aiChunkJob && rt.aiChunkJob.running
+              ? `<button class="btn-soft" style="height:26px;font-size:11.5px;color:var(--red);" data-act="cb-ai-cancel-chunks">取消 (${rt.aiChunkJob.cur}/${rt.aiChunkJob.total})</button>`
+              : `<button class="btn-primary" style="height:26px;font-size:11.5px;padding:0 10px;" data-act="cb-ai-auto-chunks">${ic('sparkles', 'ic-sm')}AI 自动切片成库</button>`) : ''}
+          </div>
+          ${rt.aiChunkJob && rt.aiChunkJob.running ? `<div class="ai-chunk-prog"><i style="width:${Math.round((rt.aiChunkJob.cur / Math.max(1, rt.aiChunkJob.total)) * 100)}%"></i></div>` : ''}
+          ${chunks.map((ck, i) => `<div style="display:flex;flex-direction:column;gap:4px;">
+            <div class="cb-chunk-row">
+              <span>第 ${ck.idx}/${ck.total} 段（${ck.text.length} 字）${(rt.aiChunkJob && rt.aiChunkJob.errorIdx && rt.aiChunkJob.errorIdx.includes(i)) ? ' <b style="color:var(--red);">失败</b>' : ''}</span>
+              <button class="pill-btn" style="height:24px;font-size:11px;" data-act="cb-copy-chunk-prompt" data-val="${i}">复制提示词</button>
+            </div>
+            <textarea class="code-area cb-chunk-json" data-cidx="${i}" style="height:56px;" placeholder="粘贴第 ${ck.idx} 段 AI 返回的 JSON 数组…">${esc((rt.cbChunkInputs && rt.cbChunkInputs[i]) || '')}</textarea>
+          </div>`).join('')}
+          <button class="btn-primary" style="width:100%;height:34px;font-size:12.5px;margin-top:4px;" data-act="cb-merge-chunks">容错合并各段并入库</button>
+          ${rt.cbChunkResult ? `<div class="cb-preview-box">${esc(rt.cbChunkResult)}</div>` : ''}
+        </div>` : ''}
+      </div>`;
+
+    const bottomHtml = bsTab === 'raw' ? rawTabHtml : (bsTab === 'chunk' ? chunkTabHtml : (bsTab === 'prompt' ? `
       <div class="bs-panel-card">
         <div class="bs-field">
           <label>场景模板</label>
@@ -3161,7 +3673,7 @@
         </div>` : ''}
       </div>
       ${conflictHtml}
-      ${repHtml}`;
+      ${repHtml}`));
 
     body.innerHTML = `
       <div class="bookshelf-tools">
@@ -3173,9 +3685,11 @@
       ${cards.join('')}
       ${hiddenHtml}
       <div style="display:flex;justify-content:center;margin-top:14px;">
-        <div class="tier-seg" role="tablist" aria-label="添加课程方式">
-          <button class="${rt.bookshelfTab !== 'prompt' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="import">导入题库包</button>
-          <button class="${rt.bookshelfTab === 'prompt' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="prompt">AI 生成提示词</button>
+        <div class="tier-seg" role="tablist" aria-label="添加课程方式" style="flex-wrap:wrap;justify-content:center;">
+          <button class="${bsTab === 'import' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="import">导入 JSON</button>
+          <button class="${bsTab === 'raw' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="raw">文本秒导</button>
+          <button class="${bsTab === 'chunk' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="chunk">分段向导</button>
+          <button class="${bsTab === 'prompt' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="prompt">AI 提示词</button>
         </div>
       </div>
       ${bottomHtml}`;
@@ -3248,7 +3762,9 @@
       if (!kwRe) return safe;
       return safe.split(/(<[^>]+>)/).map(tok => tok.startsWith('<') ? tok : tok.replace(kwRe, '<mark class="hl">$1</mark>')).join('');
     };
-    body.innerHTML = sheets.map(cs => {
+    body.innerHTML = `<div style="display:flex;justify-content:flex-end;margin-bottom:8px;">
+      <button class="pill-btn is-teal" style="height:28px;font-size:12px;" data-act="print-a4-rescue">${ic('printer', 'ic-sm')}生成 A4 一页纸速查单</button>
+    </div>` + (sheets.map(cs => {
       const blocksHtml = (cs.blocks || []).map(b => {
         if (b.type === 'list') {
           return `${b.heading ? `<div style="font-weight:800;margin-bottom:4px;">${esc(b.heading)}</div>` : ''}
@@ -3266,7 +3782,7 @@
         <summary><span>${esc(cs.title)}</span>${ic('chevDown', 'ic-sm')}</summary>
         <div class="cs-body">${blocksHtml}</div>
       </details>`;
-    }).join('') || '<div style="color:var(--ink3);text-align:center;padding:24px;">当前课程未配置速查表</div>';
+    }).join('') || '<div style="color:var(--ink3);text-align:center;padding:24px;">当前课程未配置速查表，可点击右上角汇总错题与便签生成 A4 速查单</div>');
   }
 
   function renderSheetModal() {
@@ -3545,6 +4061,53 @@
     if (m && m.classList.contains('open')) renderUpdateModal();
   }
 
+  function renderAiVaultSectionHtml() {
+    const cfg = rt.aiCfg || (aiClient ? aiClient.getConfig() : { enabled: true, provider: 'deepseek', baseUrl: '', model: '', apiKey: '' });
+    const ready = isAiReady();
+    const presets = aiClient ? aiClient.PRESETS : {};
+    const curPreset = presets[cfg.provider] || { note: '' };
+    const ts = rt.aiTestState;
+    const isAnd = !!(window.__QUIZ_BRIDGE__ && window.__QUIZ_BRIDGE__.platform === 'android-webview');
+    return `
+      <div class="panel-sec" id="set-sec-ai">
+        <div class="panel-h" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+          <span>AI 底座与本地 Key 保险箱（可选 · BYOK）</span>
+          <span class="ai-status-pill ${ready ? 'is-ready' : ''}">${ready ? `已就绪 · ${esc(aiClient.getProviderLabel(cfg))}` : '未配置 · 零干扰纯复制'}</span>
+        </div>
+        <div class="ai-vault-card">
+          <div class="switch-row" style="padding-top:0;">
+            <div class="sw-txt"><b>启用 AI 私教与辅助拆解</b><small>未配 Key 时 100% 保持原双模秒复制，绝不弹报错</small></div>
+            <button class="toggle-btn" data-act="ai-toggle-enabled" aria-pressed="${cfg.enabled !== false}"></button>
+          </div>
+          <div class="tier-seg" id="seg-ai-provider" style="width:100%;">
+            ${['deepseek', 'qwen', 'kimi', 'custom'].map(pid => `<button style="flex:1;" class="${cfg.provider === pid ? 'on' : ''}" data-act="ai-set-provider" data-val="${pid}">${esc((presets[pid] && presets[pid].label) || pid)}</button>`).join('')}
+          </div>
+          <div class="ai-preset-note">${esc(curPreset.note || '')}${isAnd ? '（Android 端强制 HTTPS）' : ''}</div>
+          <div class="bs-field" style="margin-bottom:0;">
+            <label for="ai-base-url">API Base URL</label>
+            <input id="ai-base-url" class="bs-input" type="url" data-no-trail="1" autocomplete="off" placeholder="https://api.deepseek.com/v1" value="${esc(cfg.baseUrl || '')}" />
+          </div>
+          <div class="bs-field" style="margin-bottom:0;">
+            <label for="ai-model-name">模型名称</label>
+            <input id="ai-model-name" class="bs-input" type="text" data-no-trail="1" autocomplete="off" placeholder="deepseek-chat" value="${esc(cfg.model || '')}" />
+          </div>
+          <div class="bs-field" style="margin-bottom:0;">
+            <label for="ai-api-key">API Key（独立系统加密保管 · 默认不写入整机备份）</label>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input id="ai-api-key" class="bs-input" style="flex:1;" type="${rt.aiShowKey ? 'text' : 'password'}" data-no-trail="1" autocomplete="off" spellcheck="false" placeholder="sk-...（仅存本机保险箱）" value="${esc(cfg.apiKey || '')}" />
+              <button type="button" class="btn-soft" style="height:34px;padding:0 10px;" data-act="ai-toggle-show-key" title="${rt.aiShowKey ? '隐藏 Key' : '显示 Key'}" aria-label="切换 Key 可见性">${ic(rt.aiShowKey ? 'eyeOff' : 'eye', 'ic-sm')}</button>
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button type="button" class="btn-primary" style="flex:1.2;height:34px;font-size:12.5px;" data-act="ai-save-cfg">保存配置</button>
+            <button type="button" class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="ai-test-conn" ${ts && ts.testing ? 'disabled' : ''}>${ts && ts.testing ? '测试中…' : '测试连通'}</button>
+            <button type="button" class="btn-soft" style="height:34px;font-size:12.5px;color:var(--red);" data-act="ai-clear-key">清空 Key</button>
+          </div>
+          ${ts && !ts.testing ? `<div class="ai-test-msg ${ts.ok ? 'is-ok' : 'is-bad'}">${esc(ts.msg)}</div>` : ''}
+        </div>
+      </div>`;
+  }
+
   function renderSettingsModal() {
     const body = document.getElementById('settings-body');
     const backend = store.getBackendInfo();
@@ -3555,8 +4118,9 @@
       <div class="settings-anchor-bar">
         <div class="tier-seg" id="seg-settings-anchor" style="width:100%;">
           <button style="flex:1;" class="on" data-act="settings-jump-sec" data-val="set-sec-pref">偏好</button>
-          <button style="flex:1;" data-act="settings-jump-sec" data-val="set-sec-motion">交互与动效</button>
-          <button style="flex:1;" data-act="settings-jump-sec" data-val="set-sec-data">数据与打印</button>
+          <button style="flex:1;" data-act="settings-jump-sec" data-val="set-sec-ai">AI 底座</button>
+          <button style="flex:1;" data-act="settings-jump-sec" data-val="set-sec-motion">动效</button>
+          <button style="flex:1;" data-act="settings-jump-sec" data-val="set-sec-data">数据</button>
         </div>
       </div>
       <div class="panel-sec" id="set-sec-pref">
@@ -3599,6 +4163,8 @@
           </div>
         </div>
       </div>
+
+      ${renderAiVaultSectionHtml()}
 
       <div class="panel-sec" id="set-sec-motion">
         <div class="panel-h">交互、动效与彩蛋</div>
@@ -3699,6 +4265,7 @@
         <div class="panel-h">打印、导出与危险操作</div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
           <button class="btn-soft" style="flex:1;" data-act="print-wrongbook" ${rt.course ? '' : 'disabled'}>${ic('printer', 'ic-sm')}错题打印预览</button>
+          <button class="btn-soft" style="flex:1;" data-act="print-a4-rescue" ${rt.course ? '' : 'disabled'}>${ic('printer', 'ic-sm')}A4 一页纸速查</button>
           <button class="btn-soft" style="flex:1;" data-act="export-wrong-md" ${rt.course ? '' : 'disabled'}>${ic('download', 'ic-sm')}导出错题 Markdown</button>
         </div>
         <button class="btn-danger-full" data-act="reset-all-progress" ${rt.course ? '' : 'disabled'}>${ic('trash', 'ic-sm')}清空当前课程全部进度并换序</button>
@@ -4810,7 +5377,7 @@
     const visible = getVisibleCourses();
     const totalQ = visible.reduce((a, c) => a + (Number(c.totalCount || c.questionCount) || 0), 0);
     const activeCid = rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId;
-    const curStats = (rt.idx && rt.progress) ? engine.computeOverallStats(rt.idx, rt.progress) : { pct: 0, done: 0, total: 0, wrongBook: 0 };
+    const curStats = (rt.idx && rt.progress) ? engine.computeOverallStats(rt.idx, rt.progress, getExemptTopicSet()) : { pct: 0, done: 0, total: 0, wrongBook: 0 };
     const dueConsIds = (rt.idx && rt.progress) ? engine.getDueConsolidationIds(rt.idx, rt.progress) : [];
     return {
       courseCount: visible.length,
@@ -4964,12 +5531,28 @@
   function renderNoticeBoxHtml() {
     if (!rt.noticePanelOpen) return '';
     const d = rt.noticeDraft;
+    const aiBatch = Array.isArray(rt.aiNoticeDrafts) ? rt.aiNoticeDrafts : null;
     return `<div class="v3-notice-box">
       <textarea id="notice-raw-input" class="v3-notice-ta" placeholder="粘贴微信群/课程群通知，离线自动识别时间、截止日期与课程名…">${esc(rt.noticeRawText || '')}</textarea>
       <div style="display:flex;gap:6px;justify-content:flex-end;flex-wrap:wrap;">
         <button class="btn-soft" style="height:28px;font-size:12px;" data-act="close-notice-panel">收起</button>
+        ${isAiReady() ? `<button class="btn-soft" style="height:28px;font-size:12px;color:var(--accent);border-color:var(--accent-line);" data-act="ai-parse-notice-batch" ${rt.aiNoticeLoading ? 'disabled' : ''}>${ic('sparkles', 'ic-sm')}${rt.aiNoticeLoading ? '拆解中…' : 'AI 拆解多条'}</button>` : ''}
         <button class="btn-primary" style="height:28px;font-size:12px;padding:0 12px;" data-act="parse-notice-text">离线识别</button>
       </div>
+      ${aiBatch && aiBatch.length > 0 ? `<div class="ai-notice-batch" data-ai-notice-batch="1">
+        <div style="font-size:11.5px;font-weight:600;color:var(--ink2);margin-bottom:4px;">AI 识别到 ${aiBatch.length} 条待办（确认勾选后才会写入）：</div>
+        ${aiBatch.map((it, i) => `<label class="ai-notice-item">
+          <input type="checkbox" class="ai-notice-chk" data-idx="${i}" ${it.checked !== false ? 'checked' : ''} />
+          <span class="ai-notice-item-body">
+            <b>${esc(it.title)}</b>
+            <small>${esc([it.dueDate, it.dueTime, it.courseName].filter(Boolean).join(' · ') || '待排期')}</small>
+          </span>
+        </label>`).join('')}
+        <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:6px;">
+          <button class="btn-soft" style="height:28px;font-size:12px;" data-act="discard-ai-notice-batch">取消</button>
+          <button class="btn-primary" style="height:28px;font-size:12px;padding:0 12px;" data-act="confirm-ai-notice-batch">确认加入已选待办</button>
+        </div>
+      </div>` : ''}
       ${d ? `<div class="v3-notice-draft">
         <input id="notice-draft-title" class="bs-input" style="height:30px;font-size:12.5px;grid-column:1/-1;" value="${esc(d.title)}" placeholder="任务标题" />
         <input id="notice-draft-date" class="bs-input" style="height:30px;font-size:12.5px;" type="date" value="${esc(d.dueDate)}" />
@@ -5042,19 +5625,25 @@
       <button class="ephemeral-warn-close" data-act="dismiss-ephemeral-warn" aria-label="忽略提示">✕</button>
     </div>` : '';
 
-    const insightHtml = insights.items.length > 0 ? `
+    const aiBrief = rt.aiTodayBrief;
+    const showAiBrief = !!(aiBrief && aiBrief.visible);
+    const insightHtml = (insights.items.length > 0 || showAiBrief || isAiReady()) ? `
       <div class="v3-insight" id="today-insight-block">
         <div class="v3-insight-hd">
-          <span class="v3-insight-title">${ic('sparkles', 'ic-sm')}今日提要 · ${esc(insights.summary)}</span>
-          <button class="v3-insight-refresh" data-act="refresh-today-insights" title="刷新今日提要与自习推荐" aria-label="刷新">${ic('rotate', 'ic-sm')}</button>
+          <span class="v3-insight-title">${ic('sparkles', 'ic-sm')}${showAiBrief ? 'AI 今日简报' : (insights.items.length > 0 ? `今日提要 · ${esc(insights.summary)}` : '今日提要 · 暂无限期事项')}</span>
+          <div style="display:flex;align-items:center;gap:6px;">
+            ${isAiReady() ? `<button class="pill-btn ${showAiBrief ? 'active' : ''}" style="height:24px;font-size:11px;padding:0 8px;" data-act="today-toggle-ai-brief">${showAiBrief ? '切回规则' : '✦ 简报'}</button>` : ''}
+            <button class="v3-insight-refresh" data-act="refresh-today-insights" title="刷新今日提要与自习推荐" aria-label="刷新">${ic('rotate', 'ic-sm')}</button>
+          </div>
         </div>
+        ${showAiBrief ? `<div class="ai-brief-body">${aiBrief.error ? `<span style="color:var(--red);">${esc(aiBrief.error)}</span>` : esc(aiBrief.text || '正在生成今日简报…').replace(/\n/g, '<br/>')}${aiBrief.loading ? '<span class="ai-cursor"></span>' : ''}</div>` : `
         <div class="v3-insight-list">
           ${insights.items.map(it => `
             <button class="v3-insight-row" data-act="today-insight-act" data-val="${esc(it.action)}" data-payload="${esc(it.payload || '')}">
               <span class="v3-insight-row-left">${ic(it.icon, 'ic-sm')}<span class="v3-insight-row-txt">${esc(it.text)}</span></span>
               <span class="v3-due-tag is-${esc(it.tagTone || 'week')}">${esc(it.tag)}</span>
             </button>`).join('')}
-        </div>
+        </div>`}
       </div>` : '';
 
     // Left column: Today's classes with completed folded
@@ -5124,10 +5713,20 @@
           <span class="v3-stat-val ${hasOverdueTodo ? 'is-overdue' : ''}">${totalPending}</span>
           <span class="v3-stat-sub">${esc(todoSub)}</span>
         </button>
-        <button class="v3-stat-cell" data-act="enter-space" data-val="study">
+        <button class="v3-stat-cell" data-act="enter-space" data-val="${(rt.gradesArchive && rt.gradesArchive.records && rt.gradesArchive.records.length > 0) ? 'grades' : 'study'}">
           <span class="v3-stat-lbl">学业</span>
-          <span class="v3-stat-val">${acad.pct}%</span>
-          <span class="v3-stat-sub">${acad.courseCount} 课 · ${acad.totalQ} 题</span>
+          ${(() => {
+            const gRecs = (rt.gradesArchive && Array.isArray(rt.gradesArchive.records)) ? rt.gradesArchive.records : [];
+            if (gRecs.length > 0 && grades) {
+              const gs = grades.computeSummary(gRecs, { gpaScale: rt.gradesArchive.gpaScale, scopeFilter: rt.gradesArchive.scopeFilter });
+              const blur = !!rt.gradesArchive.privacyBlur;
+              const valStr = gs.weightedAvg !== null ? `${gs.weightedAvg.toFixed(1)} / ${gs.gpa.toFixed(2)}` : `${gs.totalCredits} 学分`;
+              return `<span class="v3-stat-val ${blur ? 'is-privacy-blur' : ''}" style="font-size:20px;">${blur ? '••.• / •.••' : esc(valStr)}</span>
+                <span class="v3-stat-sub">已修 ${gs.totalCredits} 学分 · 看成绩</span>`;
+            }
+            return `<span class="v3-stat-val">${acad.pct}%</span>
+              <span class="v3-stat-sub">${acad.courseCount} 课 · ${acad.totalQ} 题</span>`;
+          })()}
         </button>
       </div>
 
@@ -5416,31 +6015,390 @@
     requestAnimationFrame(() => syncAllSegThumbs(host, false));
   }
 
+  function renderGradesTrendSvg(series) {
+    if (!Array.isArray(series) || series.length < 2) return '';
+    const valid = series.filter(s => s.weightedAvg !== null);
+    if (valid.length < 2) return '';
+    const W = 680, H = 132, padL = 34, padR = 24, padT = 20, padB = 26;
+    const minV = Math.max(0, Math.floor((Math.min(...valid.map(x => x.weightedAvg)) - 4) / 5) * 5);
+    const maxV = Math.min(100, Math.ceil((Math.max(...valid.map(x => x.weightedAvg)) + 4) / 5) * 5);
+    const span = Math.max(10, maxV - minV);
+    const xAt = (i) => padL + (i / (valid.length - 1)) * (W - padL - padR);
+    const yAt = (v) => padT + ((maxV - v) / span) * (H - padT - padB);
+    const pts = valid.map((s, i) => `${xAt(i).toFixed(1)},${yAt(s.weightedAvg).toFixed(1)}`).join(' ');
+    const midV = Math.round((minV + maxV) / 2);
+    return `<div class="gr-trend-box">
+      <div class="gr-trend-hd">
+        <span>学期加权均分趋势</span>
+        <span style="font-size:11px;color:var(--ink3);">${valid.length} 个学期</span>
+      </div>
+      <svg class="gr-trend-svg" viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-label="学期趋势折线图">
+        <line class="gr-trend-grid" x1="${padL}" y1="${yAt(maxV).toFixed(1)}" x2="${W - padR}" y2="${yAt(maxV).toFixed(1)}" />
+        <line class="gr-trend-grid" x1="${padL}" y1="${yAt(midV).toFixed(1)}" x2="${W - padR}" y2="${yAt(midV).toFixed(1)}" />
+        <line class="gr-trend-grid" x1="${padL}" y1="${yAt(minV).toFixed(1)}" x2="${W - padR}" y2="${yAt(minV).toFixed(1)}" />
+        <text class="gr-trend-lbl" x="0" y="${(yAt(maxV) + 3).toFixed(1)}">${maxV}</text>
+        <text class="gr-trend-lbl" x="0" y="${(yAt(midV) + 3).toFixed(1)}">${midV}</text>
+        <text class="gr-trend-lbl" x="0" y="${(yAt(minV) + 3).toFixed(1)}">${minV}</text>
+        <polyline class="gr-trend-line" points="${pts}" />
+        ${valid.map((s, i) => {
+          const cx = xAt(i).toFixed(1);
+          const cy = yAt(s.weightedAvg).toFixed(1);
+          return `<circle class="gr-trend-dot" cx="${cx}" cy="${cy}" r="3.5" />
+            <text class="gr-trend-val" x="${cx}" y="${(yAt(s.weightedAvg) - 8).toFixed(1)}" text-anchor="middle">${s.weightedAvg.toFixed(1)}</text>
+            <text class="gr-trend-lbl" x="${cx}" y="${H - 6}" text-anchor="middle">${esc(s.label)}</text>`;
+        }).join('')}
+      </svg>
+    </div>`;
+  }
+
   function renderGradesView() {
     const host = document.getElementById('grades-view');
     if (!host) return;
     const hrbust = isHrbustMode();
+    const arch = grades.normArchive(rt.gradesArchive);
+    rt.gradesArchive = arch;
+    const scale = arch.gpaScale || 'hrbust';
+    const scope = arch.scopeFilter || 'all';
+    const blur = !!arch.privacyBlur;
+    const blurCls = blur ? 'is-privacy-blur' : '';
+    const sum = grades.computeSummary(arch.records, { gpaScale: scale, scopeFilter: scope });
+    const simKeys = Object.keys(rt.gradeSimOverrides || {});
+    const sim = grades.simulateWhatIf(arch.records, {
+      gpaScale: scale,
+      scopeFilter: scope,
+      overrides: rt.gradeSimOverrides,
+      targetAvg: rt.gradeSimTargetAvg,
+      futureCredits: rt.gradeSimFutureCr
+    });
+    const newCnt = arch.records.filter(r => r.isNew).length;
+    const maxGpa = scale === 'hrbust' ? 5 : 4;
+    const scaleLbl = scale === 'hrbust' ? '哈理工 5.0' : (scale === 'std4' ? '标准 4.0' : '北大 4.0');
+
+    // Group all records by term (descending)
+    const termGroups = new Map();
+    const scopedRecs = scope === 'core'
+      ? arch.records.filter(r => r.category === 'required' || r.category === 'limited')
+      : arch.records;
+    scopedRecs.forEach(r => {
+      if (!termGroups.has(r.term)) termGroups.set(r.term, { term: r.term, label: r.termLabel || r.term, items: [] });
+      termGroups.get(r.term).items.push(r);
+    });
+    const sortedTerms = Array.from(termGroups.values()).sort((a, b) => b.term.localeCompare(a.term));
+
+    const sandboxHtml = arch.records.length > 0 ? `
+      <details class="gr-sandbox" ${rt.gradeSimOpen || simKeys.length > 0 ? 'open' : ''} id="gr-sandbox-fold">
+        <summary>
+          <span>目标分与重修沙盘${simKeys.length > 0 ? `（已模拟 ${simKeys.length} 科）` : ''}</span>
+          <span style="font-size:11.5px;color:var(--ink3);">${simKeys.length > 0 ? `Δ 均分 ${sim.deltaAvg >= 0 ? '+' : ''}${sim.deltaAvg.toFixed(2)}` : '展开推演'}</span>
+        </summary>
+        <div class="gr-sandbox-body">
+          <div class="gr-bar-pair">
+            <div class="gr-bar-row">
+              <span style="color:var(--ink3);">当前基线</span>
+              <div class="gr-bar-track"><div class="gr-bar-fill" style="width:${Math.min(100, Math.max(0, sim.base.weightedAvg || 0))}%"></div></div>
+              <span class="gr-bar-val ${blurCls}">${sim.base.weightedAvg !== null ? sim.base.weightedAvg.toFixed(2) : '—'}</span>
+            </div>
+            <div class="gr-bar-row">
+              <span style="color:var(--accent);font-weight:600;">模拟预期</span>
+              <div class="gr-bar-track"><div class="gr-bar-fill is-sim" style="width:${Math.min(100, Math.max(0, sim.next.weightedAvg || 0))}%"></div></div>
+              <span class="gr-bar-val ${blurCls}" style="color:var(--accent);">${sim.next.weightedAvg !== null ? sim.next.weightedAvg.toFixed(2) : '—'}</span>
+            </div>
+          </div>
+          ${simKeys.length > 0 ? `<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            ${simKeys.map(rid => {
+              const rec = arch.records.find(x => x.id === rid);
+              if (!rec) return '';
+              return `<span class="gr-sim-chip">${esc(rec.courseName)}: ${esc(rec.rawScore)} → <strong>${esc(rt.gradeSimOverrides[rid])}</strong> <button data-act="gr-sim-del" data-id="${esc(rid)}" aria-label="移除模拟">×</button></span>`;
+            }).join('')}
+            <button class="pill-btn" style="height:24px;font-size:11px;" data-act="gr-sim-clear">清除全部模拟</button>
+          </div>` : ''}
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <span style="font-size:12px;color:var(--ink2);">后续计划</span>
+            <input id="gr-target-cr" class="bs-input" type="number" min="1" max="120" step="0.5" style="width:74px;height:30px;padding:0 8px;" value="${esc(rt.gradeSimFutureCr)}" placeholder="学分" />
+            <span style="font-size:12px;color:var(--ink2);">学分 · 目标均分</span>
+            <input id="gr-target-avg" class="bs-input" type="number" min="60" max="100" step="0.5" style="width:78px;height:30px;padding:0 8px;" value="${esc(rt.gradeSimTargetAvg)}" placeholder="如 88" />
+            <button class="btn-soft" style="height:30px;font-size:12px;padding:0 10px;" data-act="gr-calc-target">测算</button>
+            ${sim.neededAvg !== null ? `<span style="font-size:12px;color:${sim.achievable ? '#3B8070' : '#B44C3D'};font-weight:600;">${sim.achievable ? `后续需均分 ≥ ${sim.neededAvg}` : `需均分 ${sim.neededAvg}（超出100分）`}</span>` : ''}
+          </div>
+        </div>
+      </details>` : '';
+
+    const termsHtml = sortedTerms.length > 0 ? sortedTerms.map((tg, tIdx) => {
+      const tStat = sum.termSeries.find(x => x.term === tg.term);
+      return `<details class="gr-term-group" ${tIdx < 2 ? 'open' : ''}>
+        <summary>
+          <span>${esc(tg.label)} <span style="font-size:12px;font-weight:400;color:var(--ink3);">(${tg.items.length} 科)</span></span>
+          <span class="${blurCls}" style="font-size:12px;font-weight:500;color:var(--ink2);font-variant-numeric:tabular-nums;">${tStat && tStat.weightedAvg !== null ? `均分 ${tStat.weightedAvg.toFixed(2)} · GPA ${tStat.gpa.toFixed(2)} · ${tStat.credits}学分` : `${tStat ? tStat.credits : 0} 学分`}</span>
+        </summary>
+        ${tg.items.map(r => {
+          const sv = grades.parseScoreValue(r.rawScore);
+          const gp = (!sv.isPassFail && sv.numeric !== null) ? grades.scoreToGpa(sv.numeric, scale) : null;
+          const isSup = sum.supersededIds.has(r.id);
+          const scCls = sv.isEmpty ? '' : (!sv.passed ? 'is-fail' : (sv.numeric >= 90 ? 'is-high' : ''));
+          return `<div class="gr-row ${isSup ? 'is-superseded' : ''}">
+            <div class="gr-row-name">
+              <span class="v3-course-dot" style="background:${today.getCourseColor(r.courseName)};"></span>
+              <span class="gr-row-title" title="${esc(r.courseName)}">${esc(r.courseName)}</span>
+              ${r.isNew ? `<span class="v3-due-tag is-soon" style="font-size:10px;padding:1px 4px;">新</span>` : ''}
+              ${isSup ? `<span class="v3-due-tag is-week" style="font-size:10px;padding:1px 4px;">已替换</span>` : ''}
+              ${r.category === 'elective' ? `<span class="v3-due-tag is-week" style="font-size:10px;padding:1px 4px;">任选</span>` : ''}
+            </div>
+            <div class="gr-num">${r.credit} 学分</div>
+            <div class="gr-score ${scCls} ${blurCls}">${esc(sv.display)}</div>
+            <div class="gr-num gr-row-gp ${blurCls}">${gp !== null ? gp.toFixed(2) : (sv.isPassFail ? '计学分' : '—')}</div>
+            <div class="gr-row-acts">
+              ${(!sv.isPassFail && sv.numeric !== null) ? `<button class="gr-act-btn" data-act="gr-sim-pick" data-id="${esc(r.id)}" title="模拟重修或提分">推演</button>` : ''}
+              <button class="gr-act-btn" data-act="gr-edit" data-id="${esc(r.id)}">编辑</button>
+              <button class="gr-act-btn" data-act="gr-del" data-id="${esc(r.id)}">删除</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </details>`;
+    }).join('') : `<div class="v3-empty-line" style="margin-top:20px;flex-direction:column;align-items:flex-start;gap:10px;">
+      <span>还没有归档成绩。${hrbust ? '可点击「教务抓分」一键同步，或粘贴教务网页表格 / 手动录入。' : '请点击「粘贴成绩表」识别教务网页表格，或直接手动录入。'}</span>
+    </div>`;
+
     host.innerHTML = `
       <h1 class="v3-greeting">成绩档案</h1>
-      <div class="v3-subline">本地永久归档 · 多口径 GPA 与推演沙盘（v3.1.0 阶段 2 上线）</div>
-      <div class="v3-grades-preview">
-        <div class="v3-gp-item">
-          <h3>双模采集与离线存档</h3>
-          <p>${hrbust ? '支持从哈理工教务抓取成绩并永久归档至本机，关网或未评教期间随时查阅；出新分自动标记。' : '支持从教务网页全选粘贴成绩表格自动识别，或手动逐科录入，全程本地保存。'}</p>
+      <div class="v3-subline">
+        <span>本地永久归档 · ${scaleLbl}${arch.lastSyncedAt ? ` · 上次更新 ${fmtSyncTime(arch.lastSyncedAt)}` : ''}</span>
+        ${newCnt > 0 ? `<button class="v3-due-tag is-soon" style="cursor:pointer;" data-act="gr-mark-read">+${newCnt} 新出分 · 标已读</button>` : ''}
+      </div>
+
+      <div class="gr-toolbar">
+        <div class="gr-toolbar-group">
+          ${hrbust ? `<button class="btn-primary" style="height:32px;font-size:12.5px;padding:0 12px;" data-act="gr-sync-campus">${ic('rotate', 'ic-sm')}<span>教务抓分</span></button>` : ''}
+          <button class="btn-soft" style="height:32px;font-size:12.5px;" data-act="gr-open-paste">${ic('upload', 'ic-sm')}<span>粘贴成绩表</span></button>
+          <button class="btn-soft" style="height:32px;font-size:12.5px;" data-act="gr-open-manual">${ic('plus', 'ic-sm')}<span>手动录入</span></button>
         </div>
-        <div class="v3-gp-item">
-          <h3>多口径 GPA 与趋势</h3>
-          <p>内置哈理工现行口径、标准 4.0 与北大 4.0 切换，常驻原始学分加权均分，重修按最高有效分去重。</p>
-        </div>
-        <div class="v3-gp-item">
-          <h3>目标分沙盘与隐私</h3>
-          <p>提供单科 What-If 目标分与重修对比横条，以及一键分数隐私模糊开关，截图不尴尬。</p>
+        <div class="gr-toolbar-group">
+          <div class="tier-seg" id="seg-gr-scale">
+            <button class="${scale === 'hrbust' ? 'on' : ''}" data-act="gr-set-scale" data-val="hrbust">哈理工</button>
+            <button class="${scale === 'std4' ? 'on' : ''}" data-act="gr-set-scale" data-val="std4">标准4.0</button>
+            <button class="${scale === 'pku4' ? 'on' : ''}" data-act="gr-set-scale" data-val="pku4">北大4.0</button>
+          </div>
+          <button class="pill-btn ${scope === 'core' ? 'is-teal' : ''}" style="height:28px;font-size:11.5px;" data-act="gr-toggle-scope">${scope === 'core' ? '仅必修+限选' : '全部课程'}</button>
+          <button class="pill-btn ${blur ? 'active' : ''}" style="height:28px;font-size:11.5px;" data-act="gr-toggle-blur">${ic(blur ? 'eyeOff' : 'eye', 'ic-sm')}<span>${blur ? '已模糊' : '隐私'}</span></button>
         </div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="enter-space" data-val="campus">${ic('campus', 'ic-sm')}<span>前往教务查看连接与排考</span></button>
-        <button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="enter-space" data-val="today">${ic('home', 'ic-sm')}<span>返回今日总览</span></button>
+
+      <div class="v3-stat-row" role="region" aria-label="成绩核心指标">
+        <div class="v3-stat-cell">
+          <span class="v3-stat-lbl">加权均分</span>
+          <span class="v3-stat-val ${blurCls}">${sum.weightedAvg !== null ? (blur ? '••.•' : sum.weightedAvg.toFixed(2)) : '—'}</span>
+          <span class="v3-stat-sub">计分 ${sum.numericCredits} 学分</span>
+        </div>
+        <div class="v3-stat-cell">
+          <span class="v3-stat-lbl">GPA（/${maxGpa}.0）</span>
+          <span class="v3-stat-val ${blurCls}">${sum.gpa !== null ? (blur ? '•.••' : sum.gpa.toFixed(2)) : '—'}</span>
+          <span class="v3-stat-sub">${esc(scaleLbl)}</span>
+        </div>
+        <div class="v3-stat-cell">
+          <span class="v3-stat-lbl">已修学分</span>
+          <span class="v3-stat-val">${sum.totalCredits}</span>
+          <span class="v3-stat-sub">重修去重计 1 次</span>
+        </div>
+        <div class="v3-stat-cell">
+          <span class="v3-stat-lbl">归档科目</span>
+          <span class="v3-stat-val">${sum.courseCount}</span>
+          <span class="v3-stat-sub">${sum.failedCount > 0 ? `${sum.failedCount} 科待重修/补考` : `通过 ${sum.passedCount} 科`}</span>
+        </div>
+      </div>
+
+      ${renderGradesTrendSvg(sum.termSeries)}
+      ${sandboxHtml}
+      ${termsHtml}`;
+    requestAnimationFrame(() => syncAllSegThumbs(host, false));
+  }
+
+  async function saveGradesArchiveNow() {
+    await store.saveGradesArchive(rt.gradesArchive);
+  }
+
+  async function syncCampusGrades() {
+    if (!isHrbustMode() || !campus.isSupported()) {
+      showToast('当前环境不支持直连教务，请使用「粘贴成绩表」');
+      return;
+    }
+    const okLogin = await ensureCampusSessionQuiet();
+    if (!okLogin) {
+      openCampusLoginModal(() => syncCampusGrades());
+      return;
+    }
+    const taskId = beginCampusTask('正在从教务抓取成绩并归档…');
+    try {
+      const res = await campus.fetchGrades(rt.campus.menuUrls, { reqId: taskId });
+      endCampusTask(taskId);
+      if (res.loginRequired) {
+        rt.campus.loggedIn = false;
+        openCampusLoginModal(() => syncCampusGrades());
+        return;
+      }
+      if (!res.records || res.records.length === 0) {
+        const diag = campus.buildGradesDiagnosticSummary(res);
+        showToast('教务未返回可识别成绩（可能需评教或结构变动），已支持粘贴表格录入');
+        try { console.info('Serenty grades diag:', diag); } catch (e) {}
+        return;
+      }
+      const merged = grades.mergeGradesArchive(rt.gradesArchive, res.records, 'campus');
+      rt.gradesArchive = merged.archive;
+      await saveGradesArchiveNow();
+      renderGradesView();
+      if (rt.space === 'today') renderTodayView();
+      showToast(`已归档成绩 ${res.records.length} 条${merged.newCount > 0 ? `（+${merged.newCount} 新出分）` : '（暂无新分）'}`);
+    } catch (err) {
+      endCampusTask(taskId);
+      showToast('抓分失败：' + ((err && err.message) || err));
+    }
+  }
+
+  function openGradeEntryModal(mode, editId) {
+    const titleEl = document.getElementById('grade-entry-title');
+    const body = document.getElementById('grade-entry-body');
+    if (!body) return;
+    rt.gradeEditId = editId || '';
+    if (mode === 'paste') {
+      if (titleEl) titleEl.textContent = '粘贴教务成绩表（自动识别）';
+      body.innerHTML = `<div style="font-size:12.5px;color:var(--ink2);margin-bottom:8px;line-height:1.5;">打开学校教务系统成绩页 → 全选复制表格行 → 粘贴到下方（支持 Tab / 多空格分隔，自动识别学期、课程名、学分、分数/五级制/二级制）。</div>
+        <textarea id="gr-paste-area" class="code-area" style="height:170px;" placeholder="示例：\n学期\t课程名称\t学分\t成绩\t属性\n2025-2026-1\t高电压绝缘技术\t3.0\t92\t必修\n2025-2026-1\t电工材料基础\t2.5\t优\t必修"></textarea>
+        <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end;">
+          <button class="btn-soft" data-close="grade-entry-modal">取消</button>
+          <button class="btn-primary" data-act="gr-commit-paste">识别并归档</button>
+        </div>`;
+    } else {
+      const existing = editId ? (rt.gradesArchive.records || []).find(x => x.id === editId) : null;
+      if (titleEl) titleEl.textContent = existing ? '编辑成绩记录' : '手动录入成绩';
+      body.innerHTML = `<div class="bs-row2 bs-field">
+          <div><label for="gr-inp-term">学期</label><input id="gr-inp-term" class="bs-input" type="text" placeholder="如 2025-2026-1 或 2026秋" value="${esc(existing ? existing.term : '2026-2027-1')}" /></div>
+          <div><label for="gr-inp-credit">学分</label><input id="gr-inp-credit" class="bs-input" type="number" step="0.5" min="0" max="20" value="${esc(existing ? existing.credit : '2.0')}" /></div>
+        </div>
+        <div class="bs-field">
+          <label for="gr-inp-name">课程名称</label>
+          <input id="gr-inp-name" class="bs-input" type="text" placeholder="如：高电压绝缘技术" value="${esc(existing ? existing.courseName : '')}" />
+        </div>
+        <div class="bs-row2 bs-field">
+          <div><label for="gr-inp-score">成绩（百分制 / 优·良·中·及格 / 合格）</label><input id="gr-inp-score" class="bs-input" type="text" placeholder="如 89 或 优 或 合格" value="${esc(existing ? existing.rawScore : '')}" /></div>
+          <div><label for="gr-inp-cat">课程属性</label>
+            <select id="gr-inp-cat" class="bs-input">
+              <option value="required" ${(!existing || existing.category === 'required') ? 'selected' : ''}>必修</option>
+              <option value="limited" ${(existing && existing.category === 'limited') ? 'selected' : ''}>限选</option>
+              <option value="elective" ${(existing && existing.category === 'elective') ? 'selected' : ''}>任选</option>
+              <option value="other" ${(existing && existing.category === 'other') ? 'selected' : ''}>其他</option>
+            </select>
+          </div>
+        </div>
+        <div class="bs-field">
+          <label for="gr-inp-type">考试性质</label>
+          <input id="gr-inp-type" class="bs-input" type="text" placeholder="正常 / 补考 / 重修" value="${esc(existing ? existing.examType : '正常')}" />
+        </div>
+        <div style="display:flex;gap:8px;margin-top:10px;justify-content:flex-end;">
+          <button class="btn-soft" data-close="grade-entry-modal">取消</button>
+          <button class="btn-primary" data-act="gr-commit-manual">${existing ? '保存修改' : '保存归档'}</button>
+        </div>`;
+    }
+    openModal('grade-entry-modal');
+  }
+
+  function openEditQuestionModal(qid) {
+    if (!rt.course || !rt.idx) return;
+    const q = rt.idx.qMap.get(qid);
+    if (!q) return;
+    const body = document.getElementById('edit-question-body');
+    if (!body) return;
+    const cid = rt.course.courseMeta.courseId;
+    const hasPatch = !!(rt.coursePatches && rt.coursePatches[cid] && rt.coursePatches[cid][qid]);
+    const isChoice = q.kind === 'single' || q.kind === 'multi';
+    const optsHtml = isChoice ? (q.options || []).map((o, i) => `
+      <div class="bs-field" style="display:flex;gap:6px;align-items:center;">
+        <span style="width:20px;font-weight:700;color:var(--ink2);">${esc(o.key)}</span>
+        <input class="bs-input eq-opt-input" data-okey="${esc(o.key)}" value="${esc(strip(o.html))}" />
+      </div>`).join('') : '';
+    const ansInputHtml = isChoice
+      ? `<div class="bs-field"><label for="eq-ans">正确答案字母（如 A 或 ABC）</label><input id="eq-ans" class="bs-input" value="${esc((q.answer || []).join(''))}" /></div>`
+      : (q.kind === 'judge'
+        ? `<div class="bs-field"><label for="eq-ans-bool">判断正误</label><select id="eq-ans-bool" class="bs-input"><option value="true" ${q.answer === true ? 'selected' : ''}>正确（√）</option><option value="false" ${q.answer !== true ? 'selected' : ''}>错误（×）</option></select></div>`
+        : (q.kind === 'flashcard'
+          ? `<div class="bs-field"><label for="eq-ans-html">参考答案</label><textarea id="eq-ans-html" class="code-area" style="height:86px;">${esc(q.answerHtml || '')}</textarea></div>`
+          : ''));
+
+    body.innerHTML = `<div style="font-size:12px;color:var(--ink3);margin-bottom:8px;">修改仅保存在本机补丁层（Patch Overlay），绝不破坏内置原包；导出分享包时自动合并勘误。</div>
+      <div class="bs-field"><label for="eq-stem">题干（${esc(q.num || q.id)}）</label><textarea id="eq-stem" class="code-area" style="height:86px;">${esc(q.stem || '')}</textarea></div>
+      ${optsHtml}
+      ${ansInputHtml}
+      <div class="bs-field"><label for="eq-exp">简明解析</label><textarea id="eq-exp" class="code-area" style="height:86px;">${esc(q.expBrief || '')}</textarea></div>
+      <div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap;margin-top:10px;">
+        <div>${hasPatch ? `<button class="btn-soft" style="color:var(--red);" data-act="eq-reset-patch" data-id="${esc(qid)}">恢复原题</button>` : ''}</div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn-soft" data-close="edit-question-modal">取消</button>
+          <button class="btn-primary" data-act="eq-save-patch" data-id="${esc(qid)}">保存微调</button>
+        </div>
       </div>`;
+    openModal('edit-question-modal');
+  }
+
+  function buildPrintA4RescueSheet(layoutCols) {
+    if (!rt.course || !rt.idx) { showToast('当前未加载课程'); return; }
+    const cols = (layoutCols === 3 || rt.a4LayoutCols === 3) ? 3 : 2;
+    rt.a4LayoutCols = cols;
+    rt.printMode = 'a4-rescue';
+    const exemptSet = getExemptTopicSet();
+    const sheets = Array.isArray(rt.course.cheatSheets) ? rt.course.cheatSheets : [];
+    const recs = (rt.progress && rt.progress.records) || {};
+    const stubborn = [];
+    const noted = [];
+    rt.idx.qMap.forEach(q => {
+      if (exemptSet.has(q.topicId)) return;
+      const r = recs[q.id];
+      if (!r) return;
+      if (r.inWrongBook || (Number(r.wrongCount) || 0) >= 2) {
+        stubborn.push({ num: q.num || q.id, stem: strip(q.stem).slice(0, 80), exp: strip(q.expBrief || '').slice(0, 70), wc: Number(r.wrongCount) || 1 });
+      }
+      if (r.note && r.note.trim()) {
+        noted.push({ num: q.num || q.id, note: r.note.trim().slice(0, 120) });
+      }
+    });
+    stubborn.sort((a, b) => b.wc - a.wc);
+
+    const cards = [];
+    sheets.forEach(cs => {
+      const items = [];
+      (cs.blocks || []).forEach(b => {
+        if (b.type === 'list' && Array.isArray(b.items)) {
+          b.items.slice(0, 10).forEach(it => items.push(`<li>${esc(strip(it).slice(0, 96))}</li>`));
+        } else if (b.type === 'table' && Array.isArray(b.rows)) {
+          b.rows.slice(0, 8).forEach(row => {
+            if (Array.isArray(row)) items.push(`<li>${esc(row.map(c => strip(c)).join(' · ').slice(0, 96))}</li>`);
+          });
+        }
+      });
+      if (items.length > 0) cards.push(`<div class="a4-card"><h4>${esc(cs.title)}</h4><ul>${items.join('')}</ul></div>`);
+    });
+    if (stubborn.length > 0) {
+      cards.push(`<div class="a4-card"><h4>高频 / 顽固错题（Top ${Math.min(10, stubborn.length)}）</h4><ul>${stubborn.slice(0, 10).map(s => `<li><b>[${esc(s.num)}]</b> ${esc(s.stem)}${s.exp ? ` → ${esc(s.exp)}` : ''}</li>`).join('')}</ul></div>`);
+    }
+    if (noted.length > 0) {
+      cards.push(`<div class="a4-card"><h4>个人考前便签（${Math.min(12, noted.length)}）</h4><ul>${noted.slice(0, 12).map(n => `<li><b>[${esc(n.num)}]</b> ${esc(n.note)}</li>`).join('')}</ul></div>`);
+    }
+    if (cards.length === 0) {
+      cards.push('<div class="a4-card"><h4>暂无速查内容</h4><div>当前课程暂无口诀表、错题或便签。</div></div>');
+    }
+
+    const title = `${rt.course.courseMeta.title} · A4 一页纸救命速查单（${cols} 栏）`;
+    const gridHtml = `<h3 style="margin:0 0 10px;font-family:var(--font-serif);color:#1F1E1C;font-size:16px;">${esc(title)}</h3><div class="a4-grid cols-${cols}">${cards.join('')}</div>`;
+    const pr = document.getElementById('print-root');
+    const prevBody = document.getElementById('print-preview-body');
+    if (pr) pr.innerHTML = gridHtml;
+    if (prevBody) prevBody.innerHTML = gridHtml;
+    lastPrintExportHtml = `<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>${esc(title)}</title><style>@page{size:A4 portrait;margin:8mm;}body{font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;color:#1F1E1C;font-size:10.5px;line-height:1.4;margin:0;padding:10px;}h3{margin:0 0 8px;border-bottom:2px solid #C96442;padding-bottom:4px;font-size:14px;}.a4-grid{display:grid;gap:8px;grid-template-columns:repeat(${cols},minmax(0,1fr));}.a4-card{border:1px solid #DFDDD5;border-radius:4px;padding:6px 8px;break-inside:avoid;}.a4-card h4{margin:0 0 3px;color:#C96442;font-size:11px;border-bottom:1px solid #EFEDE6;padding-bottom:2px;}.a4-card ul{margin:0;padding-left:14px;}.a4-card li{margin:2px 0;}</style></head><body>${gridHtml}</body></html>`;
+    const expBtn = document.getElementById('btn-toggle-print-exp');
+    const mdBtn = document.getElementById('btn-export-wrong-md');
+    const colsSeg = document.getElementById('seg-print-cols');
+    if (expBtn) expBtn.style.display = 'none';
+    if (mdBtn) mdBtn.style.display = 'none';
+    if (colsSeg) { colsSeg.style.display = ''; setSegActiveInPlace(colsSeg, String(cols), false); }
+    const mTitle = document.querySelector('#print-preview-modal .modal-title');
+    if (mTitle) mTitle.textContent = 'A4 一页纸救命速查单';
+    openModal('print-preview-modal');
   }
 
   async function runSmartStudyRoomRecommendation(opts) {
@@ -6454,6 +7412,15 @@
 
   function buildPrintWrongbook() {
     if (!rt.course || !rt.idx) return;
+    rt.printMode = 'wrongbook';
+    const expBtn = document.getElementById('btn-toggle-print-exp');
+    const mdBtn = document.getElementById('btn-export-wrong-md');
+    const colsSeg = document.getElementById('seg-print-cols');
+    if (expBtn) expBtn.style.display = '';
+    if (mdBtn) mdBtn.style.display = '';
+    if (colsSeg) colsSeg.style.display = 'none';
+    const mTitle = document.querySelector('#print-preview-modal .modal-title');
+    if (mTitle) mTitle.textContent = '错题精简打印预览';
     const items = buildWrongbookItemsData();
     const pr = document.getElementById('print-root');
     const prevBody = document.getElementById('print-preview-body');
@@ -6562,11 +7529,65 @@
           if (remP.askCopyMode === 'plain' || remP.askCopyMode === 'prompt') {
             rt.prefs.askCopyMode = remP.askCopyMode;
           }
+          if (remP.exemptTopicsByCourse && typeof remP.exemptTopicsByCourse === 'object') {
+            const nextEx = Object.assign({}, rt.prefs.exemptTopicsByCourse || {});
+            Object.keys(remP.exemptTopicsByCourse).forEach(cid => {
+              const a = Array.isArray(nextEx[cid]) ? nextEx[cid] : [];
+              const b = Array.isArray(remP.exemptTopicsByCourse[cid]) ? remP.exemptTopicsByCourse[cid] : [];
+              const merged = Array.from(new Set(a.concat(b).filter(Boolean)));
+              if (merged.length > 0) nextEx[cid] = merged;
+            });
+            rt.prefs.exemptTopicsByCourse = nextEx;
+          }
         } else {
           rt.prefs = Object.assign({}, storage.DEFAULT_PREFS, remP);
         }
         rt.prefs.unsyncedOps = 0;
         await store.saveGlobalPrefs(rt.prefs);
+      }
+      if (obj.gradesArchive && typeof obj.gradesArchive === 'object') {
+        if (isSmart && rt.gradesArchive && Array.isArray(rt.gradesArchive.records) && rt.gradesArchive.records.length > 0) {
+          const mg = grades.mergeGradesArchive(rt.gradesArchive, obj.gradesArchive.records || [], 'backup');
+          rt.gradesArchive = mg.archive;
+        } else {
+          rt.gradesArchive = grades.normArchive(obj.gradesArchive);
+        }
+        await store.saveGradesArchive(rt.gradesArchive);
+      }
+      if (obj.coursePatches && typeof obj.coursePatches === 'object' && !Array.isArray(obj.coursePatches)) {
+        if (isSmart) {
+          const nextP = Object.assign({}, rt.coursePatches || {});
+          Object.keys(obj.coursePatches).forEach(cid => {
+            if (!obj.coursePatches[cid] || typeof obj.coursePatches[cid] !== 'object') return;
+            nextP[cid] = Object.assign({}, obj.coursePatches[cid], nextP[cid] || {});
+          });
+          rt.coursePatches = nextP;
+        } else {
+          rt.coursePatches = JSON.parse(JSON.stringify(obj.coursePatches));
+        }
+        await store.saveCoursePatches(rt.coursePatches);
+      }
+      if (obj.courseVariants && typeof obj.courseVariants === 'object' && !Array.isArray(obj.courseVariants)) {
+        if (isSmart) {
+          const nextV = Object.assign({}, rt.courseVariants || {});
+          Object.keys(obj.courseVariants).forEach(cid => {
+            const incoming = Array.isArray(obj.courseVariants[cid]) ? obj.courseVariants[cid] : [];
+            const existing = Array.isArray(nextV[cid]) ? nextV[cid] : [];
+            const seen = new Set(existing.map(x => x && x.id).filter(Boolean));
+            const merged = existing.slice();
+            incoming.forEach(vq => {
+              if (vq && vq.id && !seen.has(vq.id)) {
+                seen.add(vq.id);
+                merged.push(vq);
+              }
+            });
+            if (merged.length > 0) nextV[cid] = merged;
+          });
+          rt.courseVariants = nextV;
+        } else {
+          rt.courseVariants = JSON.parse(JSON.stringify(obj.courseVariants));
+        }
+        await store.saveCourseVariants(rt.courseVariants);
       }
       if (obj.campusState && typeof obj.campusState === 'object') {
         const hasLocalCampus = (rt.campus.exams && rt.campus.exams.length > 0) || !!rt.campus.timetable;
@@ -6836,8 +7857,334 @@
     if (act === 'export-print-html') {
       if (!lastPrintExportHtml) return;
       const cid = (rt.course && rt.course.courseMeta.courseId) || 'wrongbook';
-      const ok = await downloadFile(`${cid}_错题打印单.html`, lastPrintExportHtml, 'text/html;charset=utf-8');
-      if (ok) showToast('已导出可打印 HTML 错题单');
+      const suffix = rt.printMode === 'a4-rescue' ? '_A4速查单.html' : '_错题打印单.html';
+      const ok = await downloadFile(`${cid}${suffix}`, lastPrintExportHtml, 'text/html;charset=utf-8');
+      if (ok) showToast(rt.printMode === 'a4-rescue' ? '已导出 A4 一页纸速查单 HTML' : '已导出可打印 HTML 错题单');
+      return;
+    }
+    if (act === 'print-a4-rescue') {
+      buildPrintA4RescueSheet(rt.a4LayoutCols);
+      return;
+    }
+    if (act === 'set-a4-cols') {
+      const c = parseInt(val, 10) === 3 ? 3 : 2;
+      buildPrintA4RescueSheet(c);
+      return;
+    }
+    if (act === 'toggle-exempt-topic') {
+      const cid = rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId;
+      if (!cid || !val) return;
+      const map = Object.assign({}, rt.prefs.exemptTopicsByCourse || {});
+      const curSet = new Set(Array.isArray(map[cid]) ? map[cid] : []);
+      if (curSet.has(val)) curSet.delete(val);
+      else curSet.add(val);
+      if (curSet.size > 0) map[cid] = Array.from(curSet);
+      else delete map[cid];
+      rt.prefs.exemptTopicsByCourse = map;
+      await store.saveGlobalPrefs(rt.prefs);
+      renderAll();
+      if (document.getElementById('filter-modal').classList.contains('open')) renderFilterModal();
+      showToast(curSet.has(val) ? '已标记非考纲免刷（默认不计入总进度）' : '已恢复纳入复习');
+      return;
+    }
+    if (act === 'toggle-rubric') {
+      const ridx = parseInt(el.getAttribute('data-ridx'), 10);
+      if (!id || isNaN(ridx)) return;
+      if (!(rt.rubricChecks[id] instanceof Set)) rt.rubricChecks[id] = new Set();
+      if (el.checked) rt.rubricChecks[id].add(ridx);
+      else rt.rubricChecks[id].delete(ridx);
+      const q = rt.idx && rt.idx.qMap.get(id);
+      if (q) {
+        const sc = computeRubricScore(q);
+        const box = el.closest('.rubric-box');
+        if (box && sc) {
+          const sEl = box.querySelector('.rubric-score');
+          if (sEl) {
+            sEl.textContent = `自评：${sc.got} / ${sc.total} 分（${sc.pct}%）`;
+            sEl.classList.toggle('is-low', sc.hasChecked && sc.pct < 80);
+          }
+        }
+        const card = el.closest('.q-card');
+        if (card && sc) {
+          const okBtn = card.querySelector('[data-act="mark-master"]');
+          const badBtn = card.querySelector('[data-act="mark-wrong-bank"]');
+          if (okBtn) okBtn.classList.toggle('is-suggested', sc.hasChecked && sc.pct >= 80);
+          if (badBtn) badBtn.classList.toggle('is-suggested', sc.hasChecked && sc.pct < 80);
+        }
+      }
+      return;
+    }
+    if (act === 'edit-question') {
+      openEditQuestionModal(id);
+      return;
+    }
+    if (act === 'eq-save-patch') {
+      if (!rt.course || !rt.idx || !id) return;
+      const cid = rt.course.courseMeta.courseId;
+      const origQ = rt.idx.qMap.get(id);
+      if (!origQ) return;
+      const stem = (document.getElementById('eq-stem') || {}).value;
+      const exp = (document.getElementById('eq-exp') || {}).value;
+      const patch = { stem: String(stem || '').trim(), expBrief: String(exp || '').trim(), updatedAt: Date.now() };
+      const optInputs = Array.from(document.querySelectorAll('#edit-question-body .eq-opt-input'));
+      if (optInputs.length > 0) {
+        patch.options = optInputs.map(inp => {
+          const key = inp.getAttribute('data-okey');
+          const oldO = (origQ.options || []).find(o => o.key === key);
+          return { key, html: inp.value.trim(), note: (oldO && oldO.note) || '' };
+        });
+      }
+      const ansEl = document.getElementById('eq-ans');
+      if (ansEl) {
+        const letters = Array.from(new Set(String(ansEl.value || '').toUpperCase().replace(/[^A-H]/g, '').split('')));
+        if (letters.length > 0) patch.answer = letters;
+      }
+      const ansBoolEl = document.getElementById('eq-ans-bool');
+      if (ansBoolEl) patch.answer = ansBoolEl.value === 'true';
+      const ansHtmlEl = document.getElementById('eq-ans-html');
+      if (ansHtmlEl) patch.answerHtml = ansHtmlEl.value.trim();
+
+      const nextMap = Object.assign({}, rt.coursePatches || {});
+      nextMap[cid] = Object.assign({}, nextMap[cid] || {}, { [id]: patch });
+      rt.coursePatches = nextMap;
+      await store.saveCoursePatches(rt.coursePatches);
+      const rawPack = await store.loadCourse(cid);
+      if (rawPack) {
+        rt.course = hydratePack(rawPack);
+        rt.idx = engine.indexCourse(rt.course);
+      }
+      closeModal('edit-question-modal');
+      renderAll();
+      showToast('已保存单题微调（不改动内置原包）');
+      return;
+    }
+    if (act === 'eq-reset-patch') {
+      if (!rt.course || !id) return;
+      const cid = rt.course.courseMeta.courseId;
+      if (rt.coursePatches && rt.coursePatches[cid]) {
+        delete rt.coursePatches[cid][id];
+        if (Object.keys(rt.coursePatches[cid]).length === 0) delete rt.coursePatches[cid];
+        await store.saveCoursePatches(rt.coursePatches);
+      }
+      const rawPack = await store.loadCourse(cid);
+      if (rawPack) {
+        rt.course = hydratePack(rawPack);
+        rt.idx = engine.indexCourse(rt.course);
+      }
+      closeModal('edit-question-modal');
+      renderAll();
+      showToast('已恢复原题内容');
+      return;
+    }
+    if (act === 'trigger-import-doc') {
+      const fInp = document.getElementById('file-import-doc');
+      if (fInp) { fInp.dataset.target = val === 'chunk' ? 'chunk' : 'raw'; fInp.click(); }
+      return;
+    }
+    if (act === 'cb-parse-raw') {
+      rt.cbTitle = ((document.getElementById('cb-raw-title') || {}).value || '').trim();
+      rt.cbRawDraft = ((document.getElementById('cb-raw-text') || {}).value || '');
+      if (!rt.cbRawDraft.trim()) { showToast('请先粘贴题目文本或选择 Word/TXT'); return; }
+      rt.cbRawPreview = courseBuilder.parseRawQuizText(rt.cbRawDraft, { title: rt.cbTitle || '离线速导课程' });
+      renderBookshelfModal();
+      return;
+    }
+    if (act === 'cb-import-raw-pack') {
+      if (!rt.cbRawPreview || !rt.cbRawPreview.pack) return;
+      const jsonStr = JSON.stringify(rt.cbRawPreview.pack);
+      rt.cbRawPreview = null;
+      rt.cbRawDraft = '';
+      await importCourseJsonText(jsonStr);
+      return;
+    }
+    if (act === 'cb-split-chunks') {
+      rt.cbTitle = ((document.getElementById('cb-chunk-title') || {}).value || '').trim();
+      rt.cbChunkSource = ((document.getElementById('cb-chunk-source') || {}).value || '');
+      if (!rt.cbChunkSource.trim()) { showToast('请先粘入需要分段的资料文本'); return; }
+      rt.cbChunks = courseBuilder.splitDocumentChunks(rt.cbChunkSource, 2200);
+      rt.cbChunkInputs = rt.cbChunks.map(() => '');
+      rt.cbChunkResult = '';
+      renderBookshelfModal();
+      showToast(`已切分 ${rt.cbChunks.length} 段，可逐段复制给网页 AI`);
+      return;
+    }
+    if (act === 'cb-copy-chunk-prompt') {
+      const idx = parseInt(val, 10);
+      const ck = rt.cbChunks && rt.cbChunks[idx];
+      if (!ck) return;
+      try {
+        await navigator.clipboard.writeText(ck.prompt);
+        showToast(`已复制第 ${ck.idx}/${ck.total} 段提示词`);
+      } catch (err) {
+        showToast('复制失败，请手动复制');
+      }
+      return;
+    }
+    if (act === 'cb-merge-chunks') {
+      rt.cbTitle = ((document.getElementById('cb-chunk-title') || {}).value || rt.cbTitle || '').trim();
+      const areas = Array.from(document.querySelectorAll('.cb-chunk-json'));
+      if (areas.length > 0) rt.cbChunkInputs = areas.map(a => a.value || '');
+      const merged = courseBuilder.mergePartialJsonChunks(rt.cbChunkInputs || [], { title: rt.cbTitle || '分段导入课程' });
+      if (!merged.ok) {
+        rt.cbChunkResult = `未识别出有效题目，失败段索引：${merged.failedIndices.map(i => i + 1).join(', ') || '无'}`;
+        renderBookshelfModal();
+        return;
+      }
+      const skipMsg = merged.failedIndices.length > 0 ? `（跳过损坏段：第 ${merged.failedIndices.map(i => i + 1).join(', ')} 段，可局部重粘）` : '';
+      rt.cbChunkResult = `已合并 ${merged.parsedChunks} 段共 ${merged.pack.questions.length} 题${skipMsg}`;
+      await importCourseJsonText(JSON.stringify(merged.pack));
+      return;
+    }
+    if (act === 'cb-ai-cancel-chunks') {
+      if (rt.aiChunkJob) rt.aiChunkJob.cancelFlag = true;
+      return;
+    }
+    if (act === 'cb-ai-auto-chunks') {
+      if (!isAiReady()) { showToast('请先在设置中配置 AI API Key'); return; }
+      const chunks = Array.isArray(rt.cbChunks) ? rt.cbChunks : [];
+      if (chunks.length === 0) { showToast('请先点击「智能分段」'); return; }
+      rt.cbTitle = ((document.getElementById('cb-chunk-title') || {}).value || rt.cbTitle || 'AI 切片课程').trim();
+      if (!Array.isArray(rt.cbChunkInputs) || rt.cbChunkInputs.length !== chunks.length) {
+        rt.cbChunkInputs = chunks.map(() => '');
+      }
+      const job = { running: true, cur: 0, total: chunks.length, cancelFlag: false, errorIdx: [] };
+      rt.aiChunkJob = job;
+      rt.cbChunkResult = '正在调用 AI 自动提取题目…';
+      renderBookshelfModal();
+      for (let i = 0; i < chunks.length; i++) {
+        if (job.cancelFlag) {
+          rt.cbChunkResult = `已取消（已完成 ${job.cur}/${job.total} 段）`;
+          break;
+        }
+        job.cur = i + 1;
+        renderBookshelfModal();
+        try {
+          const msgs = aiClient.buildChunkExtractMessages(chunks[i].text, { idx: chunks[i].idx, total: chunks[i].total });
+          const res = await aiClient.completeJson(msgs, { timeoutMs: 105000, retries: 1 });
+          rt.cbChunkInputs[i] = JSON.stringify(res.data, null, 2);
+        } catch (err) {
+          job.errorIdx.push(i);
+          if (!rt.cbChunkInputs[i]) rt.cbChunkInputs[i] = '';
+        }
+      }
+      job.running = false;
+      const merged = courseBuilder.mergePartialJsonChunks(rt.cbChunkInputs, { title: rt.cbTitle || 'AI 切片课程' });
+      if (merged.ok) {
+        const failTip = job.errorIdx.length > 0 ? `（${job.errorIdx.length} 段失败，可重粘或重试）` : '';
+        rt.cbChunkResult = `AI 切片完成：共 ${merged.pack.questions.length} 题${failTip}`;
+        await importCourseJsonText(JSON.stringify(merged.pack));
+      } else {
+        rt.cbChunkResult = '未成功提取出有效题目，请检查 API 配置或改用手动分段粘贴';
+      }
+      renderBookshelfModal();
+      return;
+    }
+    // v3.1 Grades actions
+    if (act === 'gr-sync-campus') { await syncCampusGrades(); return; }
+    if (act === 'gr-open-paste') { openGradeEntryModal('paste'); return; }
+    if (act === 'gr-open-manual') { openGradeEntryModal('manual'); return; }
+    if (act === 'gr-set-scale') {
+      rt.gradesArchive.gpaScale = (val === 'std4' || val === 'pku4') ? val : 'hrbust';
+      await saveGradesArchiveNow();
+      renderGradesView();
+      if (rt.space === 'today') renderTodayView();
+      return;
+    }
+    if (act === 'gr-toggle-scope') {
+      rt.gradesArchive.scopeFilter = rt.gradesArchive.scopeFilter === 'core' ? 'all' : 'core';
+      await saveGradesArchiveNow();
+      renderGradesView();
+      return;
+    }
+    if (act === 'gr-toggle-blur') {
+      rt.gradesArchive.privacyBlur = !rt.gradesArchive.privacyBlur;
+      await saveGradesArchiveNow();
+      renderGradesView();
+      if (rt.space === 'today') renderTodayView();
+      return;
+    }
+    if (act === 'gr-mark-read') {
+      rt.gradesArchive.records.forEach(r => { r.isNew = false; });
+      rt.gradesArchive.lastNewCount = 0;
+      await saveGradesArchiveNow();
+      renderGradesView();
+      return;
+    }
+    if (act === 'gr-commit-paste') {
+      const txt = ((document.getElementById('gr-paste-area') || {}).value || '').trim();
+      const parsed = grades.parsePastedGradesText(txt);
+      if (!parsed.ok) { showToast('未识别出有效成绩行，请确认每行至少含课程名与成绩'); return; }
+      const merged = grades.mergeGradesArchive(rt.gradesArchive, parsed.records, 'paste');
+      rt.gradesArchive = merged.archive;
+      await saveGradesArchiveNow();
+      closeModal('grade-entry-modal');
+      renderGradesView();
+      if (rt.space === 'today') renderTodayView();
+      showToast(`已识别并归档 ${parsed.records.length} 条成绩${parsed.skippedLines > 0 ? `（跳过 ${parsed.skippedLines} 行）` : ''}`);
+      return;
+    }
+    if (act === 'gr-commit-manual') {
+      const term = ((document.getElementById('gr-inp-term') || {}).value || '').trim();
+      const credit = parseFloat(((document.getElementById('gr-inp-credit') || {}).value || '0')) || 0;
+      const name = ((document.getElementById('gr-inp-name') || {}).value || '').trim();
+      const score = ((document.getElementById('gr-inp-score') || {}).value || '').trim();
+      const cat = ((document.getElementById('gr-inp-cat') || {}).value || 'required');
+      const examType = ((document.getElementById('gr-inp-type') || {}).value || '正常').trim();
+      if (!name || !score) { showToast('请填写课程名称与成绩'); return; }
+      const rec = grades.normRecord({
+        id: rt.gradeEditId || undefined,
+        term, credit, courseName: name, rawScore: score, category: cat, examType, source: 'manual'
+      });
+      if (rt.gradeEditId) {
+        const idx = rt.gradesArchive.records.findIndex(x => x.id === rt.gradeEditId);
+        if (idx >= 0) rt.gradesArchive.records[idx] = rec;
+        else rt.gradesArchive.records.push(rec);
+      } else {
+        rt.gradesArchive.records.push(rec);
+      }
+      rt.gradeEditId = '';
+      await saveGradesArchiveNow();
+      closeModal('grade-entry-modal');
+      renderGradesView();
+      if (rt.space === 'today') renderTodayView();
+      showToast('已保存成绩记录');
+      return;
+    }
+    if (act === 'gr-edit') { openGradeEntryModal('manual', id); return; }
+    if (act === 'gr-del') {
+      rt.gradesArchive.records = rt.gradesArchive.records.filter(x => x.id !== id);
+      delete rt.gradeSimOverrides[id];
+      await saveGradesArchiveNow();
+      renderGradesView();
+      if (rt.space === 'today') renderTodayView();
+      return;
+    }
+    if (act === 'gr-sim-pick') {
+      const rec = rt.gradesArchive.records.find(x => x.id === id);
+      if (!rec) return;
+      const sv = grades.parseScoreValue(rec.rawScore);
+      const nextScore = sv.numeric !== null ? Math.min(100, Math.max(85, sv.numeric + 15)) : 90;
+      rt.gradeSimOverrides[id] = String(nextScore);
+      rt.gradeSimOpen = true;
+      renderGradesView();
+      return;
+    }
+    if (act === 'gr-sim-del') {
+      delete rt.gradeSimOverrides[id];
+      renderGradesView();
+      return;
+    }
+    if (act === 'gr-sim-clear') {
+      rt.gradeSimOverrides = {};
+      rt.gradeSimTargetAvg = '';
+      renderGradesView();
+      return;
+    }
+    if (act === 'gr-calc-target') {
+      rt.gradeSimFutureCr = ((document.getElementById('gr-target-cr') || {}).value || '10').trim();
+      rt.gradeSimTargetAvg = ((document.getElementById('gr-target-avg') || {}).value || '').trim();
+      rt.gradeSimOpen = true;
+      renderGradesView();
       return;
     }
     if (act === 'toggle-print-exp') {
@@ -6981,7 +8328,7 @@
       return;
     }
     if (act === 'set-bookshelf-tab') {
-      rt.bookshelfTab = val === 'prompt' ? 'prompt' : 'import';
+      rt.bookshelfTab = (val === 'prompt' || val === 'raw' || val === 'chunk') ? val : 'import';
       const seg = el.closest('.tier-seg');
       if (seg) setSegActiveInPlace(seg, rt.bookshelfTab, true);
       setTimeout(() => renderBookshelfModal(), 210);
@@ -7054,6 +8401,276 @@
       await store.saveGlobalPrefs(rt.prefs);
       const q = rt.idx && rt.idx.qMap.get(id);
       if (q) copyQuestionByMode(q, nextMode);
+      return;
+    }
+    // Serenty v3.2 · AI Vault, Socratic Tutor, Variants, Notice Batch & Today Brief
+    if (act === 'ai-toggle-enabled') {
+      triggerHaptic('toggle');
+      const next = Object.assign({}, rt.aiCfg, { enabled: !(rt.aiCfg && rt.aiCfg.enabled !== false) });
+      rt.aiCfg = await aiClient.saveConfig(next);
+      renderSettingsModal();
+      renderAll();
+      if (rt.space === 'today') renderTodayView();
+      return;
+    }
+    if (act === 'ai-set-provider') {
+      const p = aiClient.PRESETS[val];
+      if (!p) return;
+      const urlEl = document.getElementById('ai-base-url');
+      const modEl = document.getElementById('ai-model-name');
+      const keyEl = document.getElementById('ai-api-key');
+      const next = {
+        enabled: rt.aiCfg ? rt.aiCfg.enabled !== false : true,
+        provider: val,
+        baseUrl: val === 'custom' ? ((urlEl && urlEl.value) || '') : p.baseUrl,
+        model: val === 'custom' ? ((modEl && modEl.value) || '') : p.model,
+        apiKey: (keyEl && keyEl.value) || (rt.aiCfg && rt.aiCfg.apiKey) || ''
+      };
+      rt.aiCfg = next;
+      rt.aiTestState = null;
+      renderSettingsModal();
+      return;
+    }
+    if (act === 'ai-toggle-show-key') {
+      rt.aiShowKey = !rt.aiShowKey;
+      const keyEl = document.getElementById('ai-api-key');
+      if (keyEl) {
+        keyEl.type = rt.aiShowKey ? 'text' : 'password';
+        keyEl.setAttribute('data-no-trail', '1');
+        el.innerHTML = ic(rt.aiShowKey ? 'eyeOff' : 'eye', 'ic-sm');
+      }
+      return;
+    }
+    if (act === 'ai-save-cfg') {
+      const baseUrl = ((document.getElementById('ai-base-url') || {}).value || '').trim();
+      const model = ((document.getElementById('ai-model-name') || {}).value || '').trim();
+      const apiKey = ((document.getElementById('ai-api-key') || {}).value || '').trim();
+      if (baseUrl) {
+        const v = aiClient.validateEndpoint(baseUrl);
+        if (!v.ok) {
+          rt.aiTestState = { testing: false, ok: false, msg: v.error };
+          renderSettingsModal();
+          showToast(v.error);
+          return;
+        }
+      }
+      rt.aiCfg = await aiClient.saveConfig({
+        enabled: rt.aiCfg ? rt.aiCfg.enabled !== false : true,
+        provider: (rt.aiCfg && rt.aiCfg.provider) || 'deepseek',
+        baseUrl, model, apiKey
+      });
+      rt.aiTestState = { testing: false, ok: isAiReady(), msg: isAiReady() ? '已保存至本机独立加密保险箱，AI 私教与辅助拆解已就绪。' : '已保存，填写有效 API Key 后即可启用。' };
+      renderSettingsModal();
+      renderAll();
+      if (rt.space === 'today') renderTodayView();
+      showToast(isAiReady() ? 'AI 底座已就绪' : 'AI 配置已保存');
+      return;
+    }
+    if (act === 'ai-test-conn') {
+      const baseUrl = ((document.getElementById('ai-base-url') || {}).value || '').trim();
+      const model = ((document.getElementById('ai-model-name') || {}).value || '').trim();
+      const apiKey = ((document.getElementById('ai-api-key') || {}).value || '').trim();
+      const probeCfg = {
+        enabled: true,
+        provider: (rt.aiCfg && rt.aiCfg.provider) || 'deepseek',
+        baseUrl, model, apiKey
+      };
+      rt.aiCfg = probeCfg;
+      rt.aiTestState = { testing: true, ok: false, msg: '' };
+      renderSettingsModal();
+      const res = await aiClient.testConnection(probeCfg);
+      rt.aiTestState = {
+        testing: false,
+        ok: res.ok,
+        msg: res.ok ? `连通成功（${res.latencyMs}ms · 回复：${res.reply || 'OK'}）` : `连通失败：${res.error}`
+      };
+      renderSettingsModal();
+      return;
+    }
+    if (act === 'ai-clear-key') {
+      rt.aiCfg = await aiClient.clearKey();
+      rt.aiTestState = { testing: false, ok: true, msg: '已清空 API Key，已恢复为纯离线零干扰双模复制模式。' };
+      renderSettingsModal();
+      renderAll();
+      if (rt.space === 'today') renderTodayView();
+      showToast('已清空 AI API Key');
+      return;
+    }
+    if (act === 'open-ai-tutor') {
+      const ts = getAiTutorState(id);
+      if (ts.open && !ts.loading) {
+        ts.open = false;
+        refreshAiTutorDomInPlace(id);
+        return;
+      }
+      if (ts.messages.length === 0 && !ts.loading) {
+        await runAiTutorStep(id, 1);
+      } else {
+        ts.open = true;
+        refreshAiTutorDomInPlace(id);
+      }
+      return;
+    }
+    if (act === 'ai-tutor-close') {
+      const ts = rt.aiTutorByQid[id];
+      if (ts) {
+        if (ts.streamReqId) { aiClient.cancelRequest(ts.streamReqId); ts.streamReqId = ''; }
+        ts.loading = false;
+        ts.open = false;
+        refreshAiTutorDomInPlace(id);
+      }
+      return;
+    }
+    if (act === 'ai-tutor-stop') {
+      const ts = rt.aiTutorByQid[id];
+      if (ts && ts.streamReqId) {
+        aiClient.cancelRequest(ts.streamReqId);
+        ts.streamReqId = '';
+      }
+      return;
+    }
+    if (act === 'ai-tutor-step') {
+      await runAiTutorStep(id, parseInt(val, 10) || 1);
+      return;
+    }
+    if (act === 'ai-tutor-variant') {
+      await runAiGenerateVariant(id);
+      return;
+    }
+    if (act === 'ai-var-pick') {
+      const ts = rt.aiTutorByQid[id];
+      if (!ts || !ts.variant || ts.variantSubmitted) return;
+      const vq = ts.variant;
+      const key = el.getAttribute('data-key');
+      if (vq.kind === 'judge') {
+        ts.variantPicked = key === 'true';
+        ts.variantSubmitted = true;
+      } else if (vq.kind === 'single') {
+        ts.variantPicked = [key];
+        ts.variantSubmitted = true;
+      } else if (vq.kind === 'multi') {
+        const arr = Array.isArray(ts.variantPicked) ? ts.variantPicked.slice() : [];
+        const idx = arr.indexOf(key);
+        if (idx >= 0) arr.splice(idx, 1); else arr.push(key);
+        ts.variantPicked = arr;
+        if (arr.length >= (Array.isArray(vq.answer) ? vq.answer.length : 2)) ts.variantSubmitted = true;
+      }
+      refreshAiTutorDomInPlace(id);
+      return;
+    }
+    if (act === 'ai-var-save') {
+      await saveVariantToCourse(id);
+      return;
+    }
+    if (act === 'remove-variant') {
+      await removeVariantFromCourse(id);
+      return;
+    }
+    if (act === 'ai-parse-notice-batch') {
+      if (!isAiReady()) { showToast('请先在设置中配置 AI API Key'); return; }
+      const ta = document.getElementById('notice-raw-input');
+      const raw = ta ? ta.value : (rt.noticeRawText || '');
+      rt.noticeRawText = raw;
+      if (!raw.trim()) { showToast('请先粘贴通知正文'); return; }
+      rt.aiNoticeLoading = true;
+      rt.aiNoticeDrafts = null;
+      if (rt.space === 'today') renderTodayView(); else if (rt.space === 'schedule') renderScheduleView();
+      try {
+        const known = getVisibleCourses().map(c => c.title);
+        const msgs = aiClient.buildNoticeExtractMessages(raw, known, today.getNowDate().toISOString());
+        const res = await aiClient.completeJson(msgs, { timeoutMs: 45000, retries: 1 });
+        const arr = Array.isArray(res.data) ? res.data : (res.data && Array.isArray(res.data.todos) ? res.data.todos : []);
+        const clean = arr.map(it => ({
+          title: String((it && it.title) || '').trim().slice(0, 60),
+          dueDate: String((it && it.dueDate) || '').trim(),
+          dueTime: String((it && it.dueTime) || '23:59').trim(),
+          courseName: String((it && it.courseName) || '').trim(),
+          checked: true
+        })).filter(it => !!it.title);
+        if (clean.length === 0) throw new Error('未识别出明确待办事项');
+        rt.aiNoticeDrafts = clean;
+      } catch (err) {
+        showToast('AI 拆解失败：' + ((err && err.message) || '已保留离线识别'));
+      } finally {
+        rt.aiNoticeLoading = false;
+        if (rt.space === 'today') renderTodayView(); else if (rt.space === 'schedule') renderScheduleView();
+      }
+      return;
+    }
+    if (act === 'discard-ai-notice-batch') {
+      rt.aiNoticeDrafts = null;
+      if (rt.space === 'today') renderTodayView(); else if (rt.space === 'schedule') renderScheduleView();
+      return;
+    }
+    if (act === 'confirm-ai-notice-batch') {
+      const batch = Array.isArray(rt.aiNoticeDrafts) ? rt.aiNoticeDrafts : [];
+      const chks = Array.from(document.querySelectorAll('.ai-notice-chk'));
+      const picked = batch.filter((it, idx) => chks[idx] ? chks[idx].checked : it.checked !== false);
+      if (picked.length === 0) { showToast('请至少勾选 1 条待办'); return; }
+      rt.prefs.todos = Array.isArray(rt.prefs.todos) ? rt.prefs.todos : [];
+      picked.reverse().forEach(it => {
+        rt.prefs.todos.unshift({
+          id: 'td_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+          title: it.title, dueDate: it.dueDate, dueTime: it.dueTime || '23:59',
+          courseName: it.courseName || '', done: false, doneAt: 0, createdAt: Date.now()
+        });
+      });
+      rt.aiNoticeDrafts = null;
+      rt.noticeRawText = '';
+      rt.noticePanelOpen = false;
+      await store.saveGlobalPrefs(rt.prefs);
+      renderRail();
+      if (rt.space === 'today') renderTodayView(); else if (rt.space === 'schedule') renderScheduleView();
+      showToast(`已确认加入 ${picked.length} 条待办`);
+      return;
+    }
+    if (act === 'today-toggle-ai-brief') {
+      if (rt.aiTodayBrief && rt.aiTodayBrief.visible) {
+        if (rt.aiTodayBrief.reqId) aiClient.cancelRequest(rt.aiTodayBrief.reqId);
+        rt.aiTodayBrief.visible = false;
+        rt.aiTodayBrief.loading = false;
+        renderTodayView();
+        return;
+      }
+      if (!isAiReady()) { showToast('请先在设置中配置 AI API Key'); return; }
+      const snap = getTodayClassSnapshot();
+      const nex = getNearestExamSummary();
+      const acad = getGlobalAcademicSummary();
+      const pending = (rt.prefs.todos || []).filter(t => t && !t.done);
+      rt.aiTodayBrief = { visible: true, loading: true, text: '', error: '', reqId: '' };
+      renderTodayView();
+      const msgs = aiClient.buildTodayBriefMessages({
+        nextClassText: snap.cls ? `${snap.cls.title} ${snap.cls.start} ${snap.cls.location || ''}` : '今日无课',
+        nearestExamText: nex ? `${nex.title}（${nex.daysLeft}天后）` : '暂无近期考试',
+        todosCount: pending.length,
+        dueConsolidation: acad.dueConsCount,
+        urgentTodoTitles: pending.slice(0, 4).map(t => t.title)
+      });
+      const handle = aiClient.streamChat(msgs, {
+        temperature: 0.35,
+        onDelta: (_p, full) => {
+          if (!rt.aiTodayBrief) return;
+          rt.aiTodayBrief.text = full;
+          const b = document.querySelector('#today-insight-block .ai-brief-body');
+          if (b) b.innerHTML = esc(full).replace(/\n/g, '<br/>') + '<span class="ai-cursor"></span>';
+        },
+        onDone: (full) => {
+          if (!rt.aiTodayBrief) return;
+          rt.aiTodayBrief.loading = false;
+          rt.aiTodayBrief.reqId = '';
+          if (full) rt.aiTodayBrief.text = full;
+          renderTodayView();
+        },
+        onError: (err) => {
+          if (!rt.aiTodayBrief) return;
+          rt.aiTodayBrief.loading = false;
+          rt.aiTodayBrief.reqId = '';
+          rt.aiTodayBrief.error = (err && err.message) || '生成简报失败';
+          renderTodayView();
+        }
+      });
+      rt.aiTodayBrief.reqId = handle.reqId;
+      try { await handle.promise; } catch (e) {}
       return;
     }
     if (act === 'toggle-rail') { toggleRailOrDrawer(); return; }
@@ -8551,6 +10168,17 @@
 
   // Portal Command Form submit + arrow/Enter navigation (IME-safe)
   document.addEventListener('submit', async function (e) {
+    if (e.target && e.target.classList && e.target.classList.contains('ai-tutor-ask-form')) {
+      e.preventDefault();
+      if (imeComposing) return;
+      const qid = e.target.getAttribute('data-ai-ask-for');
+      const inp = e.target.querySelector('.ai-tutor-input');
+      const txt = (inp && inp.value || '').trim();
+      if (!qid || !txt) return;
+      inp.value = '';
+      await runAiTutorStep(qid, 3, txt);
+      return;
+    }
     const fid = e.target && e.target.id;
     if (fid === 'today-todo-form') {
       e.preventDefault();
@@ -8755,7 +10383,7 @@
         if (performance.now() < settingsSpyLockUntil) return;
         const seg = document.getElementById('seg-settings-anchor');
         if (!seg) return;
-        const ids = ['set-sec-pref', 'set-sec-motion', 'set-sec-data'];
+        const ids = ['set-sec-pref', 'set-sec-ai', 'set-sec-motion', 'set-sec-data'];
         let activeId = ids[0];
         if (body.scrollTop + body.clientHeight >= body.scrollHeight - 12) {
           activeId = ids[ids.length - 1];
@@ -8791,6 +10419,37 @@
     } catch (err) { showToast('备份解析失败：' + err.message); }
     e.target.value = '';
   });
+  const docInp = document.getElementById('file-import-doc');
+  if (docInp) {
+    docInp.addEventListener('change', async function (e) {
+      const f = e.target.files && e.target.files[0];
+      if (!f) return;
+      try {
+        let text = '';
+        if (/\.docx$/i.test(f.name)) {
+          text = await courseBuilder.extractDocxTextFromArrayBuffer(await f.arrayBuffer());
+        } else {
+          text = await f.text();
+        }
+        const target = docInp.dataset.target === 'chunk' ? 'chunk' : 'raw';
+        if (target === 'chunk') {
+          rt.cbChunkSource = text;
+          rt.bookshelfTab = 'chunk';
+          if (!rt.cbTitle) rt.cbTitle = f.name.replace(/\.[^.]+$/, '');
+        } else {
+          rt.cbRawDraft = text;
+          rt.bookshelfTab = 'raw';
+          if (!rt.cbTitle) rt.cbTitle = f.name.replace(/\.[^.]+$/, '');
+          rt.cbRawPreview = courseBuilder.parseRawQuizText(text, { title: rt.cbTitle || '离线速导课程' });
+        }
+        renderBookshelfModal();
+        showToast(`已读取《${f.name}》（${text.length} 字）`);
+      } catch (err) {
+        showToast('读取失败：' + (err && err.message ? err.message : err));
+      }
+      e.target.value = '';
+    });
+  }
 
   // Drag & Drop Course Pack or Backup JSON
   if (appMode === 'multi') {
@@ -9087,8 +10746,27 @@
     getTabRoundInfo,
     undoLastAnswer,
     buildPrintWrongbook,
+    buildPrintA4RescueSheet,
     buildWrongbookMarkdown,
     importBackupOrProgressObj,
+    syncCampusGrades,
+    openEditQuestionModal,
+    getGradesArchive: () => rt.gradesArchive,
+    setGradesArchive: async (a) => { rt.gradesArchive = grades.normArchive(a); await saveGradesArchiveNow(); if (rt.space === 'grades') renderGradesView(); if (rt.space === 'today') renderTodayView(); },
+    getCoursePatches: () => rt.coursePatches,
+    setCoursePatches: async (p) => { rt.coursePatches = p || {}; await store.saveCoursePatches(rt.coursePatches); },
+    getCourseVariants: () => rt.courseVariants,
+    setCourseVariants: async (v) => { rt.courseVariants = v || {}; await store.saveCourseVariants(rt.courseVariants); if (rt.course) await activateCourse(rt.course.courseMeta.courseId, false); },
+    setAiMockTransport: (adapter) => { if (aiClient) aiClient.setMockTransport(adapter); },
+    saveAiConfig: async (cfg) => { rt.aiCfg = await aiClient.saveConfig(cfg); renderAll(); if (rt.space === 'today') renderTodayView(); return rt.aiCfg; },
+    clearAiKey: async () => { rt.aiCfg = await aiClient.clearKey(); renderAll(); if (rt.space === 'today') renderTodayView(); return rt.aiCfg; },
+    isAiConfigured: () => isAiReady(),
+    exportPureCoursePack: async (cid, opts) => {
+      const rawPack = await store.loadCourse(cid);
+      if (!rawPack) return null;
+      return courseBuilder.buildPureShareCoursePack(rawPack, rt.coursePatches, Object.assign({ includeVariants: false, courseVariants: rt.courseVariants }, opts || {}));
+    },
+    getExemptTopicSet: (cid) => Array.from(getExemptTopicSet(cid)),
     getUpdaterState: () => (UQ.updater ? UQ.updater.getState() : null),
     checkUpdates: (opts) => (UQ.updater ? UQ.updater.check(Object.assign({ store, rt }, opts || {})) : Promise.resolve(null)),
     startAppUpdate: () => (UQ.updater ? UQ.updater.startUpdate({ store, rt, flushSave: flushSaveProgNow }) : Promise.resolve(null)),
@@ -9102,6 +10780,21 @@
   async function boot() {
     await store.init();
     rt.prefs = await store.loadGlobalPrefs();
+    try {
+      const savedGr = await store.loadGradesArchive();
+      rt.gradesArchive = grades.normArchive(savedGr);
+    } catch (e) { rt.gradesArchive = grades.createEmptyArchive(); }
+    try {
+      const savedPatches = await store.loadCoursePatches();
+      rt.coursePatches = (savedPatches && typeof savedPatches === 'object' && !Array.isArray(savedPatches)) ? savedPatches : {};
+    } catch (e) { rt.coursePatches = {}; }
+    try {
+      const savedVars = await store.loadCourseVariants();
+      rt.courseVariants = (savedVars && typeof savedVars === 'object' && !Array.isArray(savedVars)) ? savedVars : {};
+    } catch (e) { rt.courseVariants = {}; }
+    try {
+      if (aiClient) rt.aiCfg = await aiClient.loadConfig();
+    } catch (e) {}
     applyTheme();
     if (UQ.particles && UQ.particles.ambientBackdrop) UQ.particles.ambientBackdrop.init();
     applyAmbientBgPref();

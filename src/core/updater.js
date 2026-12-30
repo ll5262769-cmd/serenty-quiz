@@ -14,7 +14,7 @@
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '3.0.0'),
+    currentVersion: String(global.__APP_VERSION__ || '3.2.0'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
@@ -187,15 +187,30 @@
     if (store && typeof store.loadCampusState === 'function') {
       try { campusState = await store.loadCampusState(); } catch (e) {}
     }
+    let gradesArchive = null;
+    if (store && typeof store.loadGradesArchive === 'function') {
+      try { gradesArchive = await store.loadGradesArchive(); } catch (e) {}
+    }
+    let coursePatches = null;
+    if (store && typeof store.loadCoursePatches === 'function') {
+      try { coursePatches = await store.loadCoursePatches(); } catch (e) {}
+    }
+    let courseVariants = null;
+    if (store && typeof store.loadCourseVariants === 'function') {
+      try { courseVariants = await store.loadCourseVariants(); } catch (e) {}
+    }
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '3.0.0'),
+      appVersion: String(global.__APP_VERSION__ || '3.2.0'),
       exportedAt: Date.now(),
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
       customCourses,
-      campusState
+      campusState,
+      gradesArchive,
+      coursePatches,
+      courseVariants
     }));
   }
 
@@ -243,7 +258,7 @@
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '3.0.0');
+    state.currentVersion = String(global.__APP_VERSION__ || '3.2.0');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {

@@ -1,3 +1,4 @@
+mod ai;
 mod campus;
 mod updater;
 
@@ -476,6 +477,7 @@ fn toggle_fullscreen(app: AppHandle) -> Result<bool, String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(ai::AiRuntime::new())
         .manage(campus::CampusRuntime::new())
         .manage(updater::UpdaterRuntime::new())
         .plugin(tauri_plugin_dialog::init())
@@ -535,6 +537,12 @@ pub fn run() {
             campus::campus_vault_get,
             campus::campus_vault_set,
             campus::campus_vault_clear,
+            ai::ai_vault_get,
+            ai::ai_vault_set,
+            ai::ai_vault_clear,
+            ai::ai_http_request,
+            ai::ai_stream_start,
+            ai::ai_stream_cancel,
             updater::update_get_info,
             updater::update_check,
             updater::update_download_and_install,

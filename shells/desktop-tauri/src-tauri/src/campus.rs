@@ -15,24 +15,24 @@ use tauri::{AppHandle, Manager, State};
 const ALLOWED_HOST: &str = "jwzx.hrbust.edu.cn";
 const DEFAULT_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
-pub struct CancelSlot {
+pub(crate) struct CancelSlot {
     cancelled: AtomicBool,
     waker: Mutex<Option<Waker>>,
 }
 
 impl CancelSlot {
-    fn new(initial: bool) -> Self {
+    pub(crate) fn new(initial: bool) -> Self {
         Self {
             cancelled: AtomicBool::new(initial),
             waker: Mutex::new(None),
         }
     }
 
-    fn is_cancelled(&self) -> bool {
+    pub(crate) fn is_cancelled(&self) -> bool {
         self.cancelled.load(Ordering::SeqCst)
     }
 
-    fn trigger(&self) {
+    pub(crate) fn trigger(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
         let w = {
             let mut g = self.waker.lock().unwrap_or_else(|e| e.into_inner());
@@ -44,7 +44,7 @@ impl CancelSlot {
     }
 }
 
-async fn await_cancellable<F, T>(fut: F, slot: &CancelSlot) -> Option<T>
+pub(crate) async fn await_cancellable<F, T>(fut: F, slot: &CancelSlot) -> Option<T>
 where
     F: Future<Output = T>,
 {
@@ -187,7 +187,7 @@ fn validate_campus_url(raw: &str) -> Result<Url, String> {
     Ok(parsed)
 }
 
-fn cfg_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
+pub(crate) fn cfg_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_config_dir()
@@ -196,7 +196,7 @@ fn cfg_file(app: &AppHandle, name: &str) -> Result<PathBuf, String> {
     Ok(dir.join(name))
 }
 
-fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("无法创建目录: {}", e))?;
     }
@@ -210,7 +210,7 @@ fn atomic_write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
 }
 
 #[cfg(target_os = "windows")]
-mod dpapi {
+pub(crate) mod dpapi {
     use std::ptr;
 
     #[repr(C)]
@@ -323,7 +323,7 @@ mod dpapi {
 }
 
 #[cfg(not(target_os = "windows"))]
-mod dpapi {
+pub(crate) mod dpapi {
     pub fn protect(plain: &[u8]) -> Result<Vec<u8>, String> {
         Ok(plain.to_vec())
     }

@@ -10,13 +10,15 @@ import java.io.FileOutputStream
 class QuizBridge(
     private val context: Context,
     private val campusProxy: CampusProxy,
+    private val aiProxy: AiProxy,
     private val updateManager: UpdateManager,
     private val onPickJson: (String) -> Unit,
     private val onSaveText: (String, String, String) -> Unit,
     private val onHaptic: (String) -> Unit,
     private val onThemeChange: (Boolean) -> Unit,
     private val onResolveAsync: (String, Boolean, String) -> Unit,
-    private val onUpdateProgress: (String) -> Unit
+    private val onUpdateProgress: (String) -> Unit,
+    private val onAiStreamEvent: (String) -> Unit
 ) {
     private val rootDir: File by lazy {
         File(context.filesDir, "quiz_data").apply { mkdirs() }
@@ -201,6 +203,49 @@ class QuizBridge(
         campusProxy.vaultClear { ok, literal ->
             onResolveAsync(reqId, ok, literal)
         }
+    }
+
+    @JavascriptInterface
+    fun aiVaultGet(reqId: String) {
+        aiProxy.vaultGet { ok, literal ->
+            onResolveAsync(reqId, ok, literal)
+        }
+    }
+
+    @JavascriptInterface
+    fun aiVaultSet(reqId: String, payload: String) {
+        aiProxy.vaultSet(payload) { ok, literal ->
+            onResolveAsync(reqId, ok, literal)
+        }
+    }
+
+    @JavascriptInterface
+    fun aiVaultClear(reqId: String) {
+        aiProxy.vaultClear { ok, literal ->
+            onResolveAsync(reqId, ok, literal)
+        }
+    }
+
+    @JavascriptInterface
+    fun aiHttpRequest(reqId: String, reqJson: String) {
+        aiProxy.httpRequest(reqId, reqJson) { ok, jsonPayload ->
+            onResolveAsync(reqId, ok, org.json.JSONObject.quote(jsonPayload))
+        }
+    }
+
+    @JavascriptInterface
+    fun aiStreamStart(reqId: String, reqJson: String) {
+        aiProxy.streamStart(
+            callbackReqId = reqId,
+            reqJson = reqJson,
+            onEvent = { eventJson -> onAiStreamEvent(eventJson) },
+            onDone = { ok, literal -> onResolveAsync(reqId, ok, literal) }
+        )
+    }
+
+    @JavascriptInterface
+    fun aiStreamCancel(reqId: String) {
+        aiProxy.cancel(reqId)
     }
 
     @JavascriptInterface

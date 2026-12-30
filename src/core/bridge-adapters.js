@@ -25,6 +25,7 @@
         canSaveNativeFile: true,
         canChooseDataDir: true,
         canCampusProxy: true,
+        canAiProxy: true,
         canNativeUpdate: true,
         canOpenExternalUrl: true
       },
@@ -102,6 +103,26 @@
       async campusVaultClear() {
         await invoke('campus_vault_clear');
       },
+      async aiVaultGet() {
+        const res = await invoke('ai_vault_get');
+        if (!res) return null;
+        try { return JSON.parse(String(res)); } catch (e) { return null; }
+      },
+      async aiVaultSet(obj) {
+        await invoke('ai_vault_set', { payload: JSON.stringify(obj || {}) });
+      },
+      async aiVaultClear() {
+        await invoke('ai_vault_clear');
+      },
+      async aiHttpRequest(req) {
+        return await invoke('ai_http_request', { req });
+      },
+      async aiStreamStart(req) {
+        return !!(await invoke('ai_stream_start', { req }));
+      },
+      aiStreamCancel(reqId) {
+        return invoke('ai_stream_cancel', { reqId: String(reqId || '') }).catch(() => false);
+      },
       async updateGetInfo() {
         return await invoke('update_get_info');
       },
@@ -160,6 +181,7 @@
         canSaveNativeFile: typeof native.saveTextFile === 'function',
         canChooseDataDir: false,
         canCampusProxy: typeof native.campusHttp === 'function',
+        canAiProxy: typeof native.aiHttpRequest === 'function' && typeof native.aiStreamStart === 'function',
         canNativeUpdate: typeof native.updateGetInfo === 'function' && typeof native.updateCheck === 'function',
         canOpenExternalUrl: typeof native.openExternalUrl === 'function'
       },
@@ -250,6 +272,37 @@
       async campusVaultClear() {
         await callAsync((reqId) => native.campusVaultClear(reqId));
       },
+      async aiVaultGet() {
+        if (typeof native.aiVaultGet !== 'function') return null;
+        const raw = await callAsync((reqId) => native.aiVaultGet(reqId));
+        if (!raw) return null;
+        if (typeof raw === 'string') {
+          try { return JSON.parse(raw); } catch (e) { return null; }
+        }
+        return raw;
+      },
+      async aiVaultSet(obj) {
+        if (typeof native.aiVaultSet !== 'function') return;
+        await callAsync((reqId) => native.aiVaultSet(reqId, JSON.stringify(obj || {})));
+      },
+      async aiVaultClear() {
+        if (typeof native.aiVaultClear !== 'function') return;
+        await callAsync((reqId) => native.aiVaultClear(reqId));
+      },
+      async aiHttpRequest(req) {
+        const raw = await callAsync((reqId) => native.aiHttpRequest(reqId, JSON.stringify(req || {})));
+        if (typeof raw === 'string') return JSON.parse(raw);
+        return raw;
+      },
+      async aiStreamStart(req) {
+        const raw = await callAsync((reqId) => native.aiStreamStart(reqId, JSON.stringify(req || {})));
+        return raw === true || raw === 'true';
+      },
+      aiStreamCancel(reqId) {
+        if (typeof native.aiStreamCancel === 'function') {
+          try { native.aiStreamCancel(String(reqId || '')); } catch (e) {}
+        }
+      },
       async updateGetInfo() {
         if (typeof native.updateGetInfo !== 'function') return null;
         const raw = native.updateGetInfo();
@@ -290,6 +343,14 @@
     try {
       if (global.UQ && global.UQ.updater && typeof global.UQ.updater.handleNativeProgress === 'function') {
         global.UQ.updater.handleNativeProgress(payload);
+      }
+    } catch (e) {}
+  };
+
+  global.__SERENTY_AI_STREAM__ = function (payload) {
+    try {
+      if (global.UQ && global.UQ.aiClient && typeof global.UQ.aiClient.handleNativeStreamEvent === 'function') {
+        global.UQ.aiClient.handleNativeStreamEvent(payload);
       }
     } catch (e) {}
   };

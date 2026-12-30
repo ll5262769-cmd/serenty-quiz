@@ -2779,6 +2779,477 @@ try {
 '@ | ConvertFrom-Json
   Check '63. v3.0 Scheme B + 1->3->7->15d consolidation ladder & full backup roundtrip' ($c63.firstStay0 -and $c63.normNoConq -and $c63.s1Ok -and $c63.s2Days -eq 3 -and $c63.s3Days -eq 7 -and $c63.s4Days -eq 15 -and $c63.gradOk -and $c63.failReset -and $c63.bakOk) ($c63 | ConvertTo-Json -Compress)
 
+  # 64. v3.1 Grades archive (multi-scale GPA, five-level/pass-fail, retake dedupe, paste parser, What-If sandbox, privacy blur & Today link)
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1240; height = 840; deviceScaleFactor = 1; mobile = $false }
+  $c64 = Eval-Js @'
+(async function(){
+  const g = window.UQ.grades;
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  rt.prefs.theme = 'light';
+  app.applyTheme();
+  const sampleRecs = [
+    { id: 'r1', term: '2025-2026-1', courseName: '高等数学', credit: 4, rawScore: '52', category: 'required', examType: '正常' },
+    { id: 'r2', term: '2025-2026-2', courseName: '高等数学', credit: 4, rawScore: '86', category: 'required', examType: '重修' },
+    { id: 'r3', term: '2025-2026-2', courseName: '高电压绝缘技术', credit: 3, rawScore: '优', category: 'required', examType: '正常' },
+    { id: 'r4', term: '2026-2027-1', courseName: '电力工程', credit: 3, rawScore: '88', category: 'required', examType: '正常' },
+    { id: 'r5', term: '2026-2027-1', courseName: '体育与健康', credit: 1, rawScore: '合格', category: 'required', examType: '正常' },
+    { id: 'r6', term: '2026-2027-1', courseName: '艺术鉴赏', credit: 2, rawScore: '75', category: 'elective', examType: '正常' }
+  ];
+  const sHrbust = g.computeSummary(sampleRecs, { gpaScale: 'hrbust', scopeFilter: 'all' });
+  const sStd = g.computeSummary(sampleRecs, { gpaScale: 'std4', scopeFilter: 'all' });
+  const sPku = g.computeSummary(sampleRecs, { gpaScale: 'pku4', scopeFilter: 'all' });
+  const sCore = g.computeSummary(sampleRecs, { gpaScale: 'hrbust', scopeFilter: 'core' });
+  // Pasted TSV parser
+  const pasteRes = g.parsePastedGradesText('学期\t课程名称\t学分\t成绩\t属性\n2025-2026-1\t电路理论\t4.0\t91\t必修\n2025-2026-2\t工程制图\t2.5\t良\t限选');
+  // HRBUST mock grades parser
+  const mockDoc = new DOMParser().parseFromString('<table><tr><th>学年</th><th>学期</th><th>课程号</th><th>课程名称</th><th>学分</th><th>总评成绩</th><th>课程属性</th></tr><tr><td>2025-2026</td><td>1</td><td>EE101</td><td>电磁场理论</td><td>3.0</td><td>90</td><td>必修</td></tr></table>', 'text/html');
+  const docParsed = window.UQ.campus.parseGradesDoc(mockDoc);
+  // What-If simulation
+  const sim = g.simulateWhatIf(sampleRecs, { gpaScale: 'hrbust', scopeFilter: 'all', overrides: { r2: 96 }, targetAvg: 90, futureCredits: 10 });
+  // Populate archive & render grades view + verify Today 4th StatCell link
+  await app.setGradesArchive({ records: sampleRecs, gpaScale: 'hrbust', scopeFilter: 'all', privacyBlur: false, lastSyncedAt: Date.now() });
+  app.enterSpace('grades');
+  await new Promise(r => setTimeout(r, 200));
+  const hasTrendSvg = !!document.querySelector('#grades-view .gr-trend-svg');
+  const supCount = document.querySelectorAll('#grades-view .gr-row.is-superseded').length;
+  const pcSwOk = document.documentElement.scrollWidth <= window.innerWidth;
+  // Verify privacy blur class toggle
+  rt.gradesArchive.privacyBlur = true;
+  app.enterSpace('today');
+  await new Promise(r => setTimeout(r, 120));
+  const todayBlur = !!document.querySelector('#today-view .v3-stat-val.is-privacy-blur');
+  rt.gradesArchive.privacyBlur = false;
+  app.enterSpace('grades');
+  await new Promise(r => setTimeout(r, 140));
+  return JSON.stringify({
+    dedupeCr: sHrbust.totalCredits,
+    hrbustGpaOk: sHrbust.gpa > 3.5 && sHrbust.gpa < 4.5,
+    stdGpaOk: sStd.gpa > 3.0 && sStd.gpa <= 4.0,
+    pkuGpaOk: sPku.gpa > 3.0 && sPku.gpa <= 4.0,
+    coreLess: sCore.totalCredits < sHrbust.totalCredits,
+    pasteCnt: pasteRes.records.length,
+    docCnt: docParsed.records.length,
+    simPos: sim.deltaAvg > 0 && sim.neededAvg !== null,
+    hasTrendSvg,
+    supCount,
+    pcSwOk,
+    todayBlur
+  });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v31_pc1240_grades_day.png'
+  Eval-Js "window.__QUIZ_APP__.getState().prefs.theme = 'dark'; window.__QUIZ_APP__.applyTheme();" | Out-Null
+  Start-Sleep -Milliseconds 120
+  Snap 'v31_pc1240_grades_dark.png'
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 360; height = 800; deviceScaleFactor = 2; mobile = $true }
+  $c64Mob = Eval-Js "(async()=>{ window.__QUIZ_APP__.getState().prefs.theme = 'light'; window.__QUIZ_APP__.applyTheme(); await new Promise(r=>setTimeout(r,120)); return JSON.stringify({ swOk: document.documentElement.scrollWidth <= window.innerWidth }); })()" | ConvertFrom-Json
+  Snap 'v31_mob360_grades.png'
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1240; height = 840; deviceScaleFactor = 1; mobile = $false }
+  Check '64. v3.1 grades archive (3 GPA scales, retake dedupe, pass/fail, TSV/DOM parse, What-If, privacy blur & Today link)' ($c64.dedupeCr -eq 13 -and $c64.hrbustGpaOk -and $c64.stdGpaOk -and $c64.pkuGpaOk -and $c64.coreLess -and $c64.pasteCnt -eq 2 -and $c64.docCnt -eq 1 -and $c64.simPos -and $c64.hasTrendSvg -and $c64.supCount -eq 1 -and $c64.pcSwOk -and $c64.todayBlur -and $c64Mob.swOk) (($c64 | ConvertTo-Json -Compress) + ' ' + ($c64Mob | ConvertTo-Json -Compress))
+
+  # 65. v3.1 Zero-Key offline quiz text parser + multi-chunk fault-tolerant JSON merger
+  $c65 = Eval-Js @'
+(function(){
+  const cb = window.UQ.courseBuilder;
+  const rawTxt = [
+    '1. 下列关于电介质损耗的说法正确的是（ ）。',
+    'A. 损耗越小越好',
+    'B. 损耗越大越好',
+    '答案：A',
+    '解析：工程绝缘通常追求较低的介质损耗。',
+    '',
+    '2. 极化过程均会产生能量损耗。（ ）',
+    '答案：×',
+    '解析：位移极化几乎无损耗。',
+    '',
+    '3. 请简述击穿场强的定义。',
+    '答案：均匀电场中介质发生击穿时的临界电场强度。'
+  ].join('\n');
+  const parsed = cb.parseRawQuizText(rawTxt, { title: '信号与测试速导' });
+  const chunks = cb.splitDocumentChunks(('段落一。'.repeat(180)) + '\n' + ('段落二。'.repeat(220)), 700);
+  const merged = cb.mergePartialJsonChunks([
+    '```json\n[{"id":"P1-1","kind":"single","stem":"测试题1","options":[{"key":"A","html":"对"},{"key":"B","html":"错"}],"answer":["A"],}]\n```',
+    '{{损坏的JSON文本}}',
+    '[{"id":"P3-1","kind":"judge","stem":"测试判断","answer":true}]'
+  ], { title: '分段合并课' });
+  return JSON.stringify({
+    rawOk: parsed.ok,
+    rawTotal: parsed.stats.total,
+    rawSingle: parsed.stats.single,
+    rawJudge: parsed.stats.judge,
+    rawFlash: parsed.stats.flashcard,
+    chunkCount: chunks.length,
+    mergedOk: merged.ok,
+    mergedQs: merged.pack.questions.length,
+    failedCnt: merged.failedIndices.length,
+    failedIdx0: merged.failedIndices[0]
+  });
+})()
+'@ | ConvertFrom-Json
+  Check '65. v3.1 zero-key offline quiz text parser + fault-tolerant multi-chunk JSON merger' ($c65.rawOk -and $c65.rawTotal -eq 3 -and $c65.rawSingle -eq 1 -and $c65.rawJudge -eq 1 -and $c65.rawFlash -eq 1 -and $c65.chunkCount -ge 2 -and $c65.mergedOk -and $c65.mergedQs -eq 2 -and $c65.failedCnt -eq 1 -and $c65.failedIdx0 -eq 1) ($c65 | ConvertTo-Json -Compress)
+
+  # 66. v3.1 Patch Overlay single-question edit on builtin course + reset + pure share pack zero-privacy leak
+  $c66 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  await app.activateCourse('hvi-2026', false);
+  const q0 = rt.course.questions[0];
+  const origStem = q0.stem;
+  // Seed personal note & star so we can verify zero leak in pure share export
+  rt.progress.records[q0.id] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', wrongCount: 2, inWrongBook: true, starred: true, note: '绝密个人便签123' });
+  await app.setCoursePatches({ 'hvi-2026': { [q0.id]: { stem: origStem + '（勘误测试）', expBrief: '微调解析' } } });
+  await app.activateCourse('hvi-2026', false);
+  const patchedStemOk = rt.idx.qMap.get(q0.id).stem.includes('（勘误测试）') && rt.idx.qMap.get(q0.id)._patched === true;
+  const pure = await app.exportPureCoursePack('hvi-2026', { includeVariants: false });
+  const pureStr = JSON.stringify(pure);
+  const noLeak = !pureStr.includes('绝密个人便签123') && !pureStr.includes('gradesArchive') && !pureStr.includes('"_patched"') && !pureStr.includes('"wrongCount"');
+  const pureHasFix = pureStr.includes('（勘误测试）');
+  // Restore original builtin course state
+  await app.setCoursePatches({});
+  await app.activateCourse('hvi-2026', false);
+  const resetOk = !rt.idx.qMap.get(q0.id).stem.includes('（勘误测试）') && !rt.idx.qMap.get(q0.id)._patched;
+  return JSON.stringify({ patchedStemOk, noLeak, pureHasFix, resetOk });
+})()
+'@ | ConvertFrom-Json
+  Check '66. v3.1 Patch Overlay single-question edit, restore & pure share pack zero-privacy audit' ($c66.patchedStemOk -and $c66.noLeak -and $c66.pureHasFix -and $c66.resetOk) ($c66 | ConvertTo-Json -Compress)
+
+  # 67. v3.1 Exam rescue trio: exempt topic filter + calc rubric self-scoring + A4 one-page rescue sheet (2/3 cols & HTML escape)
+  $c67 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  await app.activateCourse('em-2026', false);
+  const topics = rt.course.courseMeta.topics || [];
+  const exTid = topics[0] && topics[0].id;
+  const totalBefore = window.UQ.engine.computeOverallStats(rt.idx, rt.progress).total;
+  rt.prefs.exemptTopicsByCourse = { 'em-2026': [exTid] };
+  const statsAfter = window.UQ.engine.computeOverallStats(rt.idx, rt.progress, new Set(app.getExemptTopicSet('em-2026')));
+  const exReduced = statsAfter.total < totalBefore && statsAfter.exemptCount > 0;
+  rt.prefs.exemptTopicsByCourse = {};
+  // Calc rubric self-scoring
+  const calcTab = rt.idx.kindToTab.get('calc');
+  const calcQ = rt.course.questions.find(q => q.kind === 'calc' && Array.isArray(q.steps) && q.steps.length > 0);
+  rt.tab = calcTab;
+  rt.prefs.viewMode = 'focus';
+  app.enterSpace('study');
+  const cIds = rt.lastRenderedIds || [];
+  rt.focusIdx[calcTab] = Math.max(0, cIds.indexOf(calcQ.id));
+  rt.calcStepShown[calcQ.id] = calcQ.steps.length;
+  app.renderAll();
+  await new Promise(r => setTimeout(r, 120));
+  const firstRubric = document.querySelector('.rubric-box input[type="checkbox"]');
+  if (firstRubric) firstRubric.click();
+  await new Promise(r => setTimeout(r, 80));
+  const scoreTxt = (document.querySelector('.rubric-score') || {}).textContent || '';
+  const rubricOk = !!firstRubric && scoreTxt.includes('自评：') && !scoreTxt.includes('0 /');
+  return JSON.stringify({ exReduced, totalBefore, totalAfter: statsAfter.total, rubricOk, scoreTxt });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v31_pc1240_rubric_edit.png'
+  $c67b = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  const q0 = rt.course.questions[0];
+  rt.progress.records[q0.id] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', wrongCount: 2, inWrongBook: true, note: 'A4速查 <安全> & 转义测试' });
+  app.buildPrintA4RescueSheet(3);
+  await new Promise(r => setTimeout(r, 120));
+  const has3Cols = !!document.querySelector('#print-preview-body .a4-grid.cols-3');
+  const html = (document.getElementById('print-preview-body') || {}).innerHTML || '';
+  const escapedOk = html.includes('&lt;安全&gt; &amp; 转义测试');
+  return JSON.stringify({ has3Cols, escapedOk });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v31_pc1240_a4_rescue.png'
+  Eval-Js "window.__QUIZ_APP__.closeAllModals();" | Out-Null
+  Check '67. v3.1 exam rescue trio (exempt topic, calc rubric self-scoring & A4 2/3-col rescue sheet escape)' ($c67.exReduced -and $c67.rubricOk -and $c67b.has3Cols -and $c67b.escapedOk) (($c67 | ConvertTo-Json -Compress) + ' ' + ($c67b | ConvertTo-Json -Compress))
+
+  # 68. v3.1 full backup roundtrip (gradesArchive, coursePatches, exemptTopicsByCourse) + legacy backup compatibility
+  $c68 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  await app.setGradesArchive({ records: [{ id: 'gb1', term: '2026-2027-1', courseName: '备份课程成绩', credit: 2, rawScore: '95', category: 'required', examType: '正常' }], gpaScale: 'pku4', scopeFilter: 'all', privacyBlur: false });
+  await app.setCoursePatches({ 'hvi-2026': { 'DP-Q1': { expBrief: '备份补丁测试' } } });
+  rt.prefs.exemptTopicsByCourse = { 'em-2026': ['t_bak_test'] };
+  const bak = await app.exportFullBackupPayload();
+  // Wipe local state & restore
+  await app.setGradesArchive({ records: [], gpaScale: 'hrbust', scopeFilter: 'all', privacyBlur: false });
+  await app.setCoursePatches({});
+  rt.prefs.exemptTopicsByCourse = {};
+  rt.mergeMode = 'smart';
+  await app.importBackupOrProgressObj(bak);
+  const grOk = app.getGradesArchive().records.some(r => r.courseName === '备份课程成绩');
+  const patchOk = !!(app.getCoursePatches()['hvi-2026'] && app.getCoursePatches()['hvi-2026']['DP-Q1']);
+  const exOk = (rt.prefs.exemptTopicsByCourse['em-2026'] || []).includes('t_bak_test');
+  // Legacy backup without v3.1 fields must succeed with zero errors
+  await app.importBackupOrProgressObj({ format: 'serenty-full-backup-v1', schemaVersion: 1, prefs: { theme: 'light' }, progressByCourse: {} });
+  // Cleanup synthetic test records
+  rt.prefs.exemptTopicsByCourse = {};
+  await app.setCoursePatches({});
+  await app.setGradesArchive({ records: [], gpaScale: 'hrbust', scopeFilter: 'all', privacyBlur: false });
+  return JSON.stringify({ grOk, patchOk, exOk, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Check '68. v3.1 full-backup roundtrip (grades, patches, exemptTopics) & legacy v3.0/v2.4 compatibility' ($c68.grOk -and $c68.patchOk -and $c68.exOk -and $c68.errCnt -eq 0) ($c68 | ConvertTo-Json -Compress)
+
+  # 69. v3.2 Zero-interference unconfigured state + AI Vault (#ai-api-key data-no-trail even when revealed, zero key leak in backup)
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1240; height = 840; deviceScaleFactor = 1; mobile = $false }
+  $c69 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  await app.clearAiKey();
+  const rt = app.getState();
+  rt.prefs.theme = 'light';
+  app.applyTheme();
+  const uncfgOk = !app.isAiConfigured();
+  await app.activateCourse('hvi-2026', false);
+  rt.tab = 'exam';
+  rt.focusIdx.exam = 0;
+  rt.prefs.viewMode = 'focus';
+  app.enterSpace('study');
+  const q0 = rt.lastRenderedIds[0];
+  rt.progress.records[q0] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', choice: ['B'], answeredRound: (app.getTabRoundInfo('exam') || {}).round || 1, inWrongBook: true });
+  app.renderAll();
+  await new Promise(r => setTimeout(r, 140));
+  const noTutorBtnWhenOff = !document.querySelector('.ask-split.is-ai-on');
+  const splitCopyStillThere = !!document.querySelector('.ask-split .ask-split-main') && !!document.querySelector('.ask-split .ask-split-toggle');
+  // Open Settings -> AI section, verify data-no-trail persists even after toggling show key
+  app.openModal('settings-modal');
+  await new Promise(r => setTimeout(r, 180));
+  const keyInp = document.getElementById('ai-api-key');
+  const hasNoTrailPw = !!(keyInp && keyInp.getAttribute('data-no-trail') === '1');
+  const st0 = app.getTypingTrailStats();
+  keyInp.value = 'sk-secret-vault-7788';
+  keyInp.dispatchEvent(new Event('input', { bubbles: true }));
+  const st1 = app.getTypingTrailStats();
+  document.querySelector('[data-act="ai-toggle-show-key"]').click();
+  const hasNoTrailPlain = keyInp.type === 'text' && keyInp.getAttribute('data-no-trail') === '1';
+  document.querySelector('[data-act="ai-save-cfg"]').click();
+  await new Promise(r => setTimeout(r, 120));
+  const bak = await app.exportFullBackupPayload();
+  const bakStr = JSON.stringify(bak);
+  const keyNotInBackup = !bakStr.includes('sk-secret-vault-7788');
+  const secEl = document.getElementById('set-sec-ai');
+  if (secEl) secEl.scrollIntoView({ behavior: 'instant', block: 'start' });
+  await new Promise(r => setTimeout(r, 120));
+  return JSON.stringify({
+    uncfgOk, noTutorBtnWhenOff, splitCopyStillThere, hasNoTrailPw,
+    trailBlocked: st1.ghostSpawns === st0.ghostSpawns,
+    hasNoTrailPlain, configuredNow: app.isAiConfigured(), keyNotInBackup
+  });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v32_pc1240_settings_ai.png'
+  Eval-Js "window.__QUIZ_APP__.closeAllModals();" | Out-Null
+  Check '69. v3.2 unconfigured zero-interference + AI vault data-no-trail & zero key leak in backup' ($c69.uncfgOk -and $c69.noTutorBtnWhenOff -and $c69.splitCopyStillThere -and $c69.hasNoTrailPw -and $c69.trailBlocked -and $c69.hasNoTrailPlain -and $c69.configuredNow -and $c69.keyNotInBackup) ($c69 | ConvertTo-Json -Compress)
+
+  # 70. v3.2 Configured AI Socratic 3-step SSE Tutor (hint -> derivation -> variant quiz -> save to course_variants) + copy kept
+  $c70 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  app.setAiMockTransport({
+    streamChat(req, cb) {
+      const body = JSON.parse(req.body || '{}');
+      const userText = (body.messages || []).map(m => m.content).join('\n');
+      const isStep2 = userText.includes('第 2 步');
+      const parts = isStep2
+        ? ['① 直觉：电压越均匀耐压越高。', '② 推导：场强不均匀会先引发局部放电。', '③ 口诀：尖端起晕，均匀击穿。']
+        : ['先别急着看答案：', '比较一下各选项中哪个条件会让电场更集中？'];
+      parts.forEach((p, idx) => setTimeout(() => cb.onDelta(p), 10 + idx * 15));
+      setTimeout(() => cb.onDone(), 80);
+      return { cancel() {} };
+    },
+    async httpRequest(req) {
+      const body = JSON.parse(req.body || '{}');
+      const promptTxt = (body.messages || []).map(m => m.content).join('\n');
+      if (promptTxt.includes('变式题')) {
+        return {
+          ok: true, status: 200, contentType: 'application/json',
+          body: JSON.stringify({ choices: [{ message: { content: JSON.stringify({ kind: 'single', stem: '在相同极间距离下，下列哪种电场结构的击穿电压通常最高？', options: [{ key: 'A', html: '稍不均匀电场' }, { key: 'B', html: '均匀电场' }, { key: 'C', html: '极不均匀电场' }, { key: 'D', html: '针-板电极' }], answer: ['B'], expBrief: '均匀电场各处场强一致，利用率最高。' }) } }] }),
+          elapsedMs: 12, error: null
+        };
+      }
+      return { ok: true, status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: '[]' } }] }), elapsedMs: 10, error: null };
+    }
+  });
+  await app.activateCourse('hvi-2026', false);
+  rt.tab = 'exam';
+  rt.focusIdx.exam = 0;
+  rt.prefs.viewMode = 'focus';
+  app.enterSpace('study');
+  const q0 = rt.lastRenderedIds[0];
+  rt.progress.records[q0] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', choice: ['B'], answeredRound: (app.getTabRoundInfo('exam') || {}).round || 1, inWrongBook: true });
+  app.renderAll();
+  await new Promise(r => setTimeout(r, 140));
+  const aiCapsuleOk = !!document.querySelector('.ask-split.is-ai-on .ask-split-tutor') && !!document.querySelector('.ask-split.is-ai-on .ask-split-main') && !!document.querySelector('.ask-split.is-ai-on .ask-split-toggle');
+  document.querySelector('[data-act="open-ai-tutor"]').click();
+  await new Promise(r => setTimeout(r, 160));
+  const step1Txt = (document.querySelector('.ai-tutor-panel') || {}).innerText || '';
+  document.querySelector('[data-act="ai-tutor-step"][data-val="2"]').click();
+  await new Promise(r => setTimeout(r, 160));
+  const step2Txt = (document.querySelector('.ai-tutor-panel') || {}).innerText || '';
+  document.querySelector('[data-act="ai-tutor-variant"]').click();
+  await new Promise(r => setTimeout(r, 160));
+  const varOptB = document.querySelector('.ai-var-opt[data-key="B"]');
+  if (varOptB) varOptB.click();
+  await new Promise(r => setTimeout(r, 80));
+  const varScoredOk = !!document.querySelector('.ai-var-opt.is-ok');
+  document.querySelector('[data-act="ai-var-save"]').click();
+  await new Promise(r => setTimeout(r, 140));
+  const cid = rt.course.courseMeta.courseId;
+  const savedVars = (app.getCourseVariants()[cid] || []);
+  const hydratedHasVar = rt.course.questions.some(x => x._isVariant);
+  return JSON.stringify({
+    aiCapsuleOk,
+    step1Ok: step1Txt.includes('电场更集中'),
+    step2Ok: step2Txt.includes('尖端起晕'),
+    varScoredOk,
+    savedVarCnt: savedVars.length,
+    hydratedHasVar
+  });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v32_pc1240_ai_tutor_day.png'
+  Eval-Js "window.__QUIZ_APP__.getState().prefs.theme = 'dark'; window.__QUIZ_APP__.applyTheme();" | Out-Null
+  Start-Sleep -Milliseconds 120
+  Snap 'v32_pc1240_ai_tutor_dark.png'
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 360; height = 800; deviceScaleFactor = 2; mobile = $true }
+  $c70Mob = Eval-Js "(async()=>{ window.__QUIZ_APP__.getState().prefs.theme = 'light'; window.__QUIZ_APP__.applyTheme(); await new Promise(r=>setTimeout(r,120)); return JSON.stringify({ swOk: document.documentElement.scrollWidth <= window.innerWidth }); })()" | ConvertFrom-Json
+  Snap 'v32_mob360_ai_tutor.png'
+  $null = Send-Cdp 'Emulation.setDeviceMetricsOverride' @{ width = 1240; height = 840; deviceScaleFactor = 1; mobile = $false }
+  Check '70. v3.2 Socratic 3-step SSE tutor + variant quiz + course_variants save & dual-mode copy kept' ($c70.aiCapsuleOk -and $c70.step1Ok -and $c70.step2Ok -and $c70.varScoredOk -and $c70.savedVarCnt -eq 1 -and $c70.hydratedHasVar -and $c70Mob.swOk) (($c70 | ConvertTo-Json -Compress) + ' ' + ($c70Mob | ConvertTo-Json -Compress))
+
+  # 71. v3.2 course_variants pure share isolation (default excluded, opt-in included cleanly) + backup roundtrip
+  $c71 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const pureDefault = await app.exportPureCoursePack('hvi-2026', { includeVariants: false });
+  const pureWithVar = await app.exportPureCoursePack('hvi-2026', { includeVariants: true });
+  const defNoVar = !JSON.stringify(pureDefault).includes('击穿电压通常最高') && !JSON.stringify(pureDefault).includes('"_isVariant"');
+  const optInHasVarClean = JSON.stringify(pureWithVar).includes('击穿电压通常最高') && !JSON.stringify(pureWithVar).includes('"_isVariant"') && !JSON.stringify(pureWithVar).includes('"_parentQid"');
+  const bak = await app.exportFullBackupPayload();
+  const bakNoKey = !JSON.stringify(bak).includes('sk-secret-vault-7788');
+  await app.setCourseVariants({});
+  const wipedCnt = Object.keys(app.getCourseVariants() || {}).length;
+  app.getState().mergeMode = 'smart';
+  await app.importBackupOrProgressObj(bak);
+  const restoredCnt = (app.getCourseVariants()['hvi-2026'] || []).length;
+  return JSON.stringify({ defNoVar, optInHasVarClean, bakNoKey, wipedCnt, restoredCnt });
+})()
+'@ | ConvertFrom-Json
+  Check '71. v3.2 pure share strips variants by default (opt-in clean) + backup roundtrip without API key' ($c71.defNoVar -and $c71.optInHasVarClean -and $c71.bakNoKey -and $c71.wipedCnt -eq 0 -and $c71.restoredCnt -eq 1) ($c71 | ConvertTo-Json -Compress)
+
+  # 72. v3.2 Shared AI base: chunk auto-build (with bad-JSON retry) + confirm-gated multi-todo + on-demand Today brief
+  $c72 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  let chunkAttempt = 0;
+  app.setAiMockTransport({
+    streamChat(_req, cb) {
+      cb.onDelta('先完成今晚的实验报告，再花 10 分钟过一遍高电压错题。');
+      setTimeout(() => cb.onDone(), 20);
+      return { cancel() {} };
+    },
+    async httpRequest(req) {
+      const body = JSON.parse(req.body || '{}');
+      const txt = (body.messages || []).map(m => m.content).join('\n');
+      if (txt.includes('提取关键考点题目')) {
+        chunkAttempt++;
+        if (chunkAttempt === 1) {
+          return { ok: true, status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: '{bad-json' } }] }), elapsedMs: 10, error: null };
+        }
+        return { ok: true, status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: JSON.stringify([{ id: 'P1-1', kind: 'judge', stem: 'AI切片测试判断题', answer: true, expBrief: '自动重试成功' }]) } }] }), elapsedMs: 12, error: null };
+      }
+      if (txt.includes('拆解为待办数组')) {
+        return { ok: true, status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: JSON.stringify([
+          { title: '提交高电压实验报告', dueDate: '2026-12-31', dueTime: '22:00', courseName: '高电压绝缘技术' },
+          { title: '完成电力系统第5章习题', dueDate: '2027-01-02', dueTime: '18:00', courseName: '电力工程' }
+        ]) } }] }), elapsedMs: 12, error: null };
+      }
+      return { ok: true, status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: '[]' } }] }), elapsedMs: 10, error: null };
+    }
+  });
+  // 1) AI chunk auto-extract with retry
+  rt.cbChunks = window.UQ.courseBuilder.splitDocumentChunks('电介质极化与损耗基础。'.repeat(120), 800).slice(0, 1);
+  rt.cbChunkInputs = [''];
+  rt.cbTitle = 'AI自动切片课';
+  rt.bookshelfTab = 'chunk';
+  app.openModal('bookshelf-modal');
+  await new Promise(r => setTimeout(r, 100));
+  document.querySelector('[data-act="cb-ai-auto-chunks"]').click();
+  await new Promise(r => setTimeout(r, 240));
+  const chunkImported = rt.coursesList.some(c => c.title === 'AI自动切片课');
+  app.closeAllModals();
+  // 2) AI confirm-gated multi-todo extraction on Today view
+  rt.prefs.todos = [];
+  rt.noticePanelOpen = true;
+  rt.noticeRawText = '明晚10点前交高电压实验报告，周六18点前完成电力系统第5章习题';
+  app.enterSpace('today');
+  await new Promise(r => setTimeout(r, 140));
+  document.querySelector('[data-act="ai-parse-notice-batch"]').click();
+  await new Promise(r => setTimeout(r, 180));
+  const beforeConfirmLen = rt.prefs.todos.length;
+  const confirmBoxShown = !!document.querySelector('[data-ai-notice-batch="1"]');
+  return JSON.stringify({ chunkAttempt, chunkImported, beforeConfirmLen, confirmBoxShown });
+})()
+'@ | ConvertFrom-Json
+  Snap 'v32_pc1240_ai_notice_confirm.png'
+  $c72b = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  document.querySelector('[data-act="confirm-ai-notice-batch"]').click();
+  await new Promise(r => setTimeout(r, 140));
+  const afterConfirmLen = rt.prefs.todos.length;
+  // 3) On-demand AI Today brief
+  document.querySelector('[data-act="today-toggle-ai-brief"]').click();
+  await new Promise(r => setTimeout(r, 140));
+  const briefTxt = (document.querySelector('#today-insight-block .ai-brief-body') || {}).innerText || '';
+  return JSON.stringify({ afterConfirmLen, briefOk: briefTxt.includes('实验报告') });
+})()
+'@ | ConvertFrom-Json
+  Check '72. v3.2 shared AI base (chunk retry auto-build, confirm-gated multi-todo & on-demand Today brief)' ($c72.chunkAttempt -ge 2 -and $c72.chunkImported -and $c72.beforeConfirmLen -eq 0 -and $c72.confirmBoxShown -and $c72b.afterConfirmLen -eq 2 -and $c72b.briefOk) (($c72 | ConvertTo-Json -Compress) + ' ' + ($c72b | ConvertTo-Json -Compress))
+
+  # 73. v3.2 Network failure graceful degradation & cleanup (restore clean unconfigured state)
+  $c73 = Eval-Js @'
+(async function(){
+  const app = window.__QUIZ_APP__;
+  const rt = app.getState();
+  app.setAiMockTransport({
+    streamChat(_req, cb) {
+      setTimeout(() => cb.onError(new Error('模拟断网或超时')), 15);
+      return { cancel() {} };
+    }
+  });
+  await app.activateCourse('hvi-2026', false);
+  rt.tab = 'exam';
+  rt.prefs.viewMode = 'focus';
+  app.enterSpace('study');
+  const q0 = rt.lastRenderedIds[0];
+  rt.aiTutorByQid[q0] = undefined;
+  rt.focusIdx.exam = 0;
+  rt.progress.records[q0] = Object.assign(window.UQ.merge.normRec(null), { status: 'wrong', choice: ['B'], answeredRound: (app.getTabRoundInfo('exam') || {}).round || 1, inWrongBook: true });
+  app.renderAll();
+  await new Promise(r => setTimeout(r, 100));
+  document.querySelector('[data-act="open-ai-tutor"]').click();
+  await new Promise(r => setTimeout(r, 120));
+  const errShown = ((document.querySelector('.ai-err-line') || {}).innerText || '').includes('模拟断网或超时');
+  const copyStillUsable = !!document.querySelector('.ask-split.is-ai-on .ask-split-main');
+  // Cleanup mock & restore unconfigured default state
+  app.setAiMockTransport(null);
+  await app.setCourseVariants({});
+  await app.clearAiKey();
+  rt.prefs.todos = [];
+  return JSON.stringify({ errShown, copyStillUsable, errCnt: (window.__errs || []).length });
+})()
+'@ | ConvertFrom-Json
+  Check '73. v3.2 AI network/timeout graceful degradation & zero runtime errors' ($c73.errShown -and $c73.copyStillUsable -and $c73.errCnt -eq 0) ($c73 | ConvertTo-Json -Compress)
+
   Write-Host ("`n=== SUMMARY: failed={0} ===" -f $failed)
   if ($failed -gt 0) { exit 1 }
 } finally {

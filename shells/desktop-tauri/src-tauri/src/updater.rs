@@ -103,13 +103,13 @@ fn system_proxy_url() -> Option<String> {
 }
 
 /// 优先使用环境变量代理，其次读取当前用户 Windows 系统代理（Clash / 加速器等）。
-fn detect_proxy_url() -> Option<String> {
+pub(crate) fn detect_proxy_url() -> Option<String> {
     env_proxy_url().or_else(system_proxy_url)
 }
 
 /// reqwest 的 Display 只给出 "error sending request for url (...)"，
 /// 展开 source 链后可以看到 DNS / 连接 / TLS 等具体原因，方便定位与提示。
-fn describe_reqwest_error(err: &reqwest::Error) -> String {
+pub(crate) fn describe_reqwest_error(err: &reqwest::Error) -> String {
     use std::error::Error as _;
     let mut parts: Vec<String> = Vec::new();
     let mut cur: Option<&(dyn std::error::Error + 'static)> =

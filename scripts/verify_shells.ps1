@@ -123,7 +123,7 @@ try {
   });
 })()
 '@ | ConvertFrom-Json
-  Check 'S1. Offline HTML boots cleanly into today (HRBUST 3 courses/622 Qs + Generic 0 courses)' ($s1a.errs.Count -eq 0 -and $s1a.ver -eq '3.0.0' -and $s1a.space -eq 'today' -and $s1a.courses -eq 3 -and $s1a.sum -eq 622 -and $s1a.hasTodayObj -and $s1a.sw -le $s1a.iw -and $s1b.errs.Count -eq 0 -and $s1b.ver -eq '3.0.0' -and $s1b.space -eq 'today' -and $s1b.defaultCampusMode -eq 'generic' -and $s1b.embeddedCount -eq 0) (($s1a | ConvertTo-Json -Compress) + ' ' + ($s1b | ConvertTo-Json -Compress))
+  Check 'S1. Offline HTML boots cleanly into today (HRBUST 3 courses/622 Qs + Generic 0 courses)' ($s1a.errs.Count -eq 0 -and $s1a.ver -eq '3.2.0' -and $s1a.space -eq 'today' -and $s1a.courses -eq 3 -and $s1a.sum -eq 622 -and $s1a.hasTodayObj -and $s1a.sw -le $s1a.iw -and $s1b.errs.Count -eq 0 -and $s1b.ver -eq '3.2.0' -and $s1b.space -eq 'today' -and $s1b.defaultCampusMode -eq 'generic' -and $s1b.embeddedCount -eq 0) (($s1a | ConvertTo-Json -Compress) + ' ' + ($s1b | ConvertTo-Json -Compress))
 
   # S2: Version consistency across build.ps1, tauri.conf.json, Cargo.toml, build.gradle.kts, updater.js
   $buildTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'scripts\build.ps1'), $utf8NoBom)
@@ -131,13 +131,13 @@ try {
   $cargoTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\Cargo.toml'), $utf8NoBom)
   $gAppTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\build.gradle.kts'), $utf8NoBom)
   $updJsTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'src\core\updater.js'), $utf8NoBom)
-  $verOk = ($buildTxt -match "window\.__APP_VERSION__ = '3\.0\.0';") `
-    -and ($tauriConf.version -eq '3.0.0') `
-    -and ($cargoTxt -match 'version\s*=\s*"3\.0\.0"') `
-    -and ($gAppTxt -match 'versionName\s*=\s*"3\.0\.0"') `
-    -and ($gAppTxt -match 'versionCode\s*=\s*12') `
-    -and ($updJsTxt -match "'3\.0\.0'")
-  Check 'S2. Version 3.0.0 & Android versionCode 12 consistent across all targets' $verOk ("tauri=$($tauriConf.version), gradleMatch=$($gAppTxt -match 'versionCode\s*=\s*12')")
+  $verOk = ($buildTxt -match "window\.__APP_VERSION__ = '3\.2\.0';") `
+    -and ($tauriConf.version -eq '3.2.0') `
+    -and ($cargoTxt -match 'version\s*=\s*"3\.2\.0"') `
+    -and ($gAppTxt -match 'versionName\s*=\s*"3\.2\.0"') `
+    -and ($gAppTxt -match 'versionCode\s*=\s*14') `
+    -and ($updJsTxt -match "'3\.2\.0'")
+  Check 'S2. Version 3.2.0 & Android versionCode 14 consistent across all targets' $verOk ("tauri=$($tauriConf.version), gradleMatch=$($gAppTxt -match 'versionCode\s*=\s*14')")
 
   # S3: Apple / iPhone PWA cleanly removed & update mirror workflow present
   $noPwaDir = -not (Test-Path -LiteralPath (Join-Path $projRoot 'dist\pwa'))
@@ -159,9 +159,10 @@ try {
   window.__MOCK_CDN_BLOCKED__ = false;
   const GH_MANIFEST_URL = 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json';
   const MIRROR_MANIFEST_URL = 'https://ll5262769-cmd.github.io/serenty-quiz/update-manifest.json';
-  const GH_PORTABLE_URL = 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.1.0/Serenty-Windows-Portable.exe';
-  const MIRROR_PORTABLE_URL = 'https://ll5262769-cmd.github.io/serenty-quiz/updates/v3.1.0/Serenty-Windows-Portable.exe';
-  const CDN_BASE = 'https://gcore.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.1.0/';
+  const GH_PORTABLE_URL = 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.2.0/Serenty-Windows-Portable.exe';
+  const MIRROR_PORTABLE_URL = 'https://ll5262769-cmd.github.io/serenty-quiz/updates/v3.2.0/Serenty-Windows-Portable.exe';
+  const CDN_BASE = 'https://gcore.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.2.0/';
+  const aiVault = { val: null };
   window.__TAURI__ = {
     core: {
       invoke: async function(cmd, args) {
@@ -176,12 +177,23 @@ try {
         if (cmd === 'reset_data_dir') { window.__MOCK_DIR__ = { dataDir: 'C:\\Users\\Demo\\AppData\\Roaming\\com.serenty.quiz', isCustomDir: false }; return window.__MOCK_DIR__; }
         if (cmd === 'pick_json_file') return { name: 'demo.json', text: JSON.stringify({ schemaVersion: 1, courseMeta: { courseId: 'tauri-demo', title: 'Tauri 测试课', version: '1.0', topics: [{ id: 't1', name: '专题一' }] }, assets: {}, questions: [{ id: 'T1', kind: 'judge', topicId: 't1', stem: '测试判断题', answer: true, expBrief: '测试' }], cheatSheets: [] }) };
         if (cmd === 'save_text_file') return true;
-        if (cmd === 'update_get_info') return { platform: 'windows-tauri', currentVersion: '3.0.0', installMode: 'portable', canWriteSelfDir: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: GH_MANIFEST_URL };
+        if (cmd === 'ai_vault_get') return aiVault.val;
+        if (cmd === 'ai_vault_set') { aiVault.val = args.payload; return null; }
+        if (cmd === 'ai_vault_clear') { aiVault.val = null; return null; }
+        if (cmd === 'ai_http_request') return { ok: true, status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), elapsedMs: 18, error: null };
+        if (cmd === 'ai_stream_start') {
+          const rid = args && args.req && args.req.reqId;
+          setTimeout(() => window.__SERENTY_AI_STREAM__ && window.__SERENTY_AI_STREAM__({ reqId: rid, type: 'sse', data: JSON.stringify({ choices: [{ delta: { content: '你好' } }] }), status: 200, message: '' }), 5);
+          setTimeout(() => window.__SERENTY_AI_STREAM__ && window.__SERENTY_AI_STREAM__({ reqId: rid, type: 'done', data: '', status: 200, message: '' }), 15);
+          return true;
+        }
+        if (cmd === 'ai_stream_cancel') return true;
+        if (cmd === 'update_get_info') return { platform: 'windows-tauri', currentVersion: '3.1.0', installMode: 'portable', canWriteSelfDir: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: GH_MANIFEST_URL };
         if (cmd === 'update_check') {
           const u = (args && args.manifestUrl) || '';
           const isMirror = u.indexOf('github.io') >= 0;
           if (!isMirror && !window.__MOCK_GH_UP__) throw new Error('error sending request for url (' + u + ')');
-          return JSON.stringify({ schemaVersion: 1, tag: 'v3.1.0', version: '3.1.0', notes: '模拟更新测试', releaseUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/tag/v3.1.0', mirrors: [{ name: 'jsdelivr-gcore', provider: 'jsdelivr', baseUrl: CDN_BASE }], windows: { portable: { fileName: 'Serenty-Windows-Portable.exe', url: isMirror ? MIRROR_PORTABLE_URL : GH_PORTABLE_URL, sha256: 'A'.repeat(64), size: 12582912 } } });
+          return JSON.stringify({ schemaVersion: 1, tag: 'v3.2.0', version: '3.2.0', notes: '模拟更新测试', releaseUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/tag/v3.2.0', mirrors: [{ name: 'jsdelivr-gcore', provider: 'jsdelivr', baseUrl: CDN_BASE }], windows: { portable: { fileName: 'Serenty-Windows-Portable.exe', url: isMirror ? MIRROR_PORTABLE_URL : GH_PORTABLE_URL, sha256: 'A'.repeat(64), size: 12582912 } } });
         }
         if (cmd === 'update_download_and_install') {
           const u = (args && args.req && args.req.url) || '';
@@ -228,7 +240,7 @@ try {
   const updChk = await window.__QUIZ_APP__.checkUpdates({ silent: false });
   const checkUrls = window.__TAURI_REQS__.filter(r => r.cmd === 'update_check').map(r => r.args && r.args.manifestUrl);
   const mirrorManifest = 'https://ll5262769-cmd.github.io/serenty-quiz/update-manifest.json';
-  const mirrorChkOk = !!(updChk && updChk.status === 'available' && updChk.remoteVersion === '3.1.0' && updChk.usedMirror === true && updChk.manifestSource === mirrorManifest);
+  const mirrorChkOk = !!(updChk && updChk.status === 'available' && updChk.remoteVersion === '3.2.0' && updChk.usedMirror === true && updChk.manifestSource === mirrorManifest);
   const checkTriedBoth = checkUrls.length === 2 && checkUrls[0].indexOf('github.com') >= 0 && checkUrls[1] === mirrorManifest;
   const updStart = await window.__QUIZ_APP__.startAppUpdate();
   const hasAutoBak = window.__DUMP_KV_KEYS__().includes('meta/auto_pre_update_backup');
@@ -243,10 +255,22 @@ try {
   const dlUrls = window.__TAURI_REQS__.filter(r => r.cmd === 'update_download_and_install').map(r => r.args && r.args.req && r.args.req.url);
   const dlRetryOk = !!(updStart2 && updStart2.status === 'restarting' && dlUrls.length === 4 && dlUrls[1].indexOf('gcore.jsdelivr.net') >= 0 && dlUrls[1].endsWith('Serenty-Windows-Portable.exe.bin') && dlUrls[2].indexOf('github.com') >= 0 && dlUrls[3].indexOf('github.io') >= 0);
   const updOk = mirrorChkOk && checkTriedBoth && cdnFirstOk && primaryChkOk && dlRetryOk;
-  return JSON.stringify({ hasDirSection, noBuiltinRedundancy, dirSwitched, saveCalled, themeCalled, darkFavOk, updOk, mirrorChkOk, checkTriedBoth, cdnFirstOk, primaryChkOk, dlRetryOk });
+  // v3.2 native AI proxy & vault check
+  const aiCapOk = !!(window.__QUIZ_BRIDGE__.capabilities && window.__QUIZ_BRIDGE__.capabilities.canAiProxy);
+  await window.__QUIZ_BRIDGE__.aiVaultSet({ provider: 'deepseek', apiKey: 'sk-test-tauri-1234', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' });
+  const av = await window.__QUIZ_BRIDGE__.aiVaultGet();
+  const aiVaultOk = !!(av && av.apiKey === 'sk-test-tauri-1234');
+  const aiHttpRes = await window.__QUIZ_BRIDGE__.aiHttpRequest({ url: 'https://api.deepseek.com/v1/chat/completions', method: 'POST', body: '{}' });
+  let streamGot = '';
+  const sh = window.UQ.aiClient.streamChat([{ role: 'user', content: 'hi' }], { config: { enabled: true, provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: 'sk-test-tauri-1234' }, onDelta: (_p, full) => { streamGot = full; } });
+  const sr = await sh.promise;
+  await window.__QUIZ_BRIDGE__.aiVaultClear();
+  const avCleared = await window.__QUIZ_BRIDGE__.aiVaultGet();
+  const aiOk = aiCapOk && aiVaultOk && !!(aiHttpRes && aiHttpRes.ok) && !!(sr && sr.ok && streamGot === '你好') && !avCleared;
+  return JSON.stringify({ hasDirSection, noBuiltinRedundancy, dirSwitched, saveCalled, themeCalled, darkFavOk, updOk, mirrorChkOk, checkTriedBoth, cdnFirstOk, primaryChkOk, dlRetryOk, aiOk, aiCapOk, aiVaultOk, streamGot });
 })()
 '@ | ConvertFrom-Json
-  Check 'S4. Tauri 2 bridge (backend, no builtin dup, dir, save, dual icon theme, native updater: mirror fallback + jsDelivr CDN + asset retry)' ($s4.hasDirSection -and $s4.noBuiltinRedundancy -and $s4.dirSwitched -and $s4.saveCalled -and $s4.themeCalled -and $s4.darkFavOk -and $s4.updOk) ($s4 | ConvertTo-Json -Compress)
+  Check 'S4. Tauri 2 bridge (backend, no builtin dup, dir, save, dual icon theme, native updater + native AI proxy/SSE/vault)' ($s4.hasDirSection -and $s4.noBuiltinRedundancy -and $s4.dirSwitched -and $s4.saveCalled -and $s4.themeCalled -and $s4.darkFavOk -and $s4.updOk -and $s4.aiOk) ($s4 | ConvertTo-Json -Compress)
 
   # S5: Simulated Android WebView bridge + back key + theme sync + updater
   $androidProc = Start-Process -FilePath $chrome -ArgumentList @(
@@ -309,7 +333,19 @@ try {
     campusVaultGet: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ username: '2026000001', remember: true })), 10),
     campusVaultSet: (reqId, payload) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10),
     campusVaultClear: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10),
-    updateGetInfo: () => JSON.stringify({ platform: 'android-webview', currentVersion: '3.0.0', versionCode: 12, certSha256: '11'.repeat(32), canInstallPackages: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' }),
+    aiVaultGet: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, window.__AND_AI_VAULT__ || null), 10),
+    aiVaultSet: (reqId, payload) => { window.__AND_AI_VAULT__ = String(payload || ''); setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10); },
+    aiVaultClear: (reqId) => { window.__AND_AI_VAULT__ = null; setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 10); },
+    aiHttpRequest: (reqId) => setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ ok: true, status: 200, contentType: 'application/json', body: JSON.stringify({ choices: [{ message: { content: 'OK' } }] }), elapsedMs: 15, error: null })), 10),
+    aiStreamStart: (reqId, reqJson) => {
+      let rid = reqId;
+      try { rid = JSON.parse(reqJson || '{}').reqId || reqId; } catch (e) {}
+      setTimeout(() => window.__SERENTY_AI_STREAM__ && window.__SERENTY_AI_STREAM__({ reqId: rid, type: 'sse', data: JSON.stringify({ choices: [{ delta: { content: '安卓流' } }] }), status: 200, message: '' }), 5);
+      setTimeout(() => window.__SERENTY_AI_STREAM__ && window.__SERENTY_AI_STREAM__({ reqId: rid, type: 'done', data: '', status: 200, message: '' }), 15);
+      setTimeout(() => window.__ANDROID_BRIDGE_CB__(reqId, true, true), 18);
+    },
+    aiStreamCancel: () => {},
+    updateGetInfo: () => JSON.stringify({ platform: 'android-webview', currentVersion: '3.1.0', versionCode: 13, certSha256: '11'.repeat(32), canInstallPackages: true, repo: 'll5262769-cmd/serenty-quiz', manifestUrl: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/latest/download/update-manifest.json' }),
     updateCheck: (reqId, u) => setTimeout(() => {
       const url = String(u || '');
       window.__AND_UPDATE_CHECK_URLS__.push(url);
@@ -318,7 +354,7 @@ try {
         return;
       }
       const isMirror = url.indexOf('github.io') >= 0;
-      window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ schemaVersion: 1, tag: 'v3.1.0', version: '3.1.0', notes: 'Android update', mirrors: [{ name: 'jsdelivr-gcore', provider: 'jsdelivr', baseUrl: 'https://gcore.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.1.0/' }], android: { fileName: 'Serenty-Android.apk', url: isMirror ? 'https://ll5262769-cmd.github.io/serenty-quiz/updates/v3.1.0/Serenty-Android.apk' : 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.1.0/Serenty-Android.apk', sha256: 'B'.repeat(64), size: 3145728, versionCode: 13, certSha256: '22'.repeat(32) } }));
+      window.__ANDROID_BRIDGE_CB__(reqId, true, JSON.stringify({ schemaVersion: 1, tag: 'v3.2.0', version: '3.2.0', notes: 'Android update', mirrors: [{ name: 'jsdelivr-gcore', provider: 'jsdelivr', baseUrl: 'https://gcore.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.2.0/' }], android: { fileName: 'Serenty-Android.apk', url: isMirror ? 'https://ll5262769-cmd.github.io/serenty-quiz/updates/v3.2.0/Serenty-Android.apk' : 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.2.0/Serenty-Android.apk', sha256: 'B'.repeat(64), size: 3145728, versionCode: 14, certSha256: '22'.repeat(32) } }));
     }, 10),
     updateDownloadAndInstall: (reqId, reqJson) => setTimeout(() => {
       let url = '';
@@ -376,12 +412,22 @@ try {
   window.__AND_CDN_BLOCKED__ = false;
   const andDlUrls = window.__AND_DL_URLS__.slice();
   const andRetryOk = !!(updStart && updStart.status === 'installing' && andDlUrls.length === 3 && andDlUrls[0].indexOf('gcore.jsdelivr.net') >= 0 && andDlUrls[0].endsWith('Serenty-Android.apk') && andDlUrls[1].indexOf('github.com') >= 0 && andDlUrls[2].indexOf('github.io') >= 0);
-  const updDl = await window.__QUIZ_BRIDGE__.updateDownloadAndInstall({ url: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.1.0/Serenty-Android.apk', sha256: 'B'.repeat(64) });
-  return JSON.stringify({ backClosedSplash, isAndroidBackend, backClosedModal, backWhenIdle, themeSynced, saved, campusCap, cHttpOk: !!(cHttp && cHttp.ok), cVaultOk: !!(cVault && cVault.username === '2026000001'), sigWarnOk, andCheckFallbackOk, andPrimaryOk, andRetryOk, updDlOk: !!(updDl && updDl.status === 'installing') });
+  const updDl = await window.__QUIZ_BRIDGE__.updateDownloadAndInstall({ url: 'https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.2.0/Serenty-Android.apk', sha256: 'B'.repeat(64) });
+  // v3.2 Android AI proxy + strict HTTPS rejection of loopback HTTP
+  const aiCap = !!(window.__QUIZ_BRIDGE__.capabilities && window.__QUIZ_BRIDGE__.capabilities.canAiProxy);
+  await window.__QUIZ_BRIDGE__.aiVaultSet({ provider: 'deepseek', apiKey: 'sk-and-9999', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' });
+  const avAnd = await window.__QUIZ_BRIDGE__.aiVaultGet();
+  const blockHttp = !window.UQ.aiClient.validateEndpoint('http://127.0.0.1:11434/v1').ok;
+  let andStream = '';
+  const shAnd = window.UQ.aiClient.streamChat([{ role: 'user', content: 'hi' }], { config: { enabled: true, provider: 'deepseek', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: 'sk-and-9999' }, onDelta: (_p, full) => { andStream = full; } });
+  const srAnd = await shAnd.promise;
+  await window.__QUIZ_BRIDGE__.aiVaultClear();
+  const aiAndOk = aiCap && !!(avAnd && avAnd.apiKey === 'sk-and-9999') && blockHttp && !!(srAnd && srAnd.ok && andStream === '安卓流');
+  return JSON.stringify({ backClosedSplash, isAndroidBackend, backClosedModal, backWhenIdle, themeSynced, saved, campusCap, cHttpOk: !!(cHttp && cHttp.ok), cVaultOk: !!(cVault && cVault.username === '2026000001'), sigWarnOk, andCheckFallbackOk, andPrimaryOk, andRetryOk, updDlOk: !!(updDl && updDl.status === 'installing'), aiAndOk, blockHttp, andStream });
 })()
 '@; returnByValue = $true; awaitPromise = $true }
     $s5 = $s5Raw.result.value | ConvertFrom-Json
-    Check 'S5. Android WebView bridge (backend, handleBack, theme, SAF, campus proxy, updater: mirror fallback + jsDelivr CDN + retry + sig)' ($s5.backClosedSplash -and $s5.isAndroidBackend -and $s5.backClosedModal -and (-not $s5.backWhenIdle) -and $s5.themeSynced -and $s5.saved -and $s5.campusCap -and $s5.cHttpOk -and $s5.cVaultOk -and $s5.sigWarnOk -and $s5.andCheckFallbackOk -and $s5.andPrimaryOk -and $s5.andRetryOk -and $s5.updDlOk) ($s5 | ConvertTo-Json -Compress)
+    Check 'S5. Android WebView bridge (backend, handleBack, theme, SAF, campus proxy, updater + AI proxy/HTTPS-only/SSE/vault)' ($s5.backClosedSplash -and $s5.isAndroidBackend -and $s5.backClosedModal -and (-not $s5.backWhenIdle) -and $s5.themeSynced -and $s5.saved -and $s5.campusCap -and $s5.cHttpOk -and $s5.cVaultOk -and $s5.sigWarnOk -and $s5.andCheckFallbackOk -and $s5.andPrimaryOk -and $s5.andRetryOk -and $s5.updDlOk -and $s5.aiAndOk) ($s5 | ConvertTo-Json -Compress)
   } finally {
     try { $aws.Dispose() } catch {}
     Stop-Process -Id $androidProc.Id -Force -ErrorAction SilentlyContinue
@@ -395,6 +441,7 @@ try {
     'shells\desktop-tauri\src-tauri\build.rs',
     'shells\desktop-tauri\src-tauri\src\main.rs',
     'shells\desktop-tauri\src-tauri\src\lib.rs',
+    'shells\desktop-tauri\src-tauri\src\ai.rs',
     'shells\desktop-tauri\src-tauri\src\campus.rs',
     'shells\desktop-tauri\src-tauri\src\updater.rs',
     'shells\desktop-tauri\src-tauri\tauri.conf.json',
@@ -413,12 +460,16 @@ try {
     'shells\android-webview\app\src\main\res\mipmap-night-xxxhdpi\ic_launcher.png',
     'shells\android-webview\app\src\main\java\com\serenty\app\MainActivity.kt',
     'shells\android-webview\app\src\main\java\com\serenty\app\QuizBridge.kt',
+    'shells\android-webview\app\src\main\java\com\serenty\app\AiProxy.kt',
     'shells\android-webview\app\src\main\java\com\serenty\app\CampusProxy.kt',
     'shells\android-webview\app\src\main\java\com\serenty\app\UpdateManager.kt',
     'shells\android-webview\app\src\main\assets\www\index.html',
     'src\core\updater.js',
     'src\core\campus.js',
     'src\core\today.js',
+    'src\core\grades.js',
+    'src\core\course-builder.js',
+    'src\core\ai-client.js',
     'src\core\hrbust-model.js',
     'src\core\typing-trail.js',
     '.github\workflows\build-three-platforms.yml',
@@ -443,9 +494,14 @@ try {
     -and ($ciTxt -match 'ASSET_TAG="assets-\$\{TAG\}"') -and ($ciTxt -match 'basename "\$f"\)\.bin') `
     -and ($ciTxt -notmatch 'build-iphone-pwa') -and ($ciTxt -match 'deploy-update-mirror\.yml') `
     -and ($deployYmlTxt -match 'update-manifest\.json') -and ($deployYmlTxt -match 'updates/\$TAG') -and ($deployYmlTxt -match "'mirror'")
+  $aiRsTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\src\ai.rs'), $utf8NoBom)
+  $aiKtTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\AiProxy.kt'), $utf8NoBom)
   $securityOk = ($manXml -match 'REQUEST_INSTALL_PACKAGES') -and ($manXml -match 'FileProvider') `
     -and ($nscXml -match 'base-config cleartextTrafficPermitted="false"') `
-    -and ($libRs -match 'campus::campus_http') -and ($quizKt -match 'fun campusHttp') -and ($mainKt -match 'serenty_prefs')
+    -and ($libRs -match 'campus::campus_http') -and ($libRs -match 'ai::ai_stream_start') `
+    -and ($quizKt -match 'fun campusHttp') -and ($quizKt -match 'fun aiStreamStart') `
+    -and ($aiRsTxt -match 'is_loopback_host') -and ($aiKtTxt -match 'equals\("https"') `
+    -and ($mainKt -match 'serenty_prefs')
 
   $srcZip = [System.IO.Compression.ZipFile]::OpenRead((Join-Path $projRoot 'dist\Serenty_源码与云端打包工程.zip'))
   $srcEntries = @($srcZip.Entries | ForEach-Object { $_.FullName })
@@ -453,6 +509,9 @@ try {
   $srcZipOk = ($srcEntries -contains '.github/workflows/build-three-platforms.yml') `
     -and ($srcEntries -contains '.github/workflows/deploy-update-mirror.yml') `
     -and ($srcEntries -contains 'src/core/today.js') `
+    -and ($srcEntries -contains 'src/core/ai-client.js') `
+    -and ($srcEntries -contains 'shells/desktop-tauri/src-tauri/src/ai.rs') `
+    -and ($srcEntries -contains 'shells/android-webview/app/src/main/java/com/serenty/app/AiProxy.kt') `
     -and ($srcEntries -contains 'src/core/updater.js') `
     -and (-not ($srcEntries | Where-Object { $_ -match '\\' })) `
     -and (-not ($srcEntries | Where-Object { $_ -match '\.(zip|jks|keystore)$' }))
@@ -462,8 +521,10 @@ try {
     $mainHtmlPath,
     $genHtmlPath,
     (Join-Path $projRoot 'shells\desktop-tauri\src-tauri\src\lib.rs'),
+    (Join-Path $projRoot 'shells\desktop-tauri\src-tauri\src\ai.rs'),
     (Join-Path $projRoot 'shells\desktop-tauri\src-tauri\src\campus.rs'),
     (Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\MainActivity.kt'),
+    (Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\AiProxy.kt'),
     (Join-Path $projRoot 'shells\android-webview\app\src\main\java\com\serenty\app\CampusProxy.kt')
   )) {
     $txt = [IO.File]::ReadAllText($sp, $utf8NoBom)
@@ -474,6 +535,7 @@ try {
   foreach ($lp in @(
     (Join-Path $projRoot 'src\ui\app.js'),
     (Join-Path $projRoot 'src\core\today.js'),
+    (Join-Path $projRoot 'src\core\ai-client.js'),
     (Join-Path $projRoot 'src\core\particles.js'),
     (Join-Path $projRoot 'scripts\build.ps1'),
     (Join-Path $projRoot 'scripts\generate_icons.ps1')

@@ -490,10 +490,13 @@
     return out;
   }
 
-  function computeOverallStats(idx, progress) {
+  function computeOverallStats(idx, progress, exemptTopicSet) {
     const recs = (progress && progress.records) || {};
-    let done = 0, objDone = 0, objOk = 0, mastered = 0, wrongBook = 0, starred = 0;
+    const exempt = (exemptTopicSet instanceof Set && exemptTopicSet.size > 0) ? exemptTopicSet : null;
+    let total = 0, done = 0, objDone = 0, objOk = 0, mastered = 0, wrongBook = 0, starred = 0, exemptCount = 0;
     idx.qMap.forEach(q => {
+      if (exempt && exempt.has(q.topicId)) { exemptCount++; return; }
+      total++;
       const r = recs[q.id];
       if (!r) return;
       if (r.inWrongBook) wrongBook++;
@@ -506,9 +509,10 @@
       }
     });
     return {
-      total: idx.total,
+      total,
+      exemptCount,
       done,
-      pct: idx.total > 0 ? Math.min(100, Math.round((done / idx.total) * 100)) : 0,
+      pct: total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0,
       objDone,
       objAcc: objDone > 0 ? Math.round((objOk / objDone) * 100) : null,
       mastered,

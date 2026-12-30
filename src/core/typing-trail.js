@@ -34,7 +34,7 @@
     if (el.tagName !== 'INPUT') return false;
     const type = String(el.getAttribute('type') || 'text').toLowerCase();
     if (UNSUPPORTED_TYPES.has(type)) return false;
-    if (el.id === 'campus-p' || el.id === 'campus-c') return false;
+    if (el.id === 'campus-p' || el.id === 'campus-c' || el.id === 'ai-api-key') return false;
     return true;
   }
 

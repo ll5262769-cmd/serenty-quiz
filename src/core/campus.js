@@ -1919,6 +1919,157 @@
     return { entries, skippedCount };
   }
 
+  // ===== 6. Grades Fetching & Adaptive Table Parsing =====
+  const DEFAULT_GRADES_URLS = [
+    BASE_URL + 'manager/score/studentOwnScore.do',
+    BASE_URL + 'student/score/studentOwnScore.do'
+  ];
+
+  function parseGradesDoc(doc) {
+    if (!doc) return { records: [], formMeta: null, tableCount: 0 };
+    const tables = Array.from(doc.querySelectorAll('table'));
+    const records = [];
+    let bestRows = [];
+    let bestColMap = null;
+
+    tables.forEach(tb => {
+      const trs = Array.from(tb.querySelectorAll('tr'));
+      if (trs.length < 2) return;
+      for (let hi = 0; hi < Math.min(3, trs.length); hi++) {
+        const hCells = Array.from(trs[hi].querySelectorAll('th, td')).map(c => (c.textContent || '').replace(/\s+/g, '').trim());
+        const joined = hCells.join('|');
+        if (!(/课程名|课程名称/.test(joined) && /成绩|总评/.test(joined))) continue;
+        const cm = {};
+        hCells.forEach((txt, ci) => {
+          if (/学年/.test(txt) && cm.year === undefined) cm.year = ci;
+          else if (/学期/.test(txt) && cm.term === undefined) cm.term = ci;
+          else if (/课程号|课程代码/.test(txt) && cm.code === undefined) cm.code = ci;
+          else if (/课程名|课程名称/.test(txt) && cm.name === undefined) cm.name = ci;
+          else if (/学分/.test(txt) && cm.credit === undefined) cm.credit = ci;
+          else if (/^(总评|最终|有效)?成绩$/.test(txt) && cm.score === undefined) cm.score = ci;
+          else if (/成绩/.test(txt) && cm.score === undefined) cm.score = ci;
+          else if (/课程属性|性质|类别/.test(txt) && cm.category === undefined) cm.category = ci;
+          else if (/考试性质|修读方式|考试类型/.test(txt) && cm.examType === undefined) cm.examType = ci;
+        });
+        const dataTrs = trs.slice(hi + 1);
+        if (cm.name !== undefined && cm.score !== undefined && dataTrs.length > bestRows.length) {
+          bestRows = dataTrs;
+          bestColMap = cm;
+        }
+        break;
+      }
+    });
+
+    if (bestColMap && bestRows.length > 0) {
+      bestRows.forEach(tr => {
+        const cells = Array.from(tr.querySelectorAll('td')).map(td => (td.textContent || '').replace(/\s+/g, ' ').trim());
+        if (cells.length < 3) return;
+        const name = cells[bestColMap.name] || '';
+        const rawScore = cells[bestColMap.score] || '';
+        if (!name || name === '课程名' || name === '课程名称') return;
+        const yr = bestColMap.year !== undefined ? (cells[bestColMap.year] || '') : '';
+        const tm = bestColMap.term !== undefined ? (cells[bestColMap.term] || '') : '';
+        const term = (yr && tm && tm.indexOf(yr) === -1) ? `${yr}-${tm}` : (tm || yr);
+        const code = bestColMap.code !== undefined ? (cells[bestColMap.code] || '') : '';
+        const credit = bestColMap.credit !== undefined ? (parseFloat(cells[bestColMap.credit]) || 0) : 0;
+        const category = bestColMap.category !== undefined ? (cells[bestColMap.category] || '') : '';
+        const examType = bestColMap.examType !== undefined ? (cells[bestColMap.examType] || '正常') : '正常';
+        if (global.UQ && global.UQ.grades && typeof global.UQ.grades.normRecord === 'function') {
+          const rec = global.UQ.grades.normRecord({ term, courseCode: code, courseName: name, credit, rawScore, category, examType, source: 'campus' });
+          if (rec) records.push(rec);
+        } else {
+          records.push({ term, courseCode: code, courseName: name, credit, rawScore, category, examType, source: 'campus' });
+        }
+      });
+    }
+
+    let formMeta = null;
+    if (records.length === 0) {
+      const forms = Array.from(doc.querySelectorAll('form'));
+      const gForm = forms.find(f => /year|term|score|para/i.test(f.innerHTML || '')) || forms[0];
+      if (gForm) {
+        const hidden = [];
+        Array.from(gForm.querySelectorAll('input[type="hidden"]')).forEach(inp => {
+          if (inp.name) hidden.push([inp.name, inp.value || '']);
+        });
+        const fields = Array.from(gForm.querySelectorAll('select')).map(s => s.name).filter(Boolean);
+        formMeta = {
+          action: gForm.getAttribute('action') || '',
+          method: String(gForm.getAttribute('method') || 'POST').toUpperCase(),
+          hidden,
+          fields
+        };
+      }
+    }
+    return { records, formMeta, tableCount: tables.length };
+  }
+
+  function buildGradesDiagnosticSummary(res) {
+    return JSON.stringify({
+      ok: !!(res && res.ok),
+      status: res && res.status,
+      tableCount: (res && res.tableCount) || 0,
+      recordCount: (res && res.records && res.records.length) || 0,
+      hasForm: !!(res && res.formMeta),
+      sourcePath: (() => {
+        try { return new URL((res && res.sourceUrl) || '').pathname; } catch (e) { return ''; }
+      })()
+    }, null, 2);
+  }
+
+  async function fetchGrades(menuUrls, opts) {
+    const reqId = (opts && opts.reqId) ? String(opts.reqId) : '';
+    const candidates = [];
+    if (menuUrls && menuUrls.score) candidates.push(withCacheBuster(menuUrls.score));
+    DEFAULT_GRADES_URLS.forEach(u => candidates.push(withCacheBuster(u)));
+
+    let lastErr = null;
+    let lastMeta = null;
+    for (let i = 0; i < candidates.length; i++) {
+      try {
+        const res = await requestHtml({ method: 'GET', url: candidates[i], noCache: true, reqId: reqId || undefined });
+        if (res.loginRequired) return { ok: false, loginRequired: true, records: [] };
+        let parsed = parseGradesDoc(res.doc);
+        lastMeta = { status: res.status, tableCount: parsed.tableCount, sourceUrl: res.finalUrl, formMeta: parsed.formMeta };
+        if (parsed.records.length === 0 && parsed.formMeta) {
+          // Query all terms by posting empty year/term filter
+          const postUrl = absUrl(parsed.formMeta.action || res.finalUrl, res.finalUrl);
+          const params = [];
+          (parsed.formMeta.hidden || []).forEach(([k, v]) => params.push([k, v]));
+          (parsed.formMeta.fields || []).forEach(fn => {
+            if (/year|term/i.test(fn)) params.push([fn, '']);
+          });
+          if (!params.some(([k]) => k === 'para')) params.push(['para', '0']);
+          const pRes = await requestHtml({
+            method: parsed.formMeta.method || 'POST',
+            url: postUrl,
+            body: params.map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(v)}`).join('&'),
+            noCache: true,
+            reqId: reqId || undefined
+          });
+          if (pRes.loginRequired) return { ok: false, loginRequired: true, records: [] };
+          parsed = parseGradesDoc(pRes.doc);
+          lastMeta = { status: pRes.status, tableCount: parsed.tableCount, sourceUrl: pRes.finalUrl, formMeta: parsed.formMeta };
+        }
+        if (parsed.records.length > 0 || i === candidates.length - 1) {
+          return {
+            ok: true,
+            records: parsed.records,
+            tableCount: parsed.tableCount,
+            status: lastMeta.status,
+            formMeta: parsed.formMeta,
+            fetchedAt: Date.now(),
+            elapsedMs: res.elapsedMs,
+            sourceUrl: lastMeta.sourceUrl
+          };
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error('无法拉取教务成绩');
+  }
+
   UQ.campus = {
     BASE_URL,
     PERIOD_SLOTS,
@@ -1955,6 +2106,9 @@
     computePlanRatios,
     buildItemRadioSelection,
     fetchEvaFormPreview,
-    submitSingleEva
+    submitSingleEva,
+    parseGradesDoc,
+    fetchGrades,
+    buildGradesDiagnosticSummary
   };
 })(window);

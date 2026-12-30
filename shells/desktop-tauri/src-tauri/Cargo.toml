@@ -1,6 +1,6 @@
 [package]
 name = "serenty"
-version = "3.0.0"
+version = "3.2.0"
 description = "Serenty campus & offline multi-course workspace"
 authors = ["Serenty"]
 edition = "2021"

@@ -34,6 +34,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var rootContainer: FrameLayout
     private lateinit var webView: WebView
     private lateinit var campusProxy: CampusProxy
+    private lateinit var aiProxy: AiProxy
     private lateinit var updateManager: UpdateManager
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
@@ -160,11 +161,13 @@ class MainActivity : AppCompatActivity() {
         }
 
         campusProxy = CampusProxy(this)
+        aiProxy = AiProxy(this)
         updateManager = UpdateManager(this)
 
         val bridge = QuizBridge(
             context = this,
             campusProxy = campusProxy,
+            aiProxy = aiProxy,
             updateManager = updateManager,
             onPickJson = { reqId ->
                 runOnUiThread {
@@ -214,6 +217,9 @@ class MainActivity : AppCompatActivity() {
             },
             onUpdateProgress = { progressJson ->
                 emitUpdateProgress(progressJson)
+            },
+            onAiStreamEvent = { eventJson ->
+                emitAiStreamEvent(eventJson)
             }
         )
 
@@ -289,6 +295,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun emitAiStreamEvent(eventJson: String) {
+        val quoted = JSONObject.quote(eventJson)
+        val js = "window.__SERENTY_AI_STREAM__ && window.__SERENTY_AI_STREAM__(JSON.parse($quoted));"
+        runOnUiThread {
+            webView.evaluateJavascript(js, null)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (::webView.isInitialized) {
@@ -301,6 +315,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         if (::updateManager.isInitialized) updateManager.shutdown()
+        if (::aiProxy.isInitialized) aiProxy.shutdown()
         if (::campusProxy.isInitialized) campusProxy.shutdown()
         ioExecutor.shutdownNow()
         webView.destroy()

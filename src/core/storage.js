@@ -47,6 +47,7 @@
     semesterStartMonday: '',
     customExams: [],
     examSchedules: {},
+    exemptTopicsByCourse: {},
     dailyTotals: {},
     recentSearches: [],
     printWithExp: true,
@@ -121,6 +122,16 @@
     out.customExams = Array.isArray(out.customExams) ? out.customExams.slice() : [];
     out.examSchedules = (out.examSchedules && typeof out.examSchedules === 'object' && !Array.isArray(out.examSchedules))
       ? Object.assign({}, out.examSchedules) : {};
+    const nextExempt = {};
+    if (out.exemptTopicsByCourse && typeof out.exemptTopicsByCourse === 'object' && !Array.isArray(out.exemptTopicsByCourse)) {
+      Object.keys(out.exemptTopicsByCourse).forEach(cid => {
+        const arr = out.exemptTopicsByCourse[cid];
+        if (!Array.isArray(arr)) return;
+        const clean = Array.from(new Set(arr.filter(x => typeof x === 'string' && x.trim()).map(x => x.trim())));
+        if (clean.length > 0) nextExempt[cid] = clean;
+      });
+    }
+    out.exemptTopicsByCourse = nextExempt;
     out.dailyTotals = (out.dailyTotals && typeof out.dailyTotals === 'object' && !Array.isArray(out.dailyTotals))
       ? Object.assign({}, out.dailyTotals) : {};
     out.recentSearches = Array.isArray(out.recentSearches)
@@ -520,6 +531,117 @@
       }
     }
 
+    async function loadGradesArchive() {
+      if (bridge) {
+        try {
+          const raw = await bridge.kvGet('grades/archive');
+          if (raw) return JSON.parse(raw);
+        } catch (e) {}
+        return null;
+      }
+      if (db) {
+        try {
+          const row = await idbOp(db, 'meta', 'readonly', os => os.get('grades_archive'));
+          if (row && row.value) return row.value;
+        } catch (e) {}
+      }
+      if (lsOk) {
+        try {
+          const raw = global.localStorage.getItem(LS_PREFIX + 'grades_archive');
+          if (raw) return JSON.parse(raw);
+        } catch (e) {}
+      }
+      return null;
+    }
+
+    async function saveGradesArchive(archiveObj) {
+      if (!archiveObj || typeof archiveObj !== 'object') return;
+      if (bridge) {
+        try { await bridge.kvSet('grades/archive', JSON.stringify(archiveObj)); } catch (e) {}
+        return;
+      }
+      if (lsOk) {
+        try { global.localStorage.setItem(LS_PREFIX + 'grades_archive', JSON.stringify(archiveObj)); } catch (e) {}
+      }
+      if (db) {
+        try { await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'grades_archive', value: archiveObj })); } catch (e) {}
+      }
+    }
+
+    async function loadCoursePatches() {
+      if (bridge) {
+        try {
+          const raw = await bridge.kvGet('meta/course_patches');
+          if (raw) return JSON.parse(raw);
+        } catch (e) {}
+        return null;
+      }
+      if (db) {
+        try {
+          const row = await idbOp(db, 'meta', 'readonly', os => os.get('course_patches'));
+          if (row && row.value) return row.value;
+        } catch (e) {}
+      }
+      if (lsOk) {
+        try {
+          const raw = global.localStorage.getItem(LS_PREFIX + 'course_patches');
+          if (raw) return JSON.parse(raw);
+        } catch (e) {}
+      }
+      return null;
+    }
+
+    async function saveCoursePatches(patchesMap) {
+      if (!patchesMap || typeof patchesMap !== 'object') return;
+      if (bridge) {
+        try { await bridge.kvSet('meta/course_patches', JSON.stringify(patchesMap)); } catch (e) {}
+        return;
+      }
+      if (lsOk) {
+        try { global.localStorage.setItem(LS_PREFIX + 'course_patches', JSON.stringify(patchesMap)); } catch (e) {}
+      }
+      if (db) {
+        try { await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'course_patches', value: patchesMap })); } catch (e) {}
+      }
+    }
+
+    async function loadCourseVariants() {
+      if (bridge) {
+        try {
+          const raw = await bridge.kvGet('meta/course_variants');
+          if (raw) return JSON.parse(raw);
+        } catch (e) {}
+        return null;
+      }
+      if (db) {
+        try {
+          const row = await idbOp(db, 'meta', 'readonly', os => os.get('course_variants'));
+          if (row && row.value) return row.value;
+        } catch (e) {}
+      }
+      if (lsOk) {
+        try {
+          const raw = global.localStorage.getItem(LS_PREFIX + 'course_variants');
+          if (raw) return JSON.parse(raw);
+        } catch (e) {}
+      }
+      return null;
+    }
+
+    async function saveCourseVariants(variantsMap) {
+      if (!variantsMap || typeof variantsMap !== 'object') return;
+      if (bridge) {
+        try { await bridge.kvSet('meta/course_variants', JSON.stringify(variantsMap)); } catch (e) {}
+        return;
+      }
+      if (lsOk) {
+        try { global.localStorage.setItem(LS_PREFIX + 'course_variants', JSON.stringify(variantsMap)); } catch (e) {}
+      }
+      if (db) {
+        try { await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'course_variants', value: variantsMap })); } catch (e) {}
+      }
+    }
+
     function getBackendInfo() {
       return {
         backend,
@@ -550,6 +672,12 @@
       saveGlobalPrefs,
       loadCampusState,
       saveCampusState,
+      loadGradesArchive,
+      saveGradesArchive,
+      loadCoursePatches,
+      saveCoursePatches,
+      loadCourseVariants,
+      saveCourseVariants,
       getBackendInfo,
       getBridge,
       DEFAULT_PREFS

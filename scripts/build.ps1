@@ -31,6 +31,9 @@ $jsFiles = @(
   'src\core\campus.js',
   'src\core\engine.js',
   'src\core\today.js',
+  'src\core\grades.js',
+  'src\core\course-builder.js',
+  'src\core\ai-client.js',
   'src\core\particles.js',
   'src\core\hrbust-model.js',
   'src\core\typing-trail.js',
@@ -81,7 +84,7 @@ $css
   <!-- Space 2: Schedule & Live Study Room Space -->
   <section id="schedule-view" class="ws-view schedule-view" aria-label="日程与自习空间"></section>
 
-  <!-- Space 4: Grades Archive (Stage 2 Ready) -->
+  <!-- Space 4: Grades Archive -->
   <section id="grades-view" class="ws-view grades-view" aria-label="成绩档案"></section>
 
   <!-- Space 5: Campus Academic Tools -->
@@ -130,9 +133,15 @@ $css
     </div>
     <div class="modal-body" id="print-preview-body" style="background:#FFFFFF;color:#1F1E1C;"></div>
     <div class="modal-ft" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
-      <button class="chip on-teal" id="btn-toggle-print-exp" data-act="toggle-print-exp" style="height:32px;font-size:12px;">✓ 附带解析</button>
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+        <button class="chip on-teal" id="btn-toggle-print-exp" data-act="toggle-print-exp" style="height:32px;font-size:12px;">✓ 附带解析</button>
+        <div class="tier-seg" id="seg-print-cols" style="display:none;">
+          <button class="on" data-act="set-a4-cols" data-val="2">双栏</button>
+          <button data-act="set-a4-cols" data-val="3">三栏</button>
+        </div>
+      </div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn-soft" style="height:36px;font-size:12.5px;" data-act="export-wrong-md">导出 Markdown</button>
+        <button class="btn-soft" id="btn-export-wrong-md" style="height:36px;font-size:12.5px;" data-act="export-wrong-md">导出 Markdown</button>
         <button class="btn-soft" style="height:36px;font-size:12.5px;" data-act="export-print-html">导出/分享打印单</button>
         <button class="btn-primary" style="height:36px;" data-act="exec-native-print">系统打印</button>
       </div>
@@ -394,10 +403,33 @@ $css
   </div>
 </div>
 
+<!-- Single Question Patch Edit Modal (Patch Overlay, never mutates builtin packs) -->
+<div class="modal-mask" id="edit-question-modal" role="dialog" aria-modal="true" aria-label="编辑题目勘误" style="z-index:166;">
+  <div class="modal-box" style="max-width:600px;">
+    <div class="modal-hd">
+      <div class="modal-title">单题微调 / 勘误补丁</div>
+      <button class="modal-close" data-close="edit-question-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="edit-question-body"></div>
+  </div>
+</div>
+
+<!-- Grades Manual Entry / Paste Table Modal -->
+<div class="modal-mask" id="grade-entry-modal" role="dialog" aria-modal="true" aria-label="录入或粘贴成绩" style="z-index:164;">
+  <div class="modal-box" style="max-width:560px;">
+    <div class="modal-hd">
+      <div class="modal-title" id="grade-entry-title">录入成绩</div>
+      <button class="modal-close" data-close="grade-entry-modal" aria-label="关闭">✕</button>
+    </div>
+    <div class="modal-body" id="grade-entry-body"></div>
+  </div>
+</div>
+
 <!-- Hidden File Inputs -->
 <input type="file" id="file-import-course" accept=".json,application/json" style="display:none;" />
 <input type="file" id="file-import-prog" accept=".json,application/json" style="display:none;" />
 <input type="file" id="file-import-ics" accept=".ics,text/calendar" style="display:none;" />
+<input type="file" id="file-import-doc" accept=".txt,.md,.docx,text/plain,text/markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document" style="display:none;" />
 
 <div class="drag-overlay" id="drag-overlay">松开导入 *.course.json 专业课程包</div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
@@ -407,7 +439,7 @@ $css
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '3.0.0';
+window.__APP_VERSION__ = '3.2.0';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
 window.__EMBEDDED_COURSES__ = $embedJs;
