@@ -198,9 +198,9 @@
     coursePatches: {},
     // Serenty v3.2 · Optional AI Base (BYOK), Socratic Tutor & Course Variants
     courseVariants: {},
-    aiCfg: aiClient ? aiClient.getConfig() : { enabled: true, provider: 'deepseek', baseUrl: '', model: '', apiKey: '' },
-    aiShowKey: false,
-    aiTestState: null,             // { testing, ok, msg, latencyMs }
+    aiCfg: aiClient ? publicAiConfig(aiClient.getConfig()) : { enabled: true, provider: 'deepseek', baseUrl: '', model: '', apiKey: '' },
+
+                 // { testing, ok, msg, latencyMs }
     aiTutorByQid: {},              // { [qid]: { open, step, loading, streamReqId, messages, streamBuf, error, variant, variantPicked, variantSubmitted, variantSavedId } }
     aiChunkJob: null,              // { running, cur, total, cancelFlag, errorIdx }
     aiNoticeDrafts: null,          // Array<{ title, dueDate, dueTime, courseName, checked }>
@@ -333,7 +333,29 @@
   let aboutBrandTear = null;
   let activeThemeVt = null;
   let themeMorphTimer = null;
-  let settingsSpyLockUntil = 0;
+  let settingsScrollFrame = 0;
+  function cancelSettingsScroll() {
+    if (settingsScrollFrame) cancelAnimationFrame(settingsScrollFrame);
+    settingsScrollFrame = 0;
+  }
+  // Follow the actual transition, including an interrupted or throttled frame.
+  function scrollSettingsTo(body, sec) {
+    cancelSettingsScroll();
+    const motion = document.documentElement.dataset.uiMotion;
+    const ms = motion==='off' || matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : motion==='lite' ? 180 : 230;
+    const from = body.scrollTop, start = performance.now();
+    const bar = body.querySelector('.settings-anchor-bar');
+    function step() {
+      settingsScrollFrame = 0;
+      if (!sec.isConnected || compactSettings.matches) return;
+      const top = body.scrollTop + sec.getBoundingClientRect().top - body.getBoundingClientRect().top - (bar?.offsetHeight || 48) - 8;
+      const goal = Math.min(body.scrollHeight - body.clientHeight, Math.max(0, top));
+      const t = ms ? Math.min(1, (performance.now() - start) / ms) : 1;
+      body.scrollTo({top:goal + (from-goal)*Math.pow(1-t,3),behavior:'instant'});
+      if (t<1) settingsScrollFrame = requestAnimationFrame(step);
+    }
+    step();
+  }
 
   const segResizeObserver = (typeof ResizeObserver === 'function')
     ? new ResizeObserver((entries) => {
@@ -346,6 +368,10 @@
 
   function ensureSegThumb(segEl) {
     if (!segEl) return null;
+    for(const b of segEl.querySelectorAll(':scope > button')){
+      const pressed=String(b.matches('.on,.on-good,.on-poor,.on-mid,.on-exc'));
+      if(b.getAttribute('aria-pressed')!==pressed)b.setAttribute('aria-pressed',pressed);
+    }
     let th = segEl.querySelector(':scope > .seg-thumb');
     if (!th) {
       th = document.createElement('span');
@@ -383,6 +409,8 @@
       if (tone) th.setAttribute('data-tone', tone);
     }
     if (!animate) th.style.transition = 'none';
+    th.style.top = `${active.offsetTop}px`;
+    th.style.height = `${active.offsetHeight}px`;
     th.style.width = `${active.offsetWidth}px`;
     th.style.transform = `translate3d(${active.offsetLeft}px, 0, 0)`;
     th.classList.add('is-ready');
@@ -416,7 +444,7 @@
             : (active.classList.contains('on-mid') ? 'mid'
               : (active.classList.contains('on-poor') ? 'poor' : '')));
       }
-      return { segEl, th, ready: true, w: active.offsetWidth, x: active.offsetLeft, tone };
+      return { segEl, th, ready: true, w: active.offsetWidth, x: active.offsetLeft, y: active.offsetTop, h: active.offsetHeight, tone };
     });
     // Phase 2: Batch all DOM writes
     const needRestore = [];
@@ -432,6 +460,8 @@
       }
       if (p.tone) p.th.setAttribute('data-tone', p.tone);
       if (!animate) p.th.style.transition = 'none';
+      p.th.style.top = `${p.y}px`;
+      p.th.style.height = `${p.h}px`;
       p.th.style.width = `${p.w}px`;
       p.th.style.transform = `translate3d(${p.x}px, 0, 0)`;
       p.th.classList.add('is-ready');
@@ -570,16 +600,31 @@
     }
   }
 
+  const systemDark=window.matchMedia('(prefers-color-scheme: dark)');
+  function syncThemeChecks(){
+    document.querySelectorAll('[data-act="follow-system"]').forEach(b=>b.setAttribute('aria-pressed',String(!!rt.prefs.followSystem)));
+    document.querySelectorAll('.toggle-btn[data-act="toggle-theme"]').forEach(b=>b.setAttribute('aria-pressed',String(rt.prefs.theme==='dark')));
+  }
+  systemDark.addEventListener?.('change',()=>{
+    if(!rt.prefs?.followSystem)return;
+    rt.prefs.theme=systemDark.matches?'dark':'light';applyTheme();syncThemeChecks()
+  });
+  let themeEpoch = 0;
   function applyTheme(evt) {
+    const epoch=++themeEpoch;
+    if(rt.prefs.followSystem)rt.prefs.theme=systemDark.matches?'dark':'light';
+    let committed=false;
     const dark = rt.prefs.theme === 'dark';
     try { localStorage.setItem('serenty_theme_boot', dark ? 'dark' : 'light'); } catch (e) {}
     const syncNative = () => {
+      if(epoch!==themeEpoch) return;
       const br = store.getBridge && store.getBridge();
       if (br && typeof br.setTheme === 'function') {
         try { br.setTheme(dark ? 'dark' : 'light'); } catch (e) {}
       }
     };
     const commitVarsAndCanvases = (ambientMode) => {
+      if(epoch!==themeEpoch || committed)return; committed=true;
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
       const mt = document.getElementById('meta-theme');
       if (mt) mt.setAttribute('content', dark ? '#1F1E1D' : '#F5F4EF');
@@ -608,7 +653,7 @@
       const btn = evt.target.closest('button');
       if (btn) {
         btn.classList.remove('theme-icon-morph');
-        void btn.offsetWidth;
+        btn.getAnimations?.().filter(a=>a.animationName==='theme-icon-morph').forEach(a=>a.cancel());
         btn.classList.add('theme-icon-morph');
         clearTimeout(btn.__tmTimer);
         btn.__tmTimer = setTimeout(() => btn.classList.remove('theme-icon-morph'), 420);
@@ -624,65 +669,24 @@
     }
     if (themeMorphTimer) { clearTimeout(themeMorphTimer); themeMorphTimer = null; }
 
-    if (!reduced && evt && canBurn) {
-      const vw = window.innerWidth || 1024;
-      const vh = window.innerHeight || 768;
-      let ox = vw - 48;
-      let oy = 28;
-      const srcBtn = (evt.currentTarget && evt.currentTarget.getBoundingClientRect)
-        ? evt.currentTarget
-        : (evt.target && evt.target.closest ? evt.target.closest('button') : null);
-      if (srcBtn && srcBtn.getBoundingClientRect) {
-        const r = srcBtn.getBoundingClientRect();
-        if (r.width > 0 && r.height > 0) {
-          ox = r.left + r.width * 0.5;
-          oy = r.top + r.height * 0.5;
-        }
-      } else if (typeof evt.clientX === 'number' && typeof evt.clientY === 'number' && (evt.clientX > 0 || evt.clientY > 0)) {
-        ox = evt.clientX;
-        oy = evt.clientY;
-      }
-
-      let pausedAmbient = false;
-      let pausedModel = false;
+    if (!reduced && evt && canBurn && rt.prefs.burnMode!=='off') {
       let resumed = false;
-      const resumeAll = () => {
+      const finishTheme = () => {
         if (resumed) return;
         resumed = true;
-        if (pausedAmbient && UQ.particles && UQ.particles.ambientBackdrop) {
-          UQ.particles.ambientBackdrop.resume();
-        }
-        if (pausedModel && UQ.hrbustModel && typeof UQ.hrbustModel.resume === 'function') {
-          UQ.hrbustModel.resume();
-        }
+        if(!committed)commitVarsAndCanvases('instant');
         if (typeof requestIdleCallback === 'function') requestIdleCallback(syncNative, { timeout: 300 });
         else syncNative();
       };
 
       UQ.particles.playPaperBurnTransition({
-        ox,
-        oy,
         toDark: dark,
-        onBeforeStart: () => {
-          if (UQ.particles && UQ.particles.ambientBackdrop) {
-            const st = UQ.particles.ambientBackdrop.getState();
-            if (st && st.enabled && !st.paused) {
-              UQ.particles.ambientBackdrop.pause();
-              pausedAmbient = true;
-            }
-          }
-          if (UQ.hrbustModel && typeof UQ.hrbustModel.getStats === 'function') {
-            const ms = UQ.hrbustModel.getStats();
-            if (ms && ms.running && !ms.paused && typeof UQ.hrbustModel.pause === 'function') {
-              UQ.hrbustModel.pause();
-              pausedModel = true;
-            }
-          }
-        },
+        duration: rt.prefs.burnDuration,
+        lite: rt.prefs.burnMode==='lite' || (rt.focusOpen && rt.focusVisualMode==='model'),
         onCommit: () => {
           commitVarsAndCanvases('instant');
         },
-        onFinish: resumeAll
+        onFinish: finishTheme
       });
     } else {
       document.documentElement.classList.remove('is-theme-switching', 'is-theme-morph');
@@ -724,7 +728,11 @@
     }).join('')}</span>`;
   }
 
+  function syncUiMotion() {
+    document.documentElement.dataset.uiMotion = rt.prefs.burnMode || 'auto';
+  }
   function applyFontStyle() {
+    syncUiMotion();
     document.documentElement.setAttribute('data-font', rt.prefs.fontStyle === 'sans' ? 'sans' : 'serif');
   }
 
@@ -781,6 +789,13 @@
           });
         }
       }
+    }
+    for(const cid of visibleIds){
+      const entry=rt.courseSearchCache.get(cid);
+      if(entry&&cid!==rt.course?.courseMeta.courseId)cachedStudy.set(cid,{idx:entry.idx,progress:await store.loadProgress(cid)});
+    }
+    if(rt.space==='today'&&getGlobalAcademicSummary().dueConsCount&&!rt.noticePanelOpen&&!document.activeElement?.matches('input,textarea')){
+      renderRail();renderTodayView();
     }
     Array.from(rt.courseSearchCache.keys()).forEach(cid => {
       if (!visibleIds.has(cid)) rt.courseSearchCache.delete(cid);
@@ -1049,7 +1064,16 @@
     if (rt.autoNextTimer) { clearTimeout(rt.autoNextTimer); rt.autoNextTimer = null; }
   }
 
+  window.addEventListener('serenty-write-error',()=>{
+    if(document.getElementById('save-failed'))return;
+    const btn=document.createElement('button');btn.id='save-failed';btn.className='btn-primary';
+    btn.textContent='保存失败 · 点击重试';btn.setAttribute('role','alert');
+    btn.style.cssText='position:fixed;right:12px;bottom:70px;z-index:999999';
+    btn.onclick=async()=>{try{await store.retryWrites();btn.remove();showToast('已重新保存')}catch{showToast('请检查设备空间和目录权限')}};
+    document.body.append(btn);
+  });
   function flushSaveProgNow() {
+    if(rt.restoring)return Promise.resolve();
     if (saveProgTimer) { clearTimeout(saveProgTimer); saveProgTimer = null; }
     if (!rt.progress || !rt.course) return Promise.resolve();
     const hadOp = saveProgPendingOp;
@@ -1112,6 +1136,7 @@
 
   function isAnsweredInCurrentRound(q, rec, tabId) {
     if (!q || !rec) return false;
+    if(rt.consolidationRoundIds?.includes(q.id)&&!rt.consolidationDoneIds.has(q.id))return false;
     const tid = tabId || rt.tab;
     const rInfo = getTabRoundInfo(tid);
     const done = (q.kind === 'flashcard' || q.kind === 'calc' || q.kind === 'cloze')
@@ -1333,7 +1358,7 @@
         <button type="button" class="chip ${ts.variant ? 'on-teal' : ''}" style="height:26px;font-size:11.5px;" data-act="ai-tutor-variant" data-id="${esc(q.id)}" ${ts.loading || ts.variantLoading ? 'disabled' : ''}>③ 出 1 道变式题</button>
       </div>
       <form class="ai-tutor-ask-form" data-ai-ask-for="${esc(q.id)}" novalidate>
-        <input type="text" class="ai-tutor-input" id="ai-ask-input-${esc(q.id)}" placeholder="继续追问（如：为什么不是另一个选项？）" autocomplete="off" ${ts.loading ? 'disabled' : ''} />
+        <input type="text" class="ai-tutor-input" id="ai-ask-input-${esc(q.id)}" placeholder="继续追问（如：为什么不是另一个选项？）" autocomplete="off" />
         <button type="submit" class="btn-soft" style="height:30px;padding:0 10px;font-size:12px;" ${ts.loading ? 'disabled' : ''}>发送</button>
       </form>
     </div>`;
@@ -1356,14 +1381,16 @@
     const nextEl = tmp.firstElementChild;
     if (existing) {
       // Preserve input focus & value across streaming updates
-      const oldInput = existing.querySelector('.ai-tutor-input');
-      const hadFocus = oldInput && document.activeElement === oldInput;
-      const oldVal = oldInput ? oldInput.value : '';
-      existing.replaceWith(nextEl);
-      if (hadFocus) {
-        const newInput = nextEl.querySelector('.ai-tutor-input');
-        if (newInput) { newInput.value = oldVal; newInput.focus(); }
+      const log=existing.querySelector('.ai-tutor-body');
+      const top=log.scrollTop,atEnd=log.scrollHeight-top-log.clientHeight<28;
+      const form=existing.querySelector('form'),newForm=nextEl.querySelector('form');
+      // Keep the actual input node mounted so streaming completion never resets IME composition.
+      for(const part of ['.ai-tutor-body','.ai-tutor-steps','.ai-tutor-hd']){
+        existing.querySelector(part).replaceWith(nextEl.querySelector(part));
       }
+      form.querySelector('button').disabled=newForm.querySelector('button').disabled;
+      const nextLog=existing.querySelector('.ai-tutor-body');
+      nextLog.scrollTop=atEnd?nextLog.scrollHeight:top;
     } else {
       card.appendChild(nextEl);
     }
@@ -1374,6 +1401,8 @@
     const q = rt.idx && rt.idx.qMap.get(qid);
     if (!q) return;
     const ts = getAiTutorState(qid);
+    const version=ts.version=(ts.version||0)+1;
+    const current=()=>rt.aiTutorByQid[qid]===ts&&ts.version===version;
     if (ts.streamReqId) { aiClient.cancelRequest(ts.streamReqId); ts.streamReqId = ''; }
     ts.open = true;
     ts.error = '';
@@ -1395,10 +1424,23 @@
 
     const handle = aiClient.streamChat(msgs, {
       onDelta: (_piece, full) => {
-        ts.streamBuf = full;
-        refreshAiTutorDomInPlace(qid);
+        if(!current()||!ts.loading)return;
+        ts.streamBuf=full;
+        if(!ts.paint)ts.paint=requestAnimationFrame(()=>{
+          ts.paint=0;if(!ts.loading||!current())return;
+          const node=document.querySelector('#main-col .q-card[data-id="'+CSS.escape(qid)+'"] .is-streaming .ai-msg-txt');
+          if(!node){refreshAiTutorDomInPlace(qid);return}
+          const scroller=node.closest('.ai-tutor-body');
+          const follow=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<28;
+          const cursor=node.querySelector('.ai-cursor');
+          node.style.whiteSpace='pre-wrap';
+          if(node.firstChild?.nodeType===3 && node.childNodes.length===2)node.firstChild.data=ts.streamBuf;
+          else {node.textContent=ts.streamBuf;if(cursor)node.append(cursor)}
+          if(follow&&scroller.clientHeight>=630)scroller.scrollTop=scroller.scrollHeight;
+        });
       },
       onDone: (full, cancelled) => {
+        if(!current()||!ts.loading)return;
         ts.loading = false;
         ts.streamReqId = '';
         if (full && full.trim()) {
@@ -1410,6 +1452,7 @@
         refreshAiTutorDomInPlace(qid);
       },
       onError: (err) => {
+        if(!current()||!ts.loading)return;
         ts.loading = false;
         ts.streamReqId = '';
         ts.streamBuf = '';
@@ -1417,7 +1460,7 @@
         refreshAiTutorDomInPlace(qid);
       }
     });
-    ts.streamReqId = handle.reqId;
+    if(current()&&ts.loading)ts.streamReqId = handle.reqId;
     try { await handle.promise; } catch (e) {}
   }
 
@@ -1446,7 +1489,7 @@
       ts.error = (err && err.message) ? err.message : '生成变式题失败，请重试';
     } finally {
       ts.variantLoading = false;
-      refreshAiTutorDomInPlace(qid);
+      if(rt.aiTutorByQid[qid]===ts)refreshAiTutorDomInPlace(qid);
     }
   }
 
@@ -1461,10 +1504,11 @@
       rt.courseVariants[cid].push(vq);
     }
     await store.saveCourseVariants(rt.courseVariants);
+    if(rt.course?.courseMeta.courseId!==cid || rt.aiTutorByQid[qid]!==ts)return;
     ts.variantSavedId = vq.id;
     // Re-hydrate current course pack so variant appears immediately without losing quiz position
     const rawPack = await store.loadCourse(cid);
-    if (rawPack) {
+    if (rawPack && rt.course?.courseMeta.courseId===cid) {
       rt.course = hydratePack(rawPack);
       rt.idx = engine.indexCourse(rt.course);
       ensureOrders();
@@ -1482,7 +1526,7 @@
     if (rt.courseVariants[cid].length === 0) delete rt.courseVariants[cid];
     await store.saveCourseVariants(rt.courseVariants);
     const rawPack = await store.loadCourse(cid);
-    if (rawPack) {
+    if (rawPack && rt.course?.courseMeta.courseId===cid) {
       rt.course = hydratePack(rawPack);
       rt.idx = engine.indexCourse(rt.course);
     }
@@ -1490,17 +1534,32 @@
     showToast('已移除该 AI 变式题');
   }
 
-  async function activateCourse(courseId, isColdStart) {
+  let courseEpoch=0;
+  async function activateCourse(courseId, isColdStart, opts) {
+    const ticket=++courseEpoch;
     await flushSaveProgNow();
     clearAutoNext();
     clearEasterEggTimer();
     const rawPack = await store.loadCourse(courseId);
     if (!rawPack) return false;
     const pack = hydratePack(rawPack);
+    let prog = await store.loadProgress(courseId);
+    if(ticket!==courseEpoch)return false;
+    Object.values(rt.aiTutorByQid).forEach(ts=>{if(ts.streamReqId)aiClient.cancelRequest(ts.streamReqId)});
+    rt.aiTutorByQid=Object.create(null);
+    if(rt.course&&rt.progress)cachedStudy.set(rt.course.courseMeta.courseId,{idx:rt.idx,progress:rt.progress});
+    rt.consolidationRoundIds=null;rt.consolidationDoneIds.clear();
     rt.course = pack;
     rt.idx = engine.indexCourse(pack);
-    rt.validation = validator.validateCoursePack(pack);
-    let prog = await store.loadProgress(courseId);
+    const deferVal = !!(opts && opts.deferValidate);
+    if (deferVal) {
+      rt.validation = { ok: true, errors: [], warnings: [], deferred: true };
+      const runDeferredVal = () => { if (rt.course === pack && rt.validation && rt.validation.deferred) rt.validation = validator.validateCoursePack(pack); };
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(runDeferredVal, { timeout: 1500 });
+      else setTimeout(runDeferredVal, 700);
+    } else {
+      rt.validation = validator.validateCoursePack(pack);
+    }
     if (!prog) prog = merge.createEmptyProgress(courseId);
     if (!prog.tabEggs || typeof prog.tabEggs !== 'object') prog.tabEggs = {};
     if (!prog.dailyActivity || typeof prog.dailyActivity !== 'object') prog.dailyActivity = {};
@@ -1771,7 +1830,7 @@
       <div class="topbar-right">
         <button class="next-class-pill" data-act="enter-space" data-val="schedule" hidden></button>
         ${examChipHtml}
-        <button class="tb-btn tb-mob-wb-btn" data-open="workbench-drawer" title="打开学习面板（统计、诊断、热力图）" aria-label="学习面板">${ic('panelRight', 'ic-sm')}<span>面板</span></button>
+        <button class="tb-btn tb-mob-wb-btn" data-open="workbench-drawer" aria-controls="workbench-drawer" aria-haspopup="dialog" aria-expanded="false" title="打开学习面板（统计、诊断、热力图）" aria-label="学习面板，当前答题卡">${ic('panelRight', 'ic-sm')}<span>面板</span></button>
         <button class="tb-btn tb-campus-btn" data-act="enter-space" data-val="campus" title="切换至${esc(getCampusSpaceTitle())}">${isHrbustMode() ? `<span class="campus-dot ${rt.campusTask ? 'is-busy' : (rt.campus.loggedIn ? 'is-online' : '')}"></span>` : ''}${ic('swap', 'ic-sm')}<span>${isHrbustMode() ? '教务' : '日程'}</span></button>
         <button class="tb-btn" data-open="search-modal" title="全局搜索 (/)">${ic('search', 'ic-sm')}<span>搜索</span></button>
         ${(rt.course && Array.isArray(rt.course.cheatSheets) && rt.course.cheatSheets.length > 0) ? `
@@ -1977,6 +2036,7 @@
           ${ic(isOk ? 'checkCircle' : 'xCircle', 'ic-sm')}
           <span>${isOk ? '回答正确' : '回答有误'}</span>
           <span class="exp-ans-pill">${ansLabelHtml}</span>
+          ${!isMockMode ? `<button class="undo-ans-btn" data-act="ink-card" data-id="${esc(q.id)}">查看教材</button>` : ''}
           ${canUndo ? `<button class="undo-ans-btn" data-act="undo-last-answer" title="撤回刚误触的作答 (Ctrl+Z)">${ic('undo', 'ic-sm')}撤回</button>` : ''}
         </div>
         ${teachAvailable ? `
@@ -1998,6 +2058,53 @@
   }
 
   // ===== Render Card by Question Kind =====
+  async function showCourseLibrary(cid,fileId){
+      clearAutoNext();
+      setNavDrawerOpen(false);closeAllModals();
+      try{
+        await UQ.openLibrary({store,questions:inkQuestions,jump:inkJump,
+          backupLearning:async()=>{await flushSaveProgNow();await store.retryWrites();return UQ.updater.buildFullBackupPayload(store,rt)},
+          restoreLearning:importBackupOrProgressObj,fileId,courses:getVisibleCourses(),cid:cid||rt.course?.courseMeta.courseId,
+          refresh:renderRail,toast:showToast,study:async cid=>{
+            if(rt.course?.courseMeta.courseId!==cid&&!await activateCourse(cid,false))return;
+            enterSpace('study');
+          }});
+      }catch(e){showToast(e.message)}
+  }
+  function inkQuestion(cid,q,progress){
+    return {cid,id:q.id,num:q.num,stem:strip(q.stem||'').trim().slice(0,300),wrong:!!progress?.records?.[q.id]?.inWrongBook};
+  }
+  async function inkQuestions(cid){
+    if(!getVisibleCourses().some(c=>c.courseId===cid))return [];
+    const current=rt.course?.courseMeta.courseId===cid;
+    const pack=current?rt.course:hydratePack(await store.loadCourse(cid));
+    const prog=current?rt.progress:await store.loadProgress(cid);
+    return (pack?.questions||[]).map(q=>inkQuestion(cid,q,prog)).sort((a,b)=>Number(b.wrong)-Number(a.wrong));
+  }
+  async function inkJump(ref){
+    if(rt.mock)return showToast('请先结束模拟考试');
+    const cid=ref.cid;
+    if(!getVisibleCourses().some(c=>c.courseId===cid))return showToast('找不到关联课程');
+    if(rt.course?.courseMeta.courseId!==cid&&!await activateCourse(cid,false))return;
+    const q=rt.idx.qMap.get(ref.id);
+    if(!q||inkQuestion(cid,q).stem!==ref.stem)return showToast('题目已变更，请重新关联');
+    clearAutoNext();
+    const current=getFilteredIds().indexOf(ref.id);
+    if(current<0){
+      rt.tab=rt.idx.kindToTab.get(q.kind)||rt.idx.tabs[0].id;
+      rt.groupFilter=rt.sourceFilter=rt.topicFilter='all';rt.onlyStarred=rt.onlyUnseen=false;
+      if(getExemptTopicSet().has(q.topicId))rt.topicFilter=q.topicId;
+      const full=getFilteredIdsFull().indexOf(q.id);
+      if(full<0)return showToast('题目不在当前范围内');
+      if(rt.sessionLimit===20)rt.sessionBatchOffset=Math.floor(full/20)*20;
+    }
+    const i=getFilteredIds().indexOf(q.id);
+    if(i<0)return showToast('请切换到该题所在批次');
+    rt.focusIdx[rt.tab]=rt.activeListIdx[rt.tab]=i;rt.listPage=Math.floor(i/rt.LIST_PAGE_SIZE);
+    enterSpace('study');
+    requestAnimationFrame(()=>[...document.querySelectorAll('.q-card')].find(el=>el.dataset.id===q.id)?.scrollIntoView({block:'center'}));
+  }
+
   function renderCardHeader(q, rec, idxNum) {
     const g = rt.idx.groupMap.get(q.groupId);
     const t = rt.idx.topicMap.get(q.topicId);
@@ -2020,6 +2127,7 @@
         ${renderFlameBadge(rec, q.id)}
       </div>
       ${!rt.mock ? `<div class="q-quick-acts">
+        <button class="q-ic-btn" data-act="ink-card" data-id="${esc(q.id)}" title="关联教材与批注">教材</button>
         ${q._isVariant ? `<button class="q-ic-btn" data-act="remove-variant" data-id="${esc(q.id)}" title="移除此 AI 变式题" aria-label="移除变式">${ic('trash', 'ic-sm')}</button>` : ''}
         <button class="q-ic-btn" data-act="edit-question" data-id="${esc(q.id)}" title="微调勘误（不改原包）" aria-label="编辑题目">${ic('edit', 'ic-sm')}</button>
         <button class="q-ic-btn ${isStar ? 'on-star' : ''}" data-act="toggle-star" data-id="${esc(q.id)}" title="标星收藏 (S)" aria-pressed="${isStar}">${ic('star', 'ic-sm')}<span>${isStar ? '已星标' : '星标'}</span></button>
@@ -2510,7 +2618,7 @@
             <button class="pill-btn" data-act="exit-consolidation">结束巩固</button>
           </div>`;
         } else {
-          const consIds = engine.getDueConsolidationIds(rt.idx, rt.progress);
+          const consIds = dueFor(rt.idx,rt.progress,rt.course?.courseMeta.courseId);
           html += `<div class="context-bar">
             <span>待攻克错题 ${ids.length} 题 · 在「本轮重测」答对即可熄灭火苗${consIds.length > 0 ? ` · 到期巩固 ${consIds.length} 题` : ''}</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
@@ -2523,7 +2631,7 @@
       } else if (rt.consolidationRoundIds) {
         html += `<div class="context-bar is-retest"><span>本次巩固已完成</span><button class="pill-btn" data-act="exit-consolidation">返回</button></div>`;
       } else {
-        const consIds = engine.getDueConsolidationIds(rt.idx, rt.progress);
+        const consIds = dueFor(rt.idx,rt.progress,rt.course?.courseMeta.courseId);
         if (consIds.length > 0) {
           html += `<div class="context-bar"><span>今日有 ${consIds.length} 道已攻克错题到期轻巩固</span><button class="pill-btn is-teal" data-act="start-consolidation">${ic('clock', 'ic-sm')}<span>开始巩固</span></button></div>`;
         }
@@ -2986,11 +3094,11 @@
         ${foldHtml}
         <div class="switch-row">
           <div class="sw-txt"><b>仅看未做 / 未掌握</b><small>专注新题，自动隐藏已完成项</small></div>
-          <button class="toggle-btn" data-act="toggle-unseen" aria-pressed="${rt.onlyUnseen}"></button>
+          <button class="toggle-btn" aria-label="仅看未做 / 未掌握" data-act="toggle-unseen" aria-pressed="${rt.onlyUnseen}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>仅看疑难星标</b><small>集中回看手动标星的重点题</small></div>
-          <button class="toggle-btn" data-act="toggle-starred-only" aria-pressed="${rt.onlyStarred}"></button>
+          <button class="toggle-btn" aria-label="仅看疑难星标" data-act="toggle-starred-only" aria-pressed="${rt.onlyStarred}"></button>
         </div>
       </div>
 
@@ -3009,27 +3117,27 @@
         </div>` : ''}
         <div class="switch-row">
           <div class="sw-txt"><b>循环刷题</b><small>本轮刷完自动提示开启下一轮（保留掌握度与错题）</small></div>
-          <button class="toggle-btn" data-act="toggle-pref" data-val="loopQuiz" aria-pressed="${!!rt.prefs.loopQuiz}"></button>
+          <button class="toggle-btn" aria-label="循环刷题" data-act="toggle-pref" data-val="loopQuiz" aria-pressed="${!!rt.prefs.loopQuiz}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>答对自动切题</b><small>单题模式下答对自动进下一题</small></div>
-          <button class="toggle-btn" data-act="toggle-pref" data-val="autoNext" aria-pressed="${rt.prefs.autoNext}"></button>
+          <button class="toggle-btn" aria-label="答对自动切题" data-act="toggle-pref" data-val="autoNext" aria-pressed="${rt.prefs.autoNext}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>列表解析默认折叠</b><small>列表模式下长简答折叠，切「教学」直接展开</small></div>
-          <button class="toggle-btn" data-act="toggle-pref" data-val="listExpFold" aria-pressed="${rt.prefs.listExpFold !== false}"></button>
+          <button class="toggle-btn" aria-label="列表解析默认折叠" data-act="toggle-pref" data-val="listExpFold" aria-pressed="${rt.prefs.listExpFold !== false}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>顽固错题置顶</b><small>按答错次数从高到低排序错题</small></div>
-          <button class="toggle-btn" data-act="toggle-pref" data-val="pinStubbornWrong" aria-pressed="${rt.prefs.pinStubbornWrong}"></button>
+          <button class="toggle-btn" aria-label="顽固错题置顶" data-act="toggle-pref" data-val="pinStubbornWrong" aria-pressed="${rt.prefs.pinStubbornWrong}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>抽背仅遮采分点</b><small>逐个点击填空自测，不遮小标题</small></div>
-          <button class="toggle-btn" data-act="toggle-pref" data-val="clozeMode" aria-pressed="${rt.prefs.clozeMode}"></button>
+          <button class="toggle-btn" aria-label="抽背仅遮采分点" data-act="toggle-pref" data-val="clozeMode" aria-pressed="${rt.prefs.clozeMode}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>抽背矢量图常显</b><small>先看图再回忆文字采分点</small></div>
-          <button class="toggle-btn" data-act="toggle-pref" data-val="imgAlwaysShow" aria-pressed="${rt.prefs.imgAlwaysShow}"></button>
+          <button class="toggle-btn" aria-label="抽背矢量图常显" data-act="toggle-pref" data-val="imgAlwaysShow" aria-pressed="${rt.prefs.imgAlwaysShow}"></button>
         </div>
       </div>
 
@@ -3460,7 +3568,10 @@
     return out;
   }
 
-  async function renderBookshelfModal() {
+  let shelfRender=0;
+  let shelfResize;
+  async function renderBookshelfModal(panelOnly=false) {
+    const ticket=++shelfRender;
     const body = document.getElementById('bookshelf-body');
     const list = await store.listCourses();
     rt.coursesList = list;
@@ -3675,6 +3786,13 @@
       ${conflictHtml}
       ${repHtml}`));
 
+    if(ticket!==shelfRender)return;
+    const panel=body.querySelector('#shelf-mode-panel');
+    if(panelOnly&&panel){
+      panel.innerHTML=bottomHtml;
+      syncAllSegThumbs(panel,false);
+      return;
+    }
     body.innerHTML = `
       <div class="bookshelf-tools">
         <span>可见课程 <strong>${visibleList.length}</strong> 门${foldCount > 0 ? ` · 已移出 ${foldCount}` : ''}</span>
@@ -3685,14 +3803,25 @@
       ${cards.join('')}
       ${hiddenHtml}
       <div style="display:flex;justify-content:center;margin-top:14px;">
-        <div class="tier-seg" role="tablist" aria-label="添加课程方式" style="flex-wrap:wrap;justify-content:center;">
+        <div class="tier-seg shelf-modes" role="group" aria-label="添加课程方式">
           <button class="${bsTab === 'import' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="import">导入 JSON</button>
           <button class="${bsTab === 'raw' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="raw">文本秒导</button>
           <button class="${bsTab === 'chunk' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="chunk">分段向导</button>
           <button class="${bsTab === 'prompt' ? 'on' : ''}" data-act="set-bookshelf-tab" data-val="prompt">AI 提示词</button>
         </div>
       </div>
-      ${bottomHtml}`;
+      <div id="shelf-mode-panel">${bottomHtml}</div>`;
+    const group=body.querySelector('.shelf-modes');
+    if(window.ResizeObserver){
+      shelfResize?.disconnect();
+      shelfResize=new ResizeObserver(()=>{if(group.isConnected)syncSegThumb(group,false)});
+      shelfResize.observe(group);
+    }
+    for(const b of group.querySelectorAll('button')){
+      b.setAttribute('aria-controls','shelf-mode-panel');
+      b.setAttribute('aria-pressed',String(b.classList.contains('on')));
+    }
+    syncAllSegThumbs(body,false);
   }
 
   async function renderExamModal() {
@@ -3785,21 +3914,50 @@
     }).join('') || '<div style="color:var(--ink3);text-align:center;padding:24px;">当前课程未配置速查表，可点击右上角汇总错题与便签生成 A4 速查单</div>');
   }
 
-  function renderSheetModal() {
+  function renderSheetModal(requested) {
     const body = document.getElementById('sheet-body');
     const ids = rt.lastRenderedIds || [];
     const curIdx = getCurrentSheetIdx();
+    const chunk=240,paged=ids.length>480;
+    const pages=Math.ceil(ids.length/chunk);
+    const page=paged?Math.max(0,Math.min(pages-1,requested??Math.floor(curIdx/chunk))):0;
+    const start=page*chunk;
+    const bar=paged?`<div class="sheet-chunks">
+      <select id="sheet-page" aria-label="答题卡范围" class="bs-input">
+        ${Array.from({length:pages},(_,n)=>`<option value="${n}" ${page===n?'selected':''}>第 ${n*chunk+1}–${Math.min((n+1)*chunk,ids.length)} 题</option>`).join('')}
+      </select>
+      <input class="bs-input" id="sheet-number" type="number" inputmode="numeric" min="1" max="${ids.length}" placeholder="题号" aria-label="跳到第几题">
+      <button type="button" class="pill-btn" id="sheet-direct">直达</button>
+    </div>`:'';
     body.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;font-size:12.5px;color:var(--ink2);flex-wrap:wrap;gap:6px;">
       <span>共 ${ids.length} 题</span>
       <button class="pill-btn" data-act="jump-next-todo">跳到下一未做</button>
     </div>
     ${renderSheetLegend()}
+    ${bar}
     <div class="sheet-grid-modal" style="margin-top:8px;">
-      ${ids.map((id, i) => {
-        const dm = getDotMeta(id);
+      ${ids.slice(start,paged?start+chunk:ids.length).map((id, offset) => {
+        const i=start+offset,dm = getDotMeta(id);
         return `<button class="s-dot ${dm.cls} ${dm.lastErr ? 'last-err' : ''} ${i === curIdx ? 'cur' : ''}" data-act="jump-idx" data-val="${i}">${i + 1}</button>`;
       }).join('')}
     </div>`;
+    if(!paged)return;
+    body.scrollTop=0;
+    body.querySelector('#sheet-page').onchange=e=>{
+      renderSheetModal(+e.target.value);
+      body.querySelector('#sheet-page').focus({preventScroll:true});
+    };
+    const input=body.querySelector('#sheet-number');
+    function jump(){
+      const n=Number(input.value);
+      input.setCustomValidity(Number.isInteger(n)&&n>=1&&n<=ids.length?'':'请输入 1 到 '+ids.length+' 之间的整数');
+      if(!input.reportValidity())return;
+      renderSheetModal(Math.floor((n-1)/chunk));
+      body.querySelector('[data-act="jump-idx"][data-val="'+(n-1)+'"]').click();
+    }
+    input.oninput=()=>input.setCustomValidity('');
+    input.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'){e.preventDefault();jump()}};
+    body.querySelector('#sheet-direct').onclick=jump;
   }
 
   function pushRecentSearch(rawKw) {
@@ -3822,6 +3980,17 @@
         : '输入关键词搜索当前课程题库与口诀…';
     }
     const kw = (rt.searchKw || '').trim();
+    const fileBox=document.getElementById('search-files');
+    if(fileBox){
+      fileBox.replaceChildren();
+      if(kw){
+        const fileHits=(rt.fileSearch||[]).filter(f=>typeof f.name==='string'&&f.name.toLowerCase().includes(kw.toLowerCase())).slice(0,6);
+        for(const file of fileHits){
+          const btn=document.createElement('button');btn.type='button';btn.className='search-hit';
+          btn.textContent='资料 · '+file.name;btn.dataset.act='library-home';btn.dataset.val=file.cid;btn.dataset.file=file.id;fileBox.append(btn);
+        }
+      }
+    }
     if (!kw) {
       const recents = Array.isArray(rt.prefs.recentSearches) ? rt.prefs.recentSearches : [];
       const recentHtml = recents.length > 0
@@ -4005,7 +4174,10 @@
     } else {
       actions.push(`<button class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="check-app-update" ${isBusy ? 'disabled' : ''}>${u.status === 'checking' ? '正在检查…' : '检查更新'}</button>`);
     }
-    actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="export-full-backup">导出整机备份</button>`);
+    actions.push(`<button class="btn-soft" data-act="library-home">资料库 · ZIP 迁移</button>`);
+    actions.push(`<button class="btn-soft" data-act="restore-previous">导入前快照</button>`);
+    actions.push('<button class="btn-soft" data-act="library-home">完整迁移与资料恢复</button>');
+    actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="export-full-backup">导出整机备份（不含资料原件）</button>`);
     actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="trigger-import-prog">恢复备份</button>`);
     if (u.platform === 'web' || u.status === 'error' || u.signatureMismatch) {
       actions.push(`<button class="btn-soft" style="height:34px;font-size:12.5px;" data-act="open-release-page">发布页</button>`);
@@ -4061,23 +4233,282 @@
     if (m && m.classList.contains('open')) renderUpdateModal();
   }
 
+  // Drafts live only for the lifetime of this settings session.
+  let settingsSession = null;
+  function publicAiConfig(cfg) {
+    const { apiKey, ...safe } = cfg;
+    return safe;
+  }
+  function beginSettings() {
+    const root = document.getElementById('settings-modal');
+    const saved = aiClient ? aiClient.getConfig() : rt.aiCfg;
+    settingsSession = { root, owner: settingsOwner || document.activeElement, positions: new Map(),
+      page: 'set-sec-pref', provider: saved.provider, drafts: new Map(), pending: false };
+    settingsOwner = null;
+    if (!aiClient) return;
+    rt.aiCfg = publicAiConfig(saved);
+    const key = root.querySelector('#ai-api-key');
+    key.removeAttribute('value');
+    const url = root.querySelector('#ai-base-url');
+    const model = root.querySelector('#ai-model-name');
+    const s = settingsSession;
+    s.fields = { baseUrl: url, model, apiKey: key };
+    for (const [name, input] of Object.entries(s.fields)) {
+      input.addEventListener('input', () => {
+        const d = s.drafts.get(s.provider);
+        if (name === 'baseUrl' && input.value.trim().replace(/\/+$/, '') !== d.baseUrl.trim().replace(/\/+$/, '') && key.value) {
+          d.apiKey = key.value = '';
+          maskSecret(s);
+          d.message = '地址已变更，请为新地址重新填写 Key。';
+        } else d.message = '';
+        d[name] = input.value;
+        d.ok = false;
+        d.token = null;
+        paintAiStatus(s);
+      });
+    }
+    switchProfile(s, s.provider);
+  }
+  function maskSecret(s) {
+    if (!s.fields) return;
+    s.fields.apiKey.type = 'password';
+    const eye = s.root.querySelector('[data-act="ai-toggle-show-key"]');
+    eye.title = '显示 Key';
+    eye.setAttribute('aria-pressed', 'false');
+    eye.innerHTML = ic('eye', 'ic-sm');
+  }
+  function paintAiStatus(s) {
+    if (s !== settingsSession) return;
+    const d = s.drafts.get(s.provider), root = s.root;
+    const active = aiClient.getConfig();
+    const status = root.querySelector('.ai-status-pill');
+    status.classList.toggle('is-ready', isAiReady());
+    status.textContent = !active.enabled ? '已关闭' : isAiReady() ? '使用中 · ' + aiClient.getProviderLabel(active) : '未配置';
+    root.querySelector('[data-act="ai-toggle-enabled"]').setAttribute('aria-pressed', String(active.enabled));
+    const msg = root.querySelector('.ai-test-msg');
+    msg.textContent = d.message || '';
+    msg.hidden = !d.message;
+    msg.className = 'ai-test-msg ' + (d.ok ? 'is-ok' : 'is-bad');
+    const test = root.querySelector('[data-act="ai-test-conn"]');
+    test.textContent = d.token ? '测试中…' : '测试连通';
+    test.disabled = !!d.token || s.pending;
+    for (const b of root.querySelectorAll('[data-act="ai-save-cfg"],[data-act="ai-clear-key"],[data-act="ai-toggle-enabled"]')) b.disabled = s.pending;
+  }
+  function switchProfile(s, id) {
+    if (!Object.prototype.hasOwnProperty.call(aiClient.PRESETS, id)) return;
+    if (s.drafts.has(s.provider)) {
+      const prev = s.drafts.get(s.provider);
+      for (const [name, input] of Object.entries(s.fields)) prev[name] = input.value;
+    }
+    if (!s.drafts.has(id)) s.drafts.set(id, aiClient.profile(id));
+    s.provider = id;
+    const d = s.drafts.get(id), preset = aiClient.PRESETS[id];
+    maskSecret(s);
+    for (const [name, input] of Object.entries(s.fields)) input.value = d[name];
+    s.fields.baseUrl.placeholder = preset.baseUrl || 'https://…/v1';
+    s.fields.model.placeholder = preset.model || '模型名称';
+    s.root.querySelector('.ai-preset-note').textContent = preset.note + (window.__QUIZ_BRIDGE__?.platform === 'android-webview' ? '（Android 端强制 HTTPS）' : '');
+    setSegActiveInPlace(s.root.querySelector('#seg-ai-provider'), id, true);
+    paintAiStatus(s);
+  }
+  async function settingsAiAction(act, val, el) {
+    const s = settingsSession;
+    if (!s || !s.fields) return;
+    const id = s.provider, d = s.drafts.get(id), key = s.fields.apiKey;
+    if (act === 'ai-set-provider') {
+      const body = s.root.querySelector('#settings-body'), top = body.scrollTop;
+      switchProfile(s, val);
+      el.focus({preventScroll:true});
+      body.scrollTop = top;
+      return;
+    }
+    if (act === 'ai-toggle-show-key') {
+      if (key.type === 'text') maskSecret(s);
+      else {
+        key.type = 'text'; el.title = '隐藏 Key'; el.innerHTML = ic('eyeOff', 'ic-sm');
+        el.setAttribute('aria-pressed','true');
+      }
+      return;
+    }
+    if (s.pending) return;
+    const cfg = { provider: id, enabled: aiClient.getConfig().enabled };
+    for (const [name, input] of Object.entries(s.fields)) cfg[name] = input.value.trim();
+    maskSecret(s);
+    if (act === 'ai-save-cfg' || act === 'ai-test-conn') {
+      const v = aiClient.validateEndpoint(cfg.baseUrl);
+      if (!v.ok || !cfg.model || /[?#]/.test(cfg.baseUrl) || new URL(cfg.baseUrl).username || new URL(cfg.baseUrl).password) {
+        d.ok = false; d.message = !v.ok ? v.error : !cfg.model ? '请填写模型名称' : '请使用不含凭据、查询参数或片段的接口地址。';
+        paintAiStatus(s); return;
+      }
+      if (cfg.apiKey && cfg.apiKey === d.apiKey.trim() && cfg.baseUrl !== d.baseUrl.trim()) {
+        d.ok = false; d.message = '地址已更改，请重新填写 Key。'; d.apiKey = key.value = ''; paintAiStatus(s); return;
+      }
+    }
+    if (act === 'ai-test-conn') {
+      const token = d.token = {};
+      d.message = ''; paintAiStatus(s);
+      const result = await aiClient.testConnection({ ...cfg, enabled: true }).catch(() => ({ok:false}));
+      if (s !== settingsSession || token !== d.token) return;
+      d.token = null; d.ok = result.ok;
+      d.message = result.ok ? '连通成功（' + result.latencyMs + ' ms）' : '连接失败，请检查地址、模型、Key 和网络。';
+      paintAiStatus(s); return;
+    }
+    if (act === 'ai-clear-key') {
+      if (!await UQ.controls.confirm('清空 ' + aiClient.PRESETS[id].label + ' 的本机 Key 和本次输入？其他底座不受影响。')) return;
+      if (s !== settingsSession || s.provider !== id) return;
+    }
+    s.pending = true; d.token = null; paintAiStatus(s);
+    for (const input of Object.values(s.fields)) input.readOnly = true;
+    try {
+      if (act === 'ai-toggle-enabled') {
+        triggerHaptic('toggle');
+        const saved = aiClient.getConfig();
+        await aiClient.saveConfig({...saved, enabled: !saved.enabled});
+        d.message = saved.enabled ? '已关闭 AI 辅助。' : '已开启 AI 辅助。';
+      } else if (act === 'ai-clear-key') {
+        await aiClient.clearKey(id);
+        d.apiKey = '';
+        if (s === settingsSession && id === s.provider) key.value = '';
+        d.message = '已清空当前底座的 Key。';
+      } else {
+        await aiClient.saveConfig(cfg);
+        d.message = '已保存 ' + aiClient.PRESETS[id].label + ' 配置。';
+      }
+      rt.aiCfg = publicAiConfig(aiClient.getConfig());
+      d.ok = true;
+    } catch (_) {
+      d.ok = false; d.message = '无法写入本机存储，原配置未更改。';
+      return;
+    } finally {
+      s.pending = false;
+      for (const input of Object.values(s.fields)) input.readOnly = false;
+      paintAiStatus(s);
+    }
+    renderAll();
+    if (rt.space === 'today') renderTodayView();
+  }
+
+  let settingsOwner = null;
+  const compactSettings = matchMedia('(max-width: 959px)');
+  function setupSettingsPages() {
+    const s = settingsSession, root = s.root, body = root.querySelector('#settings-body');
+    const header = root.querySelector('.modal-hd'), title = header.querySelector('.modal-title');
+    let back = header.querySelector('.settings-back');
+    if (!back) {
+      back = document.createElement('button'); back.className = 'settings-back btn-soft';
+      back.textContent = '‹ 返回'; back.setAttribute('aria-label','返回设置');
+      back.onclick = () => settingsBack();
+      header.prepend(back);
+    }
+    const nav = document.createElement('nav'); nav.className = 'settings-groups';
+    nav.setAttribute('aria-label','设置分组');
+    for (const [id,label,sub] of [['ai','AI 底座','服务商、模型与本机 Key'],['motion','交互与动效','动画、触感与声音'],['data','数据与备份','更新、迁移、恢复与打印']]) {
+      const link = document.createElement('button');
+      link.dataset.group = 'set-sec-' + id;
+      link.setAttribute('aria-controls', link.dataset.group);
+      link.innerHTML = '<span><b>' + label + '</b><small>' + sub + '</small></span><span aria-hidden="true">›</span>';
+      link.onclick = () => changeSettingsPage(link.dataset.group);
+      if (id === 'data') {
+        const info = store.getBackendInfo();
+        link.querySelector('small').textContent = '更新、恢复与打印 · ' + info.backend + ' · v' + (window.__APP_VERSION__ || '3.2.1');
+      }
+      nav.append(link);
+    }
+    body.prepend(nav);
+    s.title = title; s.back = back; s.body = body;
+    s.desktopTitle = '设置 · 备份 · 打印';
+    const transition = body.querySelector('[data-motion-pref="burnMode"]').closest('.switch-row');
+    const originalNext = transition.nextElementSibling;
+    function placeTransition() {
+      if (compactSettings.matches) body.querySelector('#set-sec-motion .panel-h').after(transition);
+      else originalNext.before(transition);
+    }
+    placeTransition();
+    s.resize = () => {
+      placeTransition();
+      const seg = body.querySelector('#seg-settings-anchor');
+      const id = seg.dataset.activeSec || 'set-sec-pref';
+      if (compactSettings.matches) { changeSettingsPage(id, true); maskSecret(s); }
+      else {
+        delete root.dataset.page;
+        title.textContent = s.desktopTitle;
+        syncAllSegThumbs(body,false);
+        const section = body.querySelector('#'+s.page);
+        body.scrollTop = Math.max(0, section.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop - 64);
+      }
+    };
+    compactSettings.addEventListener('change', s.resize);
+    if (compactSettings.matches) changeSettingsPage(s.page,true);
+    else title.textContent = s.desktopTitle;
+    requestAnimationFrame(()=>{if(s===settingsSession)root.querySelector('.modal-close').focus({preventScroll:true})});
+  }
+  function changeSettingsPage(id,initial=false) {
+    const s = settingsSession;
+    if (!s || !compactSettings.matches || !s.body.querySelector('#'+id)) return;
+    const {root, body, title, back} = s, prev = s.page, home = id === 'set-sec-pref';
+    if (!initial) s.positions.set(prev, body.scrollTop);
+    if (prev === 'set-sec-ai') maskSecret(s);
+    root.dataset.page = s.page = id;
+    title.textContent = home ? '设置' : body.querySelector('[data-group="'+id+'"] b').textContent;
+    const seg = body.querySelector('#seg-settings-anchor');
+    seg.dataset.activeSec = id;
+    setSegActiveInPlace(seg,id,false);
+    syncAllSegThumbs(body,false);
+    body.scrollTop = s.positions.get(id) || 0;
+    if (initial) return;
+    const target = home ? body.querySelector('[data-group="'+prev+'"]') : back;
+    target?.focus({preventScroll:true});
+    const motion = document.documentElement.dataset.uiMotion;
+    if (body.animate && motion !== 'off' && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      s.animation?.cancel();
+      s.animation = body.animate([{opacity:.65,transform:'translateX('+(motion==='lite'?0:home?-18:18)+'px)'},{opacity:1,transform:'none'}],
+        {duration:motion==='lite'?180:220,easing:'cubic-bezier(.2,.7,.3,1)'});
+    }
+  }
+  function settingsBack() {
+    const s = settingsSession;
+    if (!s || !compactSettings.matches || s.page === 'set-sec-pref' || !s.root.classList.contains('open')) return false;
+    if (document.querySelector('.modal-mask.open:not(#settings-modal),.lb-mask.open,dialog[open]')) return false;
+    changeSettingsPage('set-sec-pref');
+    return true;
+  }
+  function endSettings() {
+    cancelSettingsScroll();
+    const s = settingsSession;
+    if (!s) return;
+    settingsSession = null;
+    compactSettings.removeEventListener('change',s.resize);
+    s.animation?.cancel();
+    maskSecret(s);
+    if (s.fields) s.fields.apiKey.value = '';
+    s.drafts.clear();
+    delete s.root.dataset.page;
+    s.body.replaceChildren();
+    requestAnimationFrame(()=>{
+      if (settingsSession || document.querySelector('.modal-mask.open,dialog[open]')) return;
+      const target = s.owner?.isConnected && s.owner.offsetWidth && !s.owner.closest("[inert]") ? s.owner :
+        Array.from(document.querySelectorAll('.ws-tb-right [data-open="settings-modal"],.topbar [data-open="settings-modal"],.rail-settings-btn')).find(b=>b.offsetWidth&&!b.closest('[inert]')) || visibleToggle();
+      target?.focus({preventScroll:true});
+    });
+  }
+
   function renderAiVaultSectionHtml() {
     const cfg = rt.aiCfg || (aiClient ? aiClient.getConfig() : { enabled: true, provider: 'deepseek', baseUrl: '', model: '', apiKey: '' });
     const ready = isAiReady();
     const presets = aiClient ? aiClient.PRESETS : {};
     const curPreset = presets[cfg.provider] || { note: '' };
-    const ts = rt.aiTestState;
+
     const isAnd = !!(window.__QUIZ_BRIDGE__ && window.__QUIZ_BRIDGE__.platform === 'android-webview');
     return `
       <div class="panel-sec" id="set-sec-ai">
         <div class="panel-h" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-          <span>AI 底座与本地 Key 保险箱（可选 · BYOK）</span>
+          <span>AI 底座</span>
           <span class="ai-status-pill ${ready ? 'is-ready' : ''}">${ready ? `已就绪 · ${esc(aiClient.getProviderLabel(cfg))}` : '未配置 · 零干扰纯复制'}</span>
         </div>
         <div class="ai-vault-card">
           <div class="switch-row" style="padding-top:0;">
             <div class="sw-txt"><b>启用 AI 私教与辅助拆解</b><small>未配 Key 时 100% 保持原双模秒复制，绝不弹报错</small></div>
-            <button class="toggle-btn" data-act="ai-toggle-enabled" aria-pressed="${cfg.enabled !== false}"></button>
+            <button class="toggle-btn" aria-label="启用 AI 私教与辅助拆解" data-act="ai-toggle-enabled" aria-pressed="${cfg.enabled !== false}"></button>
           </div>
           <div class="tier-seg" id="seg-ai-provider" style="width:100%;">
             ${['deepseek', 'qwen', 'kimi', 'custom'].map(pid => `<button style="flex:1;" class="${cfg.provider === pid ? 'on' : ''}" data-act="ai-set-provider" data-val="${pid}">${esc((presets[pid] && presets[pid].label) || pid)}</button>`).join('')}
@@ -4092,18 +4523,18 @@
             <input id="ai-model-name" class="bs-input" type="text" data-no-trail="1" autocomplete="off" placeholder="deepseek-chat" value="${esc(cfg.model || '')}" />
           </div>
           <div class="bs-field" style="margin-bottom:0;">
-            <label for="ai-api-key">API Key（独立系统加密保管 · 默认不写入整机备份）</label>
+            <label for="ai-api-key">API Key（${window.__QUIZ_BRIDGE__?.aiVaultSet ? "本机保险箱" : "浏览器本地存储，未加密"} · 不随备份导出）</label>
             <div style="display:flex;gap:6px;align-items:center;">
-              <input id="ai-api-key" class="bs-input" style="flex:1;" type="${rt.aiShowKey ? 'text' : 'password'}" data-no-trail="1" autocomplete="off" spellcheck="false" placeholder="sk-...（仅存本机保险箱）" value="${esc(cfg.apiKey || '')}" />
-              <button type="button" class="btn-soft" style="height:34px;padding:0 10px;" data-act="ai-toggle-show-key" title="${rt.aiShowKey ? '隐藏 Key' : '显示 Key'}" aria-label="切换 Key 可见性">${ic(rt.aiShowKey ? 'eyeOff' : 'eye', 'ic-sm')}</button>
+              <input id="ai-api-key" class="bs-input" style="flex:1;" type="password" data-no-trail="1" autocomplete="off" spellcheck="false" placeholder="填写当前服务商的 Key"  />
+              <button type="button" class="btn-soft" style="height:34px;padding:0 10px;" data-act="ai-toggle-show-key" title="显示 Key" aria-label="切换 Key 可见性">${ic('eye', 'ic-sm')}</button>
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button type="button" class="btn-primary" style="flex:1.2;height:34px;font-size:12.5px;" data-act="ai-save-cfg">保存配置</button>
-            <button type="button" class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="ai-test-conn" ${ts && ts.testing ? 'disabled' : ''}>${ts && ts.testing ? '测试中…' : '测试连通'}</button>
-            <button type="button" class="btn-soft" style="height:34px;font-size:12.5px;color:var(--red);" data-act="ai-clear-key">清空 Key</button>
+            <button type="button" class="btn-soft" style="flex:1;height:34px;font-size:12.5px;" data-act="ai-test-conn">测试连通</button>
+          <button type="button" class="btn-soft" style="height:34px;font-size:12.5px;color:var(--red);" data-act="ai-clear-key">清空 Key</button>
           </div>
-          ${ts && !ts.testing ? `<div class="ai-test-msg ${ts.ok ? 'is-ok' : 'is-bad'}">${esc(ts.msg)}</div>` : ''}
+          <div class="ai-test-msg" role="status" hidden></div>
         </div>
       </div>`;
   }
@@ -4137,8 +4568,21 @@
           <input id="pref-school-name" class="bs-input" type="text" style="width:150px;height:30px;font-size:12.5px;" placeholder="通用高校" value="${esc(rt.prefs.schoolName || '')}" />
         </div>
         <div class="switch-row">
+          <div class="sw-txt"><b>跟随系统外观</b><small>手动切换日夜会关闭跟随</small></div>
+          <button class="toggle-btn" aria-label="跟随系统外观" data-act="follow-system" aria-pressed="${!!rt.prefs.followSystem}"></button>
+        </div>
+        <div class="switch-row">
           <div class="sw-txt"><b>夜间护眼模式</b><small>暖炭暗底，原图保留柔和纸底不反色</small></div>
-          <button class="toggle-btn" data-act="toggle-theme" aria-pressed="${rt.prefs.theme === 'dark'}"></button>
+          <button class="toggle-btn" aria-label="夜间护眼模式" data-act="toggle-theme" aria-pressed="${rt.prefs.theme === 'dark'}"></button>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><b>宽屏固定刷题导航</b><small>窗口宽度达到 1360 px 时，侧栏与答题卡并排</small></div>
+          <button class="toggle-btn" aria-label="宽屏固定刷题导航" data-act="pin-study-rail" aria-pressed="${!!rt.prefs.pinStudyRail}"></button>
+        </div>
+        <div class="switch-row">
+          <div class="sw-txt"><b>日夜转场</b><small>仅调整焰边，保留晶格光轨</small></div>
+          <select aria-label="日夜转场效果" class="bs-input" style="width:auto" data-motion-pref="burnMode">${[['auto','自适应'],['lite','轻量'],['off','关闭']].map(([v,l])=>`<option value="${v}" ${rt.prefs.burnMode===v?'selected':''}>${l}</option>`).join('')}</select>
+          <select aria-label="转场时长" class="bs-input" style="width:auto" data-motion-pref="burnDuration">${[650,1000,1420,1800].map(v=>`<option value="${v}" ${(Number(rt.prefs.burnDuration)||1420)===v?'selected':''}>${v/1000} 秒</option>`).join('')}</select>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>题干字体风格</b><small>书卷衬线沉浸阅读，无衬线更紧凑</small></div>
@@ -4170,21 +4614,21 @@
         <div class="panel-h">交互、动效与彩蛋</div>
         <div class="switch-row">
           <div class="sw-txt"><b>精密光轨晶格背景</b><small>44px 缓存微栅与微光脉冲，关闭则绝对纯色</small></div>
-          <button class="toggle-btn" data-act="toggle-ambient-bg" aria-pressed="${rt.prefs.ambientBgEnabled !== false}"></button>
+          <button class="toggle-btn" aria-label="精密光轨晶格背景" data-act="toggle-ambient-bg" aria-pressed="${rt.prefs.ambientBgEnabled !== false}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>打字轻微拖影动效</b><small>命令栏、搜索栏落字轻残影与微光拖尾（密码框屏蔽）</small></div>
-          <button class="toggle-btn" data-act="toggle-typing-trail" aria-pressed="${rt.prefs.typingTrailEnabled !== false}"></button>
+          <button class="toggle-btn" aria-label="打字轻微拖影动效" data-act="toggle-typing-trail" aria-pressed="${rt.prefs.typingTrailEnabled !== false}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>触感微震反馈</b><small>移动端切开关、点图标与答题时轻震（仅支持设备）</small></div>
-          <button class="toggle-btn" data-act="toggle-haptic" aria-pressed="${rt.prefs.hapticEnabled !== false}"></button>
+          <button class="toggle-btn" aria-label="触感微震反馈" data-act="toggle-haptic" aria-pressed="${rt.prefs.hapticEnabled !== false}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>示波点阵晶化开屏</b><small>锁相扫描与 4K 矢量徽章晶化，轻触跳过</small></div>
           <div style="display:flex;align-items:center;gap:8px;">
             <button class="btn-soft" style="height:28px;font-size:11.5px;padding:0 10px;" data-act="replay-splash">重播</button>
-            <button class="toggle-btn" data-act="toggle-splash" aria-pressed="${rt.prefs.splashEnabled !== false}"></button>
+            <button class="toggle-btn" aria-label="示波点阵晶化开屏" data-act="toggle-splash" aria-pressed="${rt.prefs.splashEnabled !== false}"></button>
           </div>
         </div>
         <div class="switch-row">
@@ -4193,7 +4637,7 @@
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>刷题交互粒子</b><small>答对消散、连对火星与星尘反馈</small></div>
-          <button class="toggle-btn" data-act="toggle-particles" aria-pressed="${rt.prefs.particlesEnabled !== false}"></button>
+          <button class="toggle-btn" aria-label="刷题交互粒子" data-act="toggle-particles" aria-pressed="${rt.prefs.particlesEnabled !== false}"></button>
         </div>
         ${(() => {
           const eggs = getUnlockedEggEntries(rt.progress);
@@ -4208,7 +4652,7 @@
         })()}
         <div class="switch-row">
           <div class="sw-txt"><b>答题轻音效</b><small>答对/答错柔和木琴提示音（默认静音）</small></div>
-          <button class="toggle-btn" data-act="toggle-sound" aria-pressed="${!!rt.prefs.soundEnabled}"></button>
+          <button class="toggle-btn" aria-label="答题轻音效" data-act="toggle-sound" aria-pressed="${!!rt.prefs.soundEnabled}"></button>
         </div>
         <div class="switch-row">
           <div class="sw-txt"><b>快捷键速查表（?）</b><small>PC 端全键盘飙车刷题流</small></div>
@@ -4278,15 +4722,140 @@
         </button>
       </div>`;
     body.scrollTop = 0;
-    settingsSpyLockUntil = 0;
+    cancelSettingsScroll();
     const anchorSeg = body.querySelector('#seg-settings-anchor');
     if (anchorSeg) anchorSeg.dataset.activeSec = 'set-sec-pref';
+    beginSettings();
+    setupSettingsPages();
     syncAllSegThumbs(body, false);
   }
 
   // ===== Open / Close Modals (iOS Safari scroll-lock without bleed or jump) =====
+  // The list and toolbar share the mobile workbench. A preview never locks the page.
+  const wbPanel = document.getElementById('workbench-drawer');
+  const wbBox = wbPanel.querySelector('.modal-box');
+  const wbSheet = document.getElementById('sheet-modal');
+  const wbButton = () => document.querySelector('[data-open="workbench-drawer"]');
+  let listDrag = null, wbReturn = null, sheetReturn = null;
+
+  function syncWorkbenchFocus() {
+    const open = wbPanel.classList.contains('open');
+    const nested = open && wbSheet.classList.contains('open');
+    if (!open && !wbReturn) return;
+    const button = wbButton();
+    button?.setAttribute('aria-expanded', String(open));
+    wbPanel.inert = nested;
+    if (!open) {
+      const dest = wbReturn;
+      sheetReturn = wbReturn = null;
+      if (!document.querySelector('.modal-mask.open,.lb-mask.open')) {
+        (dest?.isConnected && dest.offsetWidth ? dest : button)?.focus({preventScroll:true});
+      }
+    } else if (!wbReturn) {
+      wbReturn = button || document.activeElement;
+      wbPanel.querySelector('[data-close]')?.focus({preventScroll:true});
+    } else if (nested && !sheetReturn) {
+      sheetReturn = wbPanel.querySelector('[data-open="sheet-modal"]') || wbPanel.querySelector('[data-close]');
+      wbSheet.querySelector('[data-close]')?.focus({preventScroll:true});
+    } else if (!nested && sheetReturn) {
+      sheetReturn.focus({preventScroll:true});
+      sheetReturn = null;
+    }
+  }
+
+  function listSwipeAllowed(open) {
+    return rt.space === 'study' && rt.prefs.viewMode === 'list' && !rt.mock &&
+      !rt.navDrawerOpen && !rt.focusOpen && !railGesture && !rt.zenMode &&
+      (open || (innerWidth < 1024 && rt.lastRenderedIds?.length)) &&
+      open === wbPanel.classList.contains('open') && window.getSelection()?.isCollapsed &&
+      !document.querySelector('dialog[open],.modal-mask.open:not(#workbench-drawer),.lb-mask.open,.course-pop');
+  }
+
+  function endListDrag(e) {
+    const s = listDrag;
+    if (!s) return;
+    listDrag = null;
+    document.removeEventListener('touchmove', moveListDrag, true);
+    if (!s.drag) return;
+    const t = e?.changedTouches?.[0];
+    if (t && !e.touches.length && t.identifier === s.id && s.target.isConnected && listSwipeAllowed(s.open)) {
+      const travel = (t.clientX - s.x) * (s.open ? -1 : 1);
+      if (travel >= Math.min(94, s.width * .28) && travel > Math.abs(t.clientY - s.y) * 1.6) {
+        if (s.open) closeModal('workbench-drawer');
+        else openModal('workbench-drawer');
+      }
+    }
+    wbPanel.classList.remove('wb-tracking');
+    wbPanel.style.removeProperty('--wb-offset');
+    wbPanel.style.removeProperty('--wb-shade');
+    if (!s.open) wbPanel.inert = false;
+  }
+
+  function moveListDrag(e) {
+    const s = listDrag;
+    if (!s) return;
+    const t = e.touches[0];
+    if (e.touches.length !== 1 || t.identifier !== s.id || !e.cancelable ||
+        !s.target.isConnected || !window.getSelection()?.isCollapsed) return endListDrag();
+    const dx = t.clientX - s.x, dy = t.clientY - s.y;
+    const travel = s.open ? -dx : dx;
+    if (!s.drag) {
+      if (Math.hypot(dx, dy) < 10) return;
+      if (travel <= Math.abs(dy)*1.6 || performance.now()-s.time > 400 ||
+          !listSwipeAllowed(s.open) || Math.abs(scrollY - s.scroll) > 2) return endListDrag();
+      s.drag = true;
+      if (!s.open) {
+        wbPanel.inert = true;
+        renderWorkbenchDrawer();
+        document.getElementById('workbench-drawer-body').scrollTop = 0;
+      }
+      wbPanel.classList.add('wb-tracking');
+    }
+    e.preventDefault();
+    const offset = Math.min(0, Math.max(-s.width, (s.open ? 0 : -s.width) + dx));
+    wbPanel.style.setProperty('--wb-offset', offset+'px');
+    wbPanel.style.setProperty('--wb-shade', String(.44*(1+offset/s.width)));
+  }
+
+  document.addEventListener('touchstart', e => {
+    endListDrag();
+    if (e.touches.length !== 1 || rt.space !== 'study' || rt.prefs.viewMode !== 'list') return;
+    const el = e.target, open = wbPanel.classList.contains('open');
+    if (open ? !wbBox.contains(el) : !el.closest('#study-cards-root .q-card')) return;
+    const t = e.touches[0], x = t.clientX;
+    if (x < 26 || x > innerWidth-26 || !listSwipeAllowed(open)) return;
+    if (el.closest('input,textarea,select,[contenteditable],a,summary,table,pre,code,canvas,video,img,.img-frame,.ans-math,.katex,math,mjx-container,[role=slider],[draggable=true]')) return;
+    if (!open && el.closest('button:not(.opt-btn),[role=button]')) return;
+    for (let n=el; n && n!==document.body; n=n.parentElement) {
+      if (n.scrollWidth > n.clientWidth+2 && /scroll|auto/.test(getComputedStyle(n).overflowX)) return;
+    }
+    listDrag = {target:el, id:t.identifier, x, y:t.clientY, open, time:performance.now(),
+      scroll:scrollY, width:wbBox.offsetWidth, drag:false};
+    document.addEventListener('touchmove', moveListDrag, {capture:true, passive:false});
+  }, {capture:true, passive:true});
+  document.addEventListener('touchend', endListDrag, true);
+  for (const event of ['touchcancel','visibilitychange','selectionchange','contextmenu']) {
+    document.addEventListener(event, () => {
+      if (event !== 'selectionchange' || !window.getSelection()?.isCollapsed) endListDrag();
+    }, true);
+  }
+  for (const event of ['blur','resize']) window.addEventListener(event, () => endListDrag());
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Tab' || !wbReturn || document.querySelector('dialog[open],.modal-mask.open:not(#workbench-drawer,#sheet-modal)')) return;
+    const root = sheetReturn ? wbSheet : wbPanel;
+    const items = Array.from(root.querySelectorAll('button:enabled,input:enabled,select:enabled,[tabindex="0"]')).filter(el => el.offsetWidth);
+    if (!items.length) return;
+    if (!root.contains(document.activeElement) || document.activeElement === (e.shiftKey ? items[0] : items.at(-1))) {
+      e.preventDefault();
+      (e.shiftKey ? items.at(-1) : items[0]).focus();
+    }
+  });
+
+
   function syncBodyLock() {
     const any = !!document.querySelector('.modal-mask.open, .lb-mask.open');
+    const rail=document.getElementById('app-rail');
+    if(rail)syncRailAccess();
     if (any && !bodyLocked) {
       lockedScrollY = window.scrollY || window.pageYOffset || 0;
       document.body.style.position = 'fixed';
@@ -4300,9 +4869,12 @@
       window.scrollTo(0, lockedScrollY);
       bodyLocked = false;
     }
+    syncWorkbenchFocus();
   }
   function openModal(id) {
+    endListDrag();
     clearAutoNext();
+    if(rt.navDrawerOpen)setNavDrawerOpen(false);
     if (id === 'filter-modal') renderFilterModal();
     else if (id === 'bookshelf-modal') renderBookshelfModal();
     else if (id === 'exam-modal') renderExamModal();
@@ -4314,9 +4886,14 @@
     }
     else if (id === 'cheat-modal') renderCheatModal();
     else if (id === 'sheet-modal') renderSheetModal();
-    else if (id === 'workbench-drawer') renderWorkbenchDrawer();
-    else if (id === 'settings-modal') renderSettingsModal();
+    else if (id === 'workbench-drawer' && !wbPanel.classList.contains('wb-tracking')) {
+      renderWorkbenchDrawer();
+      document.getElementById('workbench-drawer-body').scrollTop = 0;
+    }
+    else if (id === 'settings-modal' && !settingsSession) renderSettingsModal();
     else if (id === 'search-modal') {
+      rt.fileSearch=[];
+      store.loadMeta('library_v1').then(data=>{rt.fileSearch=data?.files||[];if(document.getElementById(id)?.classList.contains('open'))renderSearchModal()}).catch(()=>{});
       renderSearchModal();
       setTimeout(() => { const inp = document.getElementById('global-search-input'); if (inp) inp.focus(); }, 80);
     }
@@ -4380,16 +4957,19 @@
     try { await store.saveCampusState(payload); } catch (e) {}
   }
 
+  function applyCampusCacheObj(cached) {
+    if (!cached || typeof cached !== 'object') return;
+    if (cached.termLabel) rt.campus.termLabel = cached.termLabel;
+    if (cached.dateText) rt.campus.dateText = cached.dateText;
+    if (cached.currentWeek) { rt.campus.currentWeek = cached.currentWeek; rt.campus.ttWeek = cached.currentWeek; }
+    if (Array.isArray(cached.exams)) rt.campus.exams = cached.exams;
+    if (cached.examsFetchedAt) rt.campus.examsFetchedAt = cached.examsFetchedAt;
+    if (cached.timetable && typeof cached.timetable === 'object') rt.campus.timetable = cached.timetable;
+  }
+
   async function loadCampusCache() {
     try {
-      const cached = await store.loadCampusState();
-      if (!cached || typeof cached !== 'object') return;
-      if (cached.termLabel) rt.campus.termLabel = cached.termLabel;
-      if (cached.dateText) rt.campus.dateText = cached.dateText;
-      if (cached.currentWeek) { rt.campus.currentWeek = cached.currentWeek; rt.campus.ttWeek = cached.currentWeek; }
-      if (Array.isArray(cached.exams)) rt.campus.exams = cached.exams;
-      if (cached.examsFetchedAt) rt.campus.examsFetchedAt = cached.examsFetchedAt;
-      if (cached.timetable && typeof cached.timetable === 'object') rt.campus.timetable = cached.timetable;
+      applyCampusCacheObj(await store.loadCampusState());
     } catch (e) {}
   }
 
@@ -4694,17 +5274,43 @@
     else if (rt.space === 'campus') renderCampusView();
   }
 
-  async function runLiveRoomQuery() {
+  let liveRoom=null;
+  function resetLiveRooms(){
+    rt.campus.roomResult=null;
+    if(!liveRoom)return;
+    const task=rt.campusTask;
+    if(task&&task.activeReqId===liveRoom.req){
+      task.cancelled=true;finishCampusTask(task);
+      try{campus.cancelActiveHttp?.(task.activeReqId)}catch{}
+    }
+    liveRoom=null;
+  }
+  function liveKey(){return JSON.stringify([rt.prefs.campusMode,rt.campus.roomSelections,getActiveWeekNum()])}
+  function runLiveRoomQuery(){
+    const key=liveKey();
+    if(liveRoom?.key===key)return liveRoom.promise;
+    resetLiveRooms();
+    const token=liveRoom={key};
+    token.promise=queryLiveRooms(token).finally(()=>{if(liveRoom===token)liveRoom=null});
+    return token.promise;
+  }
+  async function queryLiveRooms(token) {
     if (!rt.campus.roomFormMeta) { await initRoomQueryForm(); if (!rt.campus.roomFormMeta) return; }
+    if(liveRoom!==token)return;
+    token.key=liveKey();
+    const current=()=>liveRoom===token&&token.key===liveKey();
+    const selection={...rt.campus.roomSelections};
     const bSel = (rt.campus.roomFormMeta.selects || []).find(s => s.role === 'building');
     const isAllBld = !!(bSel && rt.campus.roomSelections[bSel.name] === '__ALL__');
     const res = await runCampusTask(isAllBld ? '正在分批查询全部教学楼空教室' : '正在实时查询教务教室占用', async (ctx) => {
+      token.req=ctx.reqId;
       if (isAllBld && typeof campus.queryAllBuildingsRoomsLive === 'function') {
         ctx.setDetail('2 并发查询各教学楼实时占用，可随时取消…');
-        return await campus.queryAllBuildingsRoomsLive(rt.campus.roomFormMeta, rt.campus.roomSelections, {
+        return await campus.queryAllBuildingsRoomsLive(rt.campus.roomFormMeta, selection, {
           reqIdPrefix: ctx.reqId + '_',
           isCancelled: ctx.isCancelled,
           onProgress: (bName, done, total, allRooms, groups) => {
+            if(ctx.isCancelled()||!current())return;
             ctx.setDetail(`已查询 ${done}/${total} 栋（刚完成：${bName}，累计 ${allRooms.length} 间）`);
             rt.campus.roomResult = { ok: true, fetchedAt: Date.now(), rooms: allRooms, groups, isAllBuildings: true };
             if (rt.space === 'schedule' && rt.scheduleSubTab === 'rooms') renderScheduleView();
@@ -4713,16 +5319,16 @@
         });
       }
       ctx.setDetail('直连教务系统实时核查占用，不使用任何本地缓存…');
-      return await campus.queryRoomsLive(rt.campus.roomFormMeta, rt.campus.roomSelections, { reqId: ctx.reqId });
+      return await campus.queryRoomsLive(rt.campus.roomFormMeta, selection, { reqId: ctx.reqId });
     });
-    if (!res) return;
+    if (!res||!current()){if(current())rt.campus.roomResult=null;return}
     if (res.loginRequired) {
       rt.campus.loggedIn = false;
       refreshExamChipDomOnly();
-      await openCampusLoginModal(() => runLiveRoomQuery());
+      liveRoom=null;await openCampusLoginModal(() => runLiveRoomQuery());
       return;
     }
-    rt.campus.roomResult = res;
+    rt.campus.roomResult = {...res,fetchedAt:res.fetchedAt||Date.now()};
     if (res.formMeta && res.formMeta.selects.length > 0) rt.campus.roomFormMeta = res.formMeta;
     if (rt.space === 'schedule') renderScheduleView();
     else if (rt.space === 'campus') renderCampusView();
@@ -4876,18 +5482,18 @@
     const todayIdx = (new Date().getDay() + 6) % 7;
 
     const yearOpts = (tt && Array.isArray(tt.years) && tt.years.length > 0)
-      ? `<select id="tt-year-sel" class="bs-input" style="width:auto;height:30px;font-size:12px;padding:0 8px;">${tt.years.map(y => `<option value="${esc(y.value)}" ${y.value === tt.selectedYear ? 'selected' : ''}>${esc(y.label)}</option>`).join('')}</select>`
+      ? `<select aria-label="学年" id="tt-year-sel" class="bs-input" style="width:auto;height:30px;font-size:12px;padding:0 8px;">${tt.years.map(y => `<option value="${esc(y.value)}" ${y.value === tt.selectedYear ? 'selected' : ''}>${esc(y.label)}</option>`).join('')}</select>`
       : '';
     const termOpts = (tt && Array.isArray(tt.terms) && tt.terms.length > 0)
-      ? `<select id="tt-term-sel" class="bs-input" style="width:auto;height:30px;font-size:12px;padding:0 8px;">${tt.terms.map(t => `<option value="${esc(t.value)}" ${t.value === tt.selectedTerm ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>`
+      ? `<select aria-label="学期" id="tt-term-sel" class="bs-input" style="width:auto;height:30px;font-size:12px;padding:0 8px;">${tt.terms.map(t => `<option value="${esc(t.value)}" ${t.value === tt.selectedTerm ? 'selected' : ''}>${esc(t.label)}</option>`).join('')}</select>`
       : '';
 
     const toolbar = `<div class="campus-toolbar">
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
         ${yearOpts}${termOpts}
-        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="-1">‹</button>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" aria-label="上一周" data-act="tt-week-step" data-val="-1">‹</button>
         <strong style="font-size:12.5px;min-width:68px;text-align:center;display:inline-flex;align-items:center;justify-content:center;gap:2px;">第 ${renderOdometer(wk, 2)} 周</strong>
-        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="1">›</button>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" aria-label="下一周" data-act="tt-week-step" data-val="1">›</button>
         <button class="pill-btn" style="height:28px;font-size:12px;padding:0 9px;" data-act="tt-week-now">本周</button>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -4968,7 +5574,7 @@
               ? `<option value="__ALL__" ${curVal === '__ALL__' ? 'selected' : ''}>全部教学楼（分批）</option>` : '';
             return `<div class="bs-field" style="margin-bottom:0;">
             <label for="rf-${esc(s.name)}">${esc(roleLabel(s))}</label>
-            <select id="rf-${esc(s.name)}" class="bs-input room-sel" data-name="${esc(s.name)}" data-role="${esc(s.role)}">
+            <select aria-label="${esc(s.label||s.name)}" id="rf-${esc(s.name)}" class="bs-input room-sel" data-name="${esc(s.name)}" data-role="${esc(s.role)}">
               ${allOpt}
               ${s.options.map(o => `<option value="${esc(o.value)}" ${curVal === String(o.value) ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}
             </select>
@@ -5373,20 +5979,31 @@
     });
   }
 
+  const cachedStudy=new Map();
+  function dueFor(idx,progress,cid){
+    const excluded=getExemptTopicSet(cid);
+    return engine.getDueConsolidationIds(idx,progress).filter(id=>!excluded.has(idx.qMap.get(id)?.topicId));
+  }
   function getGlobalAcademicSummary() {
     const visible = getVisibleCourses();
     const totalQ = visible.reduce((a, c) => a + (Number(c.totalCount || c.questionCount) || 0), 0);
     const activeCid = rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId;
     const curStats = (rt.idx && rt.progress) ? engine.computeOverallStats(rt.idx, rt.progress, getExemptTopicSet()) : { pct: 0, done: 0, total: 0, wrongBook: 0 };
-    const dueConsIds = (rt.idx && rt.progress) ? engine.getDueConsolidationIds(rt.idx, rt.progress) : [];
+    const dueCourses=[];
+    for(const c of visible){
+      const state=c.courseId===activeCid?rt:cachedStudy.get(c.courseId);
+      if(!state?.idx||!state.progress)continue;
+      const count=dueFor(state.idx,state.progress,c.courseId).length;
+      if(count)dueCourses.push({cid:c.courseId,title:c.title,count});
+    }
     return {
       courseCount: visible.length,
       totalQ,
       activeCid,
       pct: curStats.pct,
       wrongBook: curStats.wrongBook,
-      dueConsCount: dueConsIds.length,
-      dueConsCourseId: activeCid || (visible[0] ? visible[0].courseId : '')
+      dueCourses,dueConsCount:dueCourses.reduce((sum,c)=>sum+c.count,0),
+      dueConsCourseId: dueCourses[0]?.cid||activeCid||''
     };
   }
 
@@ -5413,16 +6030,179 @@
     });
   }
 
+  // One in-memory trail for workspace navigation. Each space owns its domain state.
+  const workspaceTrail = [];
+  let workspaceMotion, railOrigin, railGesture, recentNav;
+  const inDrawerMode = () => innerWidth < 960 || (rt.space === 'study' && !document.body.classList.contains('study-fixed'));
+  const visibleToggle = () => document.querySelector(rt.space==='study'?'.study-rail-btn':'.ws-topbar .rail-toggle-btn');
+  function syncRailAccess() {
+    const rail=document.getElementById('app-rail'), stage=document.getElementById('app-stage');
+    if(!rail || !stage)return;
+    const open=!!rt.navDrawerOpen;
+    const hidden=!open && (innerWidth<960 || document.body.classList.contains('rail-collapsed'));
+    rail.inert=hidden||!!document.querySelector('.modal-mask.open,.lb-mask.open');
+    stage.inert=open||!!document.querySelector('#workbench-drawer.open');
+    for(const b of stage.querySelectorAll('[data-act=toggle-rail]')){
+      b.setAttribute('aria-controls','app-rail');
+      b.setAttribute('aria-expanded',String(!hidden));
+    }
+  }
+  function markNavigation(el){
+    if(!el)return;
+    recentNav={el,time:performance.now()};
+  }
+  function currentPlace(){
+    const el=recentNav && performance.now()-recentNav.time<800 ? recentNav.el : document.activeElement;
+    const fromRail=el?.closest?.('#app-rail');
+    const holder=fromRail ? '#app-rail' : '#app-stage';
+    let key='';
+    if(el?.dataset?.act && (fromRail || el.closest('#app-stage'))){
+      key='[data-act="'+CSS.escape(el.dataset.act)+'"]';
+      for(const attr of ['val','id','payload']) if(el.hasAttribute('data-'+attr))key+='[data-'+attr+'="'+CSS.escape(el.dataset[attr])+'"]';
+    }
+    const items=key ? [...document.querySelectorAll(holder+' '+key)] : [];
+    const y=bodyLocked?lockedScrollY:window.scrollY;
+    const anchor=rt.space==='study'?[...document.querySelectorAll('#main-col .q-card[data-id]')].find(q=>q.getBoundingClientRect().bottom>80):null;
+    return {space:rt.space,y,holder,key,index:items.indexOf(el),tab:rt.space==='schedule'?rt.scheduleSubTab:rt.campus.activeTab,
+      course:rt.course?.courseMeta?.courseId,question:anchor?.dataset.id,offset:anchor?.getBoundingClientRect().top};
+  }
+  function planSpace(next,o){
+    if(next===rt.space){recentNav=null;return null}
+    // Only restore visual context for the same course. Never rewrite study filters or answers on Back.
+    const last=workspaceTrail.at(-1);
+    const back=last?.space===next && (!o.tab||last.tab===o.tab) && (next!=='study'||last.course===rt.course?.courseMeta?.courseId);
+    let restore=null;
+    if(back)restore=workspaceTrail.pop();
+    else if(o.returning && last?.space===next)workspaceTrail.pop();
+    else if(next==='today')restore=workspaceTrail.find(p=>p.space==='today')||null;
+    else {
+      workspaceTrail.push(currentPlace());
+      if(workspaceTrail.length>16)workspaceTrail.splice(1,1);
+    }
+    recentNav=null;
+    if(next==='today')workspaceTrail.length=0;
+    return restore;
+  }
+  function moveWorkspace(node,reverse){
+    workspaceMotion?.cancel();
+    const mode=document.documentElement.dataset.uiMotion;
+    if(!node?.animate||mode==='off'||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+    const dx=mode==='lite'?0:reverse?-18:18;
+    workspaceMotion=node.animate([{opacity:.72,transform:'translateX('+dx+'px)'},{opacity:1,transform:'none'}],
+      {duration:mode==='lite'?180:220,easing:'cubic-bezier(.2,.7,.3,1)'});
+  }
+  function placeWorkspace(node,place,reverse){
+    let y=place?.y||0;
+    workspaceMotion?.cancel();
+    if(place?.question && rt.space==='study'){
+      const q=document.querySelector('#main-col .q-card[data-id="'+CSS.escape(place.question)+'"]');
+      if(q)y=window.scrollY+q.getBoundingClientRect().top-place.offset;
+    }
+    window.scrollTo({top:y,behavior:'instant'});
+    const trigger=place?.key && document.querySelectorAll(place.holder+' '+place.key)[place.index];
+    const dest=trigger?.offsetWidth && !trigger.closest('[inert]') ? trigger :
+      place?.holder==='#app-rail' && visibleToggle()?.offsetWidth ? visibleToggle() : node;
+    if(dest && !document.querySelector('dialog[open],.modal-mask.open')){
+      if(dest===node)node.tabIndex=-1;
+      dest.focus({preventScroll:true});
+    }
+    moveWorkspace(node,reverse);
+  }
+  function goBackSpace(){
+    if(rt.space==='today')return false;
+    const last=workspaceTrail.at(-1);
+    enterSpace(last?.space||'today',{returning:true});
+    return true;
+  }
+  function railBlocked(){
+    return rt.zenMode||rt.focusOpen||document.querySelector('dialog[open],.modal-mask.open,.lb-mask.open,.course-pop')||
+      !window.getSelection()?.isCollapsed;
+  }
+  function endRailDrag(commit=false){
+    const s=railGesture;
+    if(!s)return;
+    railGesture=null;
+    document.removeEventListener('touchmove',dragRail,true);
+    if(!s.drag)return;
+    const {rail,mask}=s;
+    rail.style.removeProperty('transition');
+    mask.style.removeProperty('transition');
+    rail.style.removeProperty('transform');
+    mask.style.removeProperty('opacity');
+    if(commit){
+      const advance=(s.open?-1:1)*s.dx;
+      const fast=performance.now()-s.last<90 && (s.open?-1:1)*s.v>.44;
+      const cross=advance>=s.width*.42 || (advance>=30 && fast);
+      setNavDrawerOpen(cross?!s.open:s.open);
+    }
+  }
+  function dragRail(e){
+    const s=railGesture;
+    if(!s)return;
+    if(e.touches.length!==1 || !e.cancelable || (!s.drag && railBlocked()))return endRailDrag();
+    const t=e.touches[0],dx=t.clientX-s.x,dy=t.clientY-s.y,now=performance.now();
+    if(!s.drag){
+      if(Math.hypot(dx,dy)<9)return;
+      if(Math.abs(dx)<Math.abs(dy)*1.6 || (s.open?dx>=0:dx<=0) || now-s.last>420)return endRailDrag();
+      s.drag=true;
+      s.rail.style.transition='none';
+      s.mask.style.transition='none';
+    }
+    e.preventDefault();
+    s.v=(dx-s.dx)/Math.max(1,now-s.last);s.last=now;s.dx=dx;
+    const offset=Math.min(0,Math.max(-s.width,(s.open?0:-s.width)+dx));
+    s.rail.style.transform='translate3d('+offset+'px,0,0)';
+    s.mask.style.opacity=String(1+offset/s.width);
+  }
+  document.addEventListener('touchstart',e=>{
+    endRailDrag();
+    if(e.touches.length!==1||!inDrawerMode()||railBlocked())return;
+    const t=e.touches[0],x=t.clientX,open=rt.navDrawerOpen,el=e.target;
+    if(x<26||x>innerWidth-26||(!open&&x>80))return;
+    if(!open && (!el.closest('#app-stage') || el.closest('#main-col,.mobile-tabbar,.top-tabs,.tier-seg,.v3-subtabs,.v3-ddl-strip,table,[role=slider]')))return;
+    if(open && !el.closest('#app-rail,#nav-drawer-mask'))return;
+    if(el.closest('input,textarea,select,[contenteditable],a,summary,video,canvas')||(!open && el.closest('button:not([data-act=toggle-rail])')))return;
+    for(let n=el;n&&n!==document.body;n=n.parentElement)
+      if(n.scrollWidth>n.clientWidth+2 && /scroll|auto/.test(getComputedStyle(n).overflowX))return;
+    const rail=document.getElementById('app-rail'),mask=document.getElementById('nav-drawer-mask');
+    railGesture={x,y:t.clientY,dx:0,last:performance.now(),v:0,open,rail,mask,width:rail.offsetWidth};
+    document.addEventListener('touchmove',dragRail,{capture:true,passive:false});
+  },{passive:true,capture:true});
+  document.addEventListener('touchend',()=>endRailDrag(true),true);
+  for(const name of ['touchcancel','visibilitychange'])document.addEventListener(name,()=>endRailDrag(),true);
+  window.addEventListener('resize',()=>endRailDrag(),{passive:true});
+  window.addEventListener('blur',()=>endRailDrag());
+  document.addEventListener('keydown',e=>{
+    if(!rt.navDrawerOpen||e.key!=='Tab'||document.querySelector('.course-pop,dialog[open]'))return;
+    const items=[...document.querySelectorAll('#app-rail button:not(:disabled)')].filter(b=>b.offsetWidth);
+    const first=items[0],last=items.at(-1);
+    if((e.shiftKey && document.activeElement===first)||(!e.shiftKey && document.activeElement===last)){
+      e.preventDefault();(e.shiftKey?last:first)?.focus();
+    }
+  });
+
   function syncRailBodyClasses() {
-    document.body.classList.toggle('rail-collapsed', !!rt.railCollapsed);
+    const fixed=rt.space==='study'&&rt.prefs.pinStudyRail&&innerWidth>=1360;
+    if(fixed || (rt.space!=='study'&&innerWidth>=960))rt.navDrawerOpen=false;
+    document.body.classList.toggle('study-fixed',!!fixed);
+    document.body.classList.toggle('rail-collapsed',rt.space==='study'?!fixed:!!rt.prefs.hideRail);
     document.body.classList.toggle('rail-drawer-open', !!rt.navDrawerOpen);
     const mask = document.getElementById('nav-drawer-mask');
     if (mask) mask.classList.toggle('open', !!rt.navDrawerOpen);
+    syncRailAccess();
   }
 
   function setNavDrawerOpen(open) {
+    endRailDrag();
+    const was=rt.navDrawerOpen;
+    if(open&&!was)railOrigin=visibleToggle();
     rt.navDrawerOpen = !!open;
     syncRailBodyClasses();
+    if(!was&&rt.navDrawerOpen)document.querySelector('.rail-collapse-btn')?.focus({preventScroll:true});
+    if(was&&!rt.navDrawerOpen){
+      const target=railOrigin?.isConnected ? railOrigin : visibleToggle();
+      target?.focus({preventScroll:true});railOrigin=null;
+    }
   }
 
   function toggleRailOrDrawer() {
@@ -5430,7 +6210,7 @@
     if (isNarrow || rt.space === 'study') {
       setNavDrawerOpen(!rt.navDrawerOpen);
     } else {
-      rt.railCollapsed = !rt.railCollapsed;
+      rt.prefs.hideRail=!rt.prefs.hideRail;store.saveGlobalPrefs(rt.prefs);
       syncRailBodyClasses();
     }
   }
@@ -5439,7 +6219,7 @@
     const rail = document.getElementById('app-rail');
     if (!rail) return;
     const hrbust = isHrbustMode();
-    const visibleCourses = getVisibleCourses();
+    const visibleCourses = getVisibleCourses().slice().sort((a,b)=>Number(b.courseId===rt.prefs.pinnedCourse)-Number(a.courseId===rt.prefs.pinnedCourse));
     const activeCid = rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId;
     const acad = getGlobalAcademicSummary();
     const pendingTodos = (rt.prefs.todos || []).filter(t => t && !t.done).length;
@@ -5460,30 +6240,30 @@
         </div>
         <button class="rail-collapse-btn" data-act="close-rail-or-drawer" title="收起导航" aria-label="收起导航">${ic('panelLeft', 'ic-sm')}</button>
       </div>
-      <button class="rail-search-btn" data-open="search-modal" title="搜索题目与口诀 (⌘K)">
+      <button class="rail-search-btn" data-open="search-modal" title="搜索题目与口诀 (Ctrl K)">
         <span class="rail-search-left">${ic('search', 'ic-sm')}<span>搜索</span></span>
-        <span class="rail-search-kbd">⌘K</span>
+        <span class="rail-search-kbd">Ctrl K</span>
       </button>
       <nav class="rail-nav" aria-label="五大板块">
         ${navItems.map(([sp, iconName, label, badge]) => `
-          <button class="rail-item ${rt.space === sp ? 'is-active' : ''}" data-act="enter-space" data-val="${sp}">
+          <button class="rail-item ${rt.space === sp ? 'is-active' : ''}" data-act="enter-space" data-val="${sp}" aria-current="${rt.space===sp?'page':'false'}">
             <span class="rail-item-left">${ic(iconName, 'ic-sm')}<span class="rail-item-label">${label}</span></span>
             ${badge ? `<span class="rail-badge">${esc(badge)}</span>` : ''}
           </button>`).join('')}
       </nav>
-      <div class="rail-sec-label">课程</div>
+      <div class="rail-sec-label"><button data-act="library-home">资料库</button><button data-open="bookshelf-modal" aria-label="添加与管理课程">＋ 管理</button></div>
       <div class="rail-courses">
         ${visibleCourses.length > 0 ? visibleCourses.map(c => {
           const dotColor = today.getCourseColor(c.title);
           const isCur = c.courseId === activeCid && rt.space === 'study';
-          return `<button class="rail-course-btn ${isCur ? 'is-current' : ''}" data-act="rail-open-course" data-val="${esc(c.courseId)}" title="进入《${esc(c.title)}》刷题">
+          return `<div class="rail-entry"><button class="rail-course-btn ${isCur ? 'is-current' : ''}" data-act="rail-open-course" data-val="${esc(c.courseId)}" title="查看《${esc(c.title)}》资料">
             <span class="rail-course-left"><span class="v3-course-dot" style="background:${dotColor};"></span><span class="rail-course-name">${esc(c.title)}</span></span>
             <span class="rail-course-pct">${c.questionCount}</span>
-          </button>`;
+          </button><button class="course-more" aria-label="课程操作" data-val="${esc(c.courseId)}" data-course-menu>···</button></div>`;
         }).join('') : `<button class="rail-course-btn" data-act="open-bookshelf-import">${ic('plus', 'ic-sm')}<span class="rail-course-name">导入课程包</span></button>`}
       </div>
       <div class="rail-footer">
-        <button class="rail-item" data-act="open-focus" title="专注番茄钟与 3D 模型"><span class="rail-item-left">${ic('focus', 'ic-sm')}<span class="rail-item-label">${hrbust ? '专注 · 3D新主楼' : '专注 · 天球星仪'}</span></span></button>
+        <button class="rail-item" data-act="open-focus" title="专注"><span class="rail-item-left">${ic('focus', 'ic-sm')}<span class="rail-item-label">专注</span></span></button>
         <button class="rail-item rail-settings-btn" data-open="settings-modal" title="设置、备份与更新"><span class="rail-item-left">${ic('settings', 'ic-sm')}<span class="rail-item-label">设置</span></span></button>
       </div>`;
 
@@ -5510,13 +6290,14 @@
     tb.innerHTML = `
       <div class="ws-tb-left">
         <button class="rail-toggle-btn" data-act="toggle-rail" title="展开导航" aria-label="展开导航">${ic('menu', 'ic-sm')}</button>
-        <span class="ws-tb-title">${esc(title)}</span>
+        ${rt.space==='today'? '<span class="ws-tb-title">'+esc(title)+'</span>' :
+          '<button class="ws-tb-title space-return" data-act="workspace-back" aria-label="返回上一页，当前'+esc(title)+'">'+ic('arrowLeft','ic-sm')+esc(title)+'</button>'}
       </div>
       <div class="ws-tb-right">
         <button class="next-class-pill" data-act="enter-space" data-val="schedule" hidden></button>
         <button class="v2-btn" id="portal-update-btn" data-open="update-modal" title="发现新版本，点击查看更新" hidden></button>
         <button class="v2-btn" id="portal-theme-btn" data-act="toggle-theme" title="切换日间/夜间主题">${ic(isDark ? 'sun' : 'moon', 'ic-sm')}<span class="tool-lbl">${isDark ? '日间' : '夜间'}</span></button>
-        <button class="v2-btn" data-act="open-focus" title="${hrbust ? '专注 · 3D新主楼' : '专注 · 天球星仪'}">${ic('focus', 'ic-sm')}<span class="tool-lbl">星仪</span></button>
+        <button class="v2-btn" data-act="open-focus" title="${hrbust ? '专注 · 3D新主楼' : '专注 · 天球星仪'}">${ic('focus', 'ic-sm')}<span class="tool-lbl">专注</span></button>
         <button class="v2-btn icon-only" data-open="settings-modal" title="设置与数据中心">${ic('settings', 'ic-sm')}</button>
       </div>`;
     syncUpdateBadges();
@@ -5528,6 +6309,116 @@
     return `<span class="v3-due-tag is-${dueObj.tone}">${esc(dueObj.label)}</span>`;
   }
 
+  function todoText(t,compact=false) {
+    const raw=rt.notices?.[t.noticeId]?.text;
+    const id=esc(t.id);
+    return `<div class="notice-entry">
+      <span class="v3-todo-title ${t.done?'is-done':''}">${esc(t.title)}</span>
+      ${t.location?'<span class="notice-location">'+esc(t.location)+'</span>':''}
+      <div class="notice-actions">
+        ${raw?`<button type="button" data-act="todo-read" data-id="${id}" aria-expanded="false">全文</button>`:''}
+        <button type="button" data-act="todo-detail" data-id="${id}">编辑</button>
+      </div>
+      ${!compact&&raw?`<span class="notice-preview">${esc(raw.slice(0,250))}</span>`:''}
+      <div class="notice-full" hidden></div>
+    </div>`;
+  }
+  function noticeFields(t){
+    const input=(key,type,label)=>`<label>${label}<input class="bs-input" type="${type}" data-when="${key}" value="${esc(t[key]||'')}" ${key==='dueDate'||key==='dueTime'?'id="notice-draft-'+(key==='dueDate'?'date':'time')+'"':''}></label>`;
+    return `<div class="notice-when">
+      ${input('startDate','date','开始日期')}${input('startTime','time','开始时间')}
+      ${input('endDate','date','结束日期')}${input('endTime','time','结束时间')}
+      ${input('dueDate','date','截止日期（选填）')}${input('dueTime','time','截止时间')}
+      ${input('location','text','地点')}
+    </div>`;
+  }
+  function readNoticeFields(root){
+    const t=Object.fromEntries([...root.querySelectorAll('[data-when]')].map(x=>[x.dataset.when,x.value.trim()]));
+    if(t.dueTime&&!t.dueDate){showToast('请填写截止日期或清空截止时间');return null}
+    if(t.endTime&&!t.startTime || t.endDate&&!t.startDate){showToast('请补充开始日期或时间');return null}
+    if(t.endTime&&!t.endDate)t.endDate=t.startDate;
+    if(t.endDate<t.startDate&&t.endDate || t.endTime&&t.endDate===t.startDate&&t.endTime<=t.startTime){showToast('结束应晚于开始，跨日请填写结束日期');return null}
+    return t;
+  }
+
+  function redrawTodos(){
+    renderRail();
+    if(rt.space==='today')renderTodayView();
+    if(rt.space==='schedule')renderScheduleView();
+  }
+  let savingNotice=false;
+  async function commitNotice(items,raw) {
+    if(savingNotice)return;
+    savingNotice=true;
+    try{await persistNotice(items,raw)}catch(err){showToast('保存失败，原文仍保留，请重试')}finally{savingNotice=false}
+  }
+  async function persistNotice(items,raw) {
+    const noticeId='n_'+crypto.randomUUID();
+    const previous=rt.prefs.todos||[];
+    const notices=Object.assign(Object.create(null),rt.notices,{[noticeId]:{text:raw,createdAt:Date.now()}});
+    const todos=items.map(item=>({...item,id:'td_'+crypto.randomUUID(),noticeId,done:false,doneAt:0,createdAt:Date.now()})).concat(previous);
+    await store.saveMeta('notices',notices);
+    rt.notices=notices;
+    await store.saveGlobalPrefs({...rt.prefs,todos});
+    rt.prefs.todos=todos;
+    rt.noticeRawText='';rt.noticeDraft=null;rt.aiNoticeDrafts=null;rt.noticePanelOpen=false;
+    redrawTodos();showToast('已保存 '+items.length+' 条待办');
+  }
+  function openTodo(t) {
+    if(!t)return;
+    const item=rt.notices?.[t.noticeId];
+    const dlg=document.createElement('dialog');dlg.className='ser-dialog';
+    dlg.innerHTML='<h3>编辑待办</h3><small></small><label>标题<input class="bs-input" required></label><label>课程<input class="bs-input"></label>'+noticeFields(t).replaceAll('id="notice-draft-', 'id="todo-edit-')+'<pre></pre><div class="ser-actions"><button class="btn-soft">返回</button><button class="btn-soft">复制原文</button><button class="btn-soft"></button><button class="btn-primary">保存</button></div>';
+    dlg.querySelector('small').textContent=(item?'粘贴通知':'待办')+' · '+new Date(t.createdAt).toLocaleString();
+    if(t.dueAt&&!t.dueDate){
+      const legacy=new Date(t.dueAt);
+      if(Number.isFinite(+legacy))dlg.querySelector('small').textContent+=' · 原截止 '+legacy.toLocaleString();
+    }
+    const original=dlg.querySelector('pre');
+    original.textContent=item?.text||'没有保存原文，旧版本只保留摘要时可在这里补录。';
+    const edit=document.createElement('button'),draft=document.createElement('textarea');
+    edit.className='btn-soft';edit.textContent=item?'编辑这项的原文':'补录原文';
+    draft.className='bs-input notice-edit';draft.hidden=true;draft.value=item?.text||'';
+    draft.setAttribute('aria-label','通知原文');
+    edit.onclick=()=>{draft.hidden=!draft.hidden;original.hidden=!draft.hidden;edit.textContent=draft.hidden?'编辑原文':'取消编辑原文';if(!draft.hidden)draft.focus()};
+    original.after(edit,draft);
+    const inputs=[...dlg.querySelectorAll('input')];
+    const keys=['title','courseName'];
+    keys.forEach((k,i)=>inputs[i].value=t[k]||'');
+    const [back,copy,toggle,save]=dlg.querySelectorAll('.ser-actions button');
+    back.onclick=()=>dlg.close();copy.hidden=!item;copy.onclick=()=>copyTextSafely(item.text,'已复制原文');
+    toggle.textContent=t.done?'恢复待办':'标为完成';
+    async function update(change){
+      if(!inputs[0].value.trim())return inputs[0].focus();
+      const fields=readNoticeFields(dlg);
+      if(!fields)return;
+      const next={...t,...fields,updatedAt:Date.now()};
+      if(t.dueAt&&fields.dueDate&&fields.dueDate!==t.dueDate)delete next.dueAt;
+      keys.forEach((k,i)=>next[k]=inputs[i].value.trim());
+      if(!next.dueDate)next.dueTime='';
+      if(change){next.done=!next.done;next.doneAt=next.done?Date.now():0}
+      if(save.disabled)return;
+      save.disabled=toggle.disabled=true;
+      try{
+        if(!draft.hidden&&draft.value.trim()&&draft.value!==item?.text){
+          const newId='n_'+crypto.randomUUID();
+          const notices={...rt.notices,[newId]:{text:draft.value,createdAt:item?.createdAt||Date.now(),updatedAt:Date.now()}};
+          await store.saveMeta('notices',notices);
+          next.noticeId=newId;rt.notices=notices;
+        }
+        const todos=rt.prefs.todos.map(x=>x.id===t.id?next:x);
+        await store.saveGlobalPrefs({...rt.prefs,todos});rt.prefs.todos=todos;
+        if(t.noticeId&&t.noticeId!==next.noticeId&&!todos.some(x=>x.noticeId===t.noticeId)){
+          delete rt.notices[t.noticeId];await store.saveMeta('notices',rt.notices).catch(()=>{});
+        }
+        dlg.close();redrawTodos();
+      }catch(e){dlg.querySelector('small').textContent='保存失败，已保留输入，请重试'}
+      finally{save.disabled=toggle.disabled=false}
+    }
+    toggle.onclick=()=>update(true);save.onclick=()=>update(false);
+    dlg.onclose=()=>dlg.remove();document.body.append(dlg);dlg.showModal();
+  }
+  document.addEventListener('input',e=>{if(e.target.id==='notice-raw-input'){rt.noticeRawText=e.target.value}});
   function renderNoticeBoxHtml() {
     if (!rt.noticePanelOpen) return '';
     const d = rt.noticeDraft;
@@ -5545,7 +6436,7 @@
           <input type="checkbox" class="ai-notice-chk" data-idx="${i}" ${it.checked !== false ? 'checked' : ''} />
           <span class="ai-notice-item-body">
             <b>${esc(it.title)}</b>
-            <small>${esc([it.dueDate, it.dueTime, it.courseName].filter(Boolean).join(' · ') || '待排期')}</small>
+            <small>${esc([it.startDate,it.startTime,it.endDate,it.endTime,it.location,it.dueDate?'截止 '+it.dueDate:'', it.dueTime, it.courseName].filter(Boolean).join(' · ') || '待排期')}</small>
           </span>
         </label>`).join('')}
         <div style="display:flex;justify-content:flex-end;gap:6px;margin-top:6px;">
@@ -5554,9 +6445,8 @@
         </div>
       </div>` : ''}
       ${d ? `<div class="v3-notice-draft">
-        <input id="notice-draft-title" class="bs-input" style="height:30px;font-size:12.5px;grid-column:1/-1;" value="${esc(d.title)}" placeholder="任务标题" />
-        <input id="notice-draft-date" class="bs-input" style="height:30px;font-size:12.5px;" type="date" value="${esc(d.dueDate)}" />
-        <input id="notice-draft-time" class="bs-input" style="height:30px;font-size:12.5px;" type="time" value="${esc(d.dueTime)}" />
+        ${d.dateWarning?`<small style="grid-column:1/-1;color:var(--accent)">${esc(d.dateWarning)}</small>`:""}<input id="notice-draft-title" class="bs-input" style="height:30px;font-size:12.5px;grid-column:1/-1;" value="${esc(d.title)}" placeholder="任务标题" />
+        ${noticeFields(d)}
         <input id="notice-draft-course" class="bs-input" style="height:30px;font-size:12.5px;grid-column:1/-1;" value="${esc(d.courseName)}" placeholder="关联课程（选填）" />
         <div style="grid-column:1/-1;display:flex;justify-content:flex-end;gap:6px;margin-top:2px;">
           <button class="btn-soft" style="height:28px;font-size:12px;" data-act="discard-notice-draft">取消</button>
@@ -5582,10 +6472,11 @@
     const allTodos = Array.isArray(rt.prefs.todos) ? rt.prefs.todos : [];
     const pendingTodos = allTodos
       .filter(t => t && !t.done)
-      .map(t => ({ t, due: today.formatDueTag(t.dueDate, t.dueTime, now) }))
+      .map(t => ({ t, due: today.formatTodoTag(t,now) }))
       .sort((a, b) => a.due.sortMs - b.due.sortMs);
     const hasOverdueTodo = pendingTodos.some(x => x.due.tone === 'overdue');
-    const dueTodayCount = pendingTodos.filter(x => x.due.tone === 'overdue' || x.due.tone === 'soon').length;
+    const dueTodayCount = pendingTodos.filter(x => (x.t.dueDate||x.t.dueAt)&&(x.due.tone === 'overdue'||x.due.tone === 'soon')).length;
+    const scheduledCount=pendingTodos.filter(x=>!x.t.dueDate&&!x.t.dueAt&&x.due.tone==='soon').length;
     const totalPending = pendingTodos.length + acad.dueConsCount;
 
     // 4 equal-weight hairline metrics
@@ -5608,7 +6499,7 @@
 
     const todoSub = totalPending === 0
       ? '今日清空'
-      : (acad.dueConsCount > 0 ? `${dueTodayCount}项临期 · ${acad.dueConsCount}题待巩固` : `${dueTodayCount} 项今明截止`);
+      : (!dueTodayCount&&scheduledCount&&!acad.dueConsCount ? scheduledCount+' 项今明安排' : acad.dueConsCount > 0 ? `${dueTodayCount}项临期 · ${acad.dueConsCount}题待巩固` : `${dueTodayCount} 项今明截止`);
 
     const insights = today.buildTodayInsights({
       nextClassInfo: snap,
@@ -5673,17 +6564,14 @@
       : `${finishedHtml}<div class="v3-tl-list">${activeClsHtml}</div>`;
 
     // Right column: Recent todos (max 4 + optional consolidation entry)
-    const consTodoHtml = acad.dueConsCount > 0 ? `
-      <button class="v3-todo-cons-row" data-act="start-consolidation" data-val="${esc(acad.dueConsCourseId)}">
-        <span style="display:inline-flex;align-items:center;gap:8px;min-width:0;">${ic('rotate', 'ic-sm')}<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">清理 ${acad.dueConsCount} 道到期巩固错题</span></span>
-        <span class="v3-due-tag is-week">约 ${Math.max(1, Math.ceil(acad.dueConsCount / 3))}m</span>
-      </button>` : '';
-    const maxTodoShown = consTodoHtml ? 3 : 4;
+    const consRows = acad.dueCourses.map(c=>`<button class="v3-todo-cons-row" data-act="start-consolidation" data-val="${esc(c.cid)}"><span>${esc(c.title)} · 到期巩固</span><span class="v3-due-tag is-week">${c.count} 题</span></button>`);
+    const consTodoHtml=consRows.slice(0,2).join('')+(consRows.length>2?'<details class="extra-due"><summary>另有 '+(consRows.length-2)+' 门到期巩固</summary>'+consRows.slice(2).join('')+'</details>':'');
+    const maxTodoShown = Math.max(1,4-acad.dueCourses.length);
     const todoRowsHtml = pendingTodos.slice(0, maxTodoShown).map(({ t, due }) => `
       <div class="v3-todo-row">
         <div class="v3-todo-row-left">
           <button type="button" class="v3-todo-check" data-act="toggle-todo" data-id="${esc(t.id)}" aria-label="完成待办">${ic('check', 'ic-sm')}</button>
-          <span class="v3-todo-title">${esc(t.title)}</span>
+          ${todoText(t,true)}
           ${t.courseName ? `<span class="v3-todo-meta">${esc(t.courseName)}</span>` : ''}
         </div>
         ${renderDueTagHtml(due)}
@@ -5725,7 +6613,7 @@
                 <span class="v3-stat-sub">已修 ${gs.totalCredits} 学分 · 看成绩</span>`;
             }
             return `<span class="v3-stat-val">${acad.pct}%</span>
-              <span class="v3-stat-sub">${acad.courseCount} 课 · ${acad.totalQ} 题</span>`;
+              <span class="v3-stat-sub progress-summary">${esc(rt.course?.courseMeta.title||"暂无课程")}<span>当前课进度</span></span>`;
           })()}
         </button>
       </div>
@@ -5781,7 +6669,7 @@
     });
     const ddls = (rt.prefs.todos || [])
       .filter(t => t && !t.done && t.dueDate)
-      .map(t => ({ t, due: today.formatDueTag(t.dueDate, t.dueTime, now) }))
+      .map(t => ({ t, due: today.formatTodoTag(t,now) }))
       .filter(x => x.due.sortMs <= now.getTime() + 10 * 86400000)
       .sort((a, b) => a.due.sortMs - b.due.sortMs)
       .slice(0, 4);
@@ -5811,11 +6699,11 @@
       ? !!(rt.campus.timetable && Array.isArray(rt.campus.timetable.entries) && rt.campus.timetable.entries.length > 0)
       : (Array.isArray(rt.prefs.customTimetable) && rt.prefs.customTimetable.length > 0);
 
-    const toolbar = `<div class="campus-toolbar">
+    const toolbar = `<div class="campus-toolbar time-tools">
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="-1">‹</button>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" aria-label="上一周" data-act="tt-week-step" data-val="-1">‹</button>
         <strong style="font-size:12.5px;min-width:68px;text-align:center;display:inline-flex;align-items:center;justify-content:center;gap:2px;">第 ${renderOdometer(wk, 2)} 周</strong>
-        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="1">›</button>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" aria-label="下一周" data-act="tt-week-step" data-val="1">›</button>
         <button class="pill-btn" style="height:28px;font-size:12px;padding:0 9px;" data-act="tt-week-now">${hrbust ? '本周' : '第1周'}</button>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -5835,10 +6723,10 @@
     const overrideForm = rt.overrideFormOpen ? `<div class="generic-form-card">
       <div style="font-size:12px;color:var(--ink2);margin-bottom:8px;">仅对<strong>第 ${wk} 周</strong>指定时段生效，绝不污染原固定周课表。</div>
       <div class="generic-form-grid">
-        <div><label class="filter-dim-label" style="margin-top:0;">操作类型</label><select id="ov-action" class="bs-input"><option value="add">临时加课 / 实验课</option><option value="replace">替换为其他课程</option><option value="cancel">停课 / 取消</option></select></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">操作类型</label><select aria-label="操作类型" id="ov-action" class="bs-input"><option value="add">临时加课 / 实验课</option><option value="replace">替换为其他课程</option><option value="cancel">停课 / 取消</option></select></div>
         <div><label class="filter-dim-label" style="margin-top:0;">课程名称</label><input id="ov-title" class="bs-input" type="text" placeholder="如：高电压实验" /></div>
-        <div><label class="filter-dim-label" style="margin-top:0;">星期</label><select id="ov-day" class="bs-input">${campus.WEEKDAYS.map((l, i) => `<option value="${i}" ${i === todayIdx ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
-        <div><label class="filter-dim-label" style="margin-top:0;">节次</label><select id="ov-period" class="bs-input">${campus.PERIOD_SLOTS.map((s, i) => `<option value="${i}">${s.label} (${s.start})</option>`).join('')}</select></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">星期</label><select aria-label="星期" id="ov-day" class="bs-input">${campus.WEEKDAYS.map((l, i) => `<option value="${i}" ${i === todayIdx ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">节次</label><select aria-label="节次" id="ov-period" class="bs-input">${campus.PERIOD_SLOTS.map((s, i) => `<option value="${i}">${s.label} (${s.start})</option>`).join('')}</select></div>
         <div><label class="filter-dim-label" style="margin-top:0;">教室地点（选填）</label><input id="ov-loc" class="bs-input" type="text" placeholder="如：西-实验楼302" /></div>
         <div><label class="filter-dim-label" style="margin-top:0;">任课教师（选填）</label><input id="ov-teacher" class="bs-input" type="text" placeholder="选填" /></div>
       </div>
@@ -5852,8 +6740,8 @@
       <div class="generic-form-grid">
         <div><label class="filter-dim-label" style="margin-top:0;">课程名称</label><input id="gen-tt-name" class="bs-input" type="text" placeholder="如：高等数学" /></div>
         <div><label class="filter-dim-label" style="margin-top:0;">教室地点（选填）</label><input id="gen-tt-loc" class="bs-input" type="text" placeholder="如：教三-201" /></div>
-        <div><label class="filter-dim-label" style="margin-top:0;">星期</label><select id="gen-tt-day" class="bs-input">${campus.WEEKDAYS.map((l, i) => `<option value="${i}">${l}</option>`).join('')}</select></div>
-        <div><label class="filter-dim-label" style="margin-top:0;">节次</label><select id="gen-tt-period" class="bs-input">${campus.PERIOD_SLOTS.map((s, i) => `<option value="${i}">${s.label} (${s.start})</option>`).join('')}</select></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">星期</label><select aria-label="星期" id="gen-tt-day" class="bs-input">${campus.WEEKDAYS.map((l, i) => `<option value="${i}">${l}</option>`).join('')}</select></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">节次</label><select aria-label="节次" id="gen-tt-period" class="bs-input">${campus.PERIOD_SLOTS.map((s, i) => `<option value="${i}">${s.label} (${s.start})</option>`).join('')}</select></div>
         <div><label class="filter-dim-label" style="margin-top:0;">任课教师（选填）</label><input id="gen-tt-teacher" class="bs-input" type="text" placeholder="如：李老师" /></div>
         <div><label class="filter-dim-label" style="margin-top:0;">周次范围</label><input id="gen-tt-weeks" class="bs-input" type="text" value="1-16周" placeholder="如：1-16周 / 1-15单周" /></div>
       </div>
@@ -5906,16 +6794,39 @@
       bodyHtml = `<div class="tt-scroll"><table class="tt-grid"><thead>${headRow}</thead><tbody>${bodyRows}</tbody></table></div>`;
     }
 
-    return toolbar + renderScheduleDeadlineStrip(wk) + overrideForm + addCourseForm + overrideTags + bodyHtml;
+    const manage = !hrbust && hasAnyBase ? `<details class="generic-form-card">
+      <summary style="cursor:pointer">管理本地排课（${rt.prefs.customTimetable.length}）</summary>
+      ${rt.prefs.customTimetable.map((c,i)=>c?`<div class="tt-day-card">
+        <div style="flex:1;min-width:0;overflow-wrap:anywhere"><b>${esc(c.courseName||c.title||'未命名')}</b>
+        <div style="color:var(--ink2);font-size:12px">${esc([campus.WEEKDAYS[c.weekday],campus.PERIOD_SLOTS[c.periodIdx]?.label,c.weeks,c.location].filter(Boolean).join(' · '))}</div></div>
+        <button class="btn-soft" data-act="delete-custom-course" data-idx="${i}">移除</button></div>`:'').join('')}
+    </details>` : '';
+    return toolbar + renderScheduleDeadlineStrip(wk) + overrideForm + addCourseForm + overrideTags + bodyHtml + manage;
   }
 
   function renderScheduleTodosPanel() {
     const now = today.getNowDate();
     const allTodos = Array.isArray(rt.prefs.todos) ? rt.prefs.todos : [];
     const pending = allTodos.filter(t => t && !t.done)
-      .map(t => ({ t, due: today.formatDueTag(t.dueDate, t.dueTime, now) }))
+      .map(t => ({ t, due: today.formatTodoTag(t,now) }))
       .sort((a, b) => a.due.sortMs - b.due.sortMs);
     const completed = allTodos.filter(t => t && t.done);
+    const displayLimit=rt.todoLimit||60;
+    const dayEnd=new Date(now.getFullYear(),now.getMonth(),now.getDate()+1).getTime();
+    const groupOf=({due})=>due.sortMs===Number.MAX_SAFE_INTEGER?'无截止':due.tone==='overdue'?'已逾期':due.sortMs<dayEnd?'今天':'稍后';
+    const groups=new Map();
+    for(const entry of pending){
+      const key=groupOf(entry);
+      if(!groups.has(key))groups.set(key,[]);
+      groups.get(key).push(entry.t.id);
+    }
+    const visible=pending.slice(0,displayLimit);
+    const section=(entry,i)=>{
+      const label=groupOf(entry);
+      if(i&&groupOf(visible[i-1])===label)return '';
+      const count=groups.get(label).length,shown=Math.min(displayLimit-i,count);
+      return '<div class="task-break"><b>'+label+' · '+count+'</b>'+(shown>1?'<button data-act="batch-finish" data-val="'+label+'">完成本组 '+shown+' 项</button>':'')+'</div>';
+    };
 
     return `
       <form class="v3-todo-quick" id="schedule-todo-form" novalidate style="flex-wrap:wrap;">
@@ -5928,28 +6839,31 @@
       </form>
       ${renderNoticeBoxHtml()}
       <div class="v3-todo-list">
-        ${pending.length > 0 ? pending.map(({ t, due }) => `
-          <div class="v3-todo-row" style="border-bottom:1px solid var(--card-border);border-radius:0;padding:10px 6px;">
+        ${rt.undoBatch?'<div class="task-break undo-batch" role="status">已完成 '+rt.undoBatch.ids.length+' 项<button data-act="batch-undo">撤销批量完成</button></div>':''}
+        ${pending.length > 0 ? visible.map(({ t, due },i) => `
+          ${section(visible[i],i)}
+          <div data-group="${groupOf(visible[i])}" class="v3-todo-row" style="border-bottom:1px solid var(--card-border);border-radius:0;padding:10px 6px;">
             <div class="v3-todo-row-left">
               <button type="button" class="v3-todo-check" data-act="toggle-todo" data-id="${esc(t.id)}" aria-label="完成">${ic('check', 'ic-sm')}</button>
-              <span class="v3-todo-title">${esc(t.title)}</span>
+              ${todoText(t)}
               ${t.courseName ? `<span class="v3-todo-meta">${esc(t.courseName)}</span>` : ''}
             </div>
             <div style="display:flex;align-items:center;gap:8px;">
               ${renderDueTagHtml(due)}
-              <button type="button" class="v3-todo-del" data-act="delete-todo" data-id="${esc(t.id)}" title="删除">✕</button>
+              <button type="button" class="v3-todo-del" aria-label="删除待办" data-act="delete-todo" data-id="${esc(t.id)}" title="删除">✕</button>
             </div>
           </div>`).join('') : `<div class="v3-empty-line"><span>当前没有未完成待办</span></div>`}
       </div>
+      ${Math.max(pending.length,completed.length)>displayLimit?`<button class="btn-soft" data-act="more-todos">显示更多待办与已完成项目</button>`:""}
       ${completed.length > 0 ? `<details class="conquered-fold" style="margin-top:14px;">
         <summary><span>已完成 ${completed.length} 项</span>${ic('chevDown', 'ic-sm')}</summary>
         <div style="padding:0 10px 8px;">
-          ${completed.slice(0, 30).map(t => `<div class="v3-todo-row">
+          ${completed.slice(0,displayLimit).map(t => `<div class="v3-todo-row">
             <div class="v3-todo-row-left">
               <button type="button" class="v3-todo-check is-done" data-act="toggle-todo" data-id="${esc(t.id)}" aria-label="恢复">${ic('check', 'ic-sm')}</button>
-              <span class="v3-todo-title is-done">${esc(t.title)}</span>
+              ${todoText(t)}
             </div>
-            <button type="button" class="v3-todo-del" data-act="delete-todo" data-id="${esc(t.id)}">✕</button>
+            <button type="button" class="v3-todo-del" aria-label="删除待办" data-act="delete-todo" data-id="${esc(t.id)}">✕</button>
           </div>`).join('')}
         </div>
       </details>` : ''}`;
@@ -5971,7 +6885,7 @@
           : '零缓存按需查询：优先扫下节课所在楼栋，不够再扩至同校区最多 4 栋。'));
 
     return `
-      <div class="campus-toolbar">
+      <div class="campus-toolbar room-tools">
         <span style="font-size:12px;color:var(--ink2);">${esc(statusHint)}</span>
         <button class="btn-primary" style="height:30px;font-size:12px;padding:0 12px;" data-act="run-study-room-rec">${ic('sparkles', 'ic-sm')}智能推荐自习位</button>
       </div>
@@ -5998,8 +6912,8 @@
     if (!hrbust && sub === 'rooms') sub = 'timetable';
     rt.scheduleSubTab = sub;
 
-    const tabs = [['timetable', '周课表'], ['todos', '待办 DDL']];
-    if (hrbust) tabs.push(['rooms', '现在去哪自习']);
+    const tabs = [['timetable', '周课表'], ['todos', '待办']];
+    if (hrbust) tabs.push(['rooms', '自习位']);
 
     let bodyHtml = '';
     if (sub === 'todos') bodyHtml = renderScheduleTodosPanel();
@@ -6009,9 +6923,9 @@
     host.innerHTML = `
       <h1 class="v3-greeting" style="margin-bottom:14px;">日程与空间</h1>
       <div class="v3-subtabs" role="tablist">
-        ${tabs.map(([k, lbl]) => `<button class="v3-subtab ${sub === k ? 'is-active' : ''}" data-act="schedule-set-subtab" data-val="${k}">${lbl}</button>`).join('')}
+        ${tabs.map(([k, lbl]) => `<button class="v3-subtab ${sub === k ? 'is-active' : ''}" role="tab" aria-selected="${sub===k}" aria-controls="schedule-panel" id="tab-${k}" data-act="schedule-set-subtab" data-val="${k}">${lbl}</button>`).join('')}
       </div>
-      ${bodyHtml}`;
+      <div class="schedule-panel" role="tabpanel" id="schedule-panel" aria-labelledby="tab-${sub}">${bodyHtml}</div>`;
     requestAnimationFrame(() => syncAllSegThumbs(host, false));
   }
 
@@ -6144,7 +7058,7 @@
               ${r.category === 'elective' ? `<span class="v3-due-tag is-week" style="font-size:10px;padding:1px 4px;">任选</span>` : ''}
             </div>
             <div class="gr-num">${r.credit} 学分</div>
-            <div class="gr-score ${scCls} ${blurCls}">${esc(sv.display)}</div>
+            <div class="gr-score ${scCls} ${blurCls}">${esc(sv.display)}${sv.needsReview?' · 待核验':''}</div>
             <div class="gr-num gr-row-gp ${blurCls}">${gp !== null ? gp.toFixed(2) : (sv.isPassFail ? '计学分' : '—')}</div>
             <div class="gr-row-acts">
               ${(!sv.isPassFail && sv.numeric !== null) ? `<button class="gr-act-btn" data-act="gr-sim-pick" data-id="${esc(r.id)}" title="模拟重修或提分">推演</button>` : ''}
@@ -6205,7 +7119,14 @@
         </div>
       </div>
 
-      ${renderGradesTrendSvg(sum.termSeries)}
+      <details class="conquered-fold"><summary>查看统计口径与待核验成绩</summary>
+        <p style="padding:10px;font-size:13px;color:var(--ink2)">优先按课程代码归组，缺少代码时按规范化名称归组。同组保留最高有效成绩，平分时选较新学期。编辑时可改为独立计分。数值成绩按学分加权，通过制只计通过学分。待核验记录暂不计入。当前参与计分 ${sum.numericCredits} 学分，待核验 ${arch.records.filter(r=>grades.parseScoreValue(r.rawScore).needsReview).length} 条。</p>
+        ${!blur&&sum.numericCredits?`<div class="grade-formula">
+          <b>均分 ${sum.weightedSum} ÷ ${sum.numericCredits}　·　GPA ${sum.gpaSum} ÷ ${sum.numericCredits}</b>
+          ${sum.effectiveRecords.filter(r=>r.credit>0&&grades.parseScoreValue(r.rawScore).numeric!=null).map(r=>`<div><span>${esc(r.courseName)} · ${esc(r.courseCode||r.termLabel)}${r.independent?' · 独立':''}</span><span>${grades.parseScoreValue(r.rawScore).numeric} × ${r.credit}</span></div>`).join('')}
+        </div>`:''}
+      </details>
+      ${blur?'':renderGradesTrendSvg(sum.termSeries)}
       ${sandboxHtml}
       ${termsHtml}`;
     requestAnimationFrame(() => syncAllSegThumbs(host, false));
@@ -6279,7 +7200,7 @@
         <div class="bs-row2 bs-field">
           <div><label for="gr-inp-score">成绩（百分制 / 优·良·中·及格 / 合格）</label><input id="gr-inp-score" class="bs-input" type="text" placeholder="如 89 或 优 或 合格" value="${esc(existing ? existing.rawScore : '')}" /></div>
           <div><label for="gr-inp-cat">课程属性</label>
-            <select id="gr-inp-cat" class="bs-input">
+            <select aria-label="成绩类别" id="gr-inp-cat" class="bs-input">
               <option value="required" ${(!existing || existing.category === 'required') ? 'selected' : ''}>必修</option>
               <option value="limited" ${(existing && existing.category === 'limited') ? 'selected' : ''}>限选</option>
               <option value="elective" ${(existing && existing.category === 'elective') ? 'selected' : ''}>任选</option>
@@ -6288,6 +7209,9 @@
           </div>
         </div>
         <div class="bs-field">
+          <label for="gr-inp-code">课程代码（选填）</label>
+          <input id="gr-inp-code" maxlength="32" class="bs-input" placeholder="同代码按重修规则计算" value="${esc(existing?.courseCode||'')}" />
+          <label style="display:flex;gap:7px;align-items:center;margin:10px 0"><input type="checkbox" id="gr-independent" ${existing?.independent?'checked':''}>本条独立计分，不合并同名或同代码课程</label>
           <label for="gr-inp-type">考试性质</label>
           <input id="gr-inp-type" class="bs-input" type="text" placeholder="正常 / 补考 / 重修" value="${esc(existing ? existing.examType : '正常')}" />
         </div>
@@ -6316,7 +7240,7 @@
     const ansInputHtml = isChoice
       ? `<div class="bs-field"><label for="eq-ans">正确答案字母（如 A 或 ABC）</label><input id="eq-ans" class="bs-input" value="${esc((q.answer || []).join(''))}" /></div>`
       : (q.kind === 'judge'
-        ? `<div class="bs-field"><label for="eq-ans-bool">判断正误</label><select id="eq-ans-bool" class="bs-input"><option value="true" ${q.answer === true ? 'selected' : ''}>正确（√）</option><option value="false" ${q.answer !== true ? 'selected' : ''}>错误（×）</option></select></div>`
+        ? `<div class="bs-field"><label for="eq-ans-bool">判断正误</label><select aria-label="判断题答案" id="eq-ans-bool" class="bs-input"><option value="true" ${q.answer === true ? 'selected' : ''}>正确（√）</option><option value="false" ${q.answer !== true ? 'selected' : ''}>错误（×）</option></select></div>`
         : (q.kind === 'flashcard'
           ? `<div class="bs-field"><label for="eq-ans-html">参考答案</label><textarea id="eq-ans-html" class="code-area" style="height:86px;">${esc(q.answerHtml || '')}</textarea></div>`
           : ''));
@@ -6401,7 +7325,17 @@
     openModal('print-preview-modal');
   }
 
+  let roomRequest=0,roomKey='';
   async function runSmartStudyRoomRecommendation(opts) {
+    const key=JSON.stringify([getActiveWeekNum(),rt.campus.roomSelections,rt.prefs.campusMode]);
+    if(rt.todayStudyRecsStatus==='loading'&&key===roomKey)return;
+    roomKey=key;
+    const request=++roomRequest,week=getActiveWeekNum();
+    const stale=()=>{
+      if(request!==roomRequest)return true;
+      if(!isHrbustMode()||week!==getActiveWeekNum()||!rt.campus.loggedIn){rt.todayStudyRecsStatus='idle';return true}
+      return false;
+    };
     const o = opts || {};
     if (!isHrbustMode() || !campus.isSupported()) return;
     if (!rt.campus.loggedIn) {
@@ -6414,6 +7348,7 @@
     try {
       if (!rt.campus.roomFormMeta) {
         const fRes = await campus.loadRoomQueryForm(rt.campus.menuUrls, getActiveWeekNum(), { reqId: 'rec_form_' + Date.now() });
+        if(stale())return;
         if (!fRes || fRes.loginRequired) {
           rt.campus.loggedIn = false;
           rt.todayStudyRecsStatus = 'need_login';
@@ -6435,6 +7370,7 @@
         currentWeek: getActiveWeekNum(),
         reqIdPrefix: 'rec_' + Date.now() + '_'
       });
+      if(stale())return;
       if (!recRes || recRes.loginRequired) {
         rt.campus.loggedIn = false;
         rt.todayStudyRecsStatus = 'need_login';
@@ -6447,6 +7383,7 @@
         rt.todayStudyRecsStatus = 'error';
       }
     } catch (e) {
+      if(stale())return;
       rt.todayStudyRecsStatus = 'error';
     }
     if (rt.space === 'today') renderTodayView();
@@ -6482,9 +7419,9 @@
 
     const toolbar = `<div class="campus-toolbar">
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="-1">‹</button>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" aria-label="上一周" data-act="tt-week-step" data-val="-1">‹</button>
         <strong style="font-size:12.5px;min-width:68px;text-align:center;display:inline-flex;align-items:center;justify-content:center;gap:2px;">第 ${renderOdometer(wk, 2)} 周</strong>
-        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" data-act="tt-week-step" data-val="1">›</button>
+        <button class="pill-btn" style="height:28px;font-size:12px;padding:0 8px;" aria-label="下一周" data-act="tt-week-step" data-val="1">›</button>
         <button class="pill-btn" style="height:28px;font-size:12px;padding:0 9px;" data-act="tt-week-now">第1周</button>
       </div>
       <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -6502,8 +7439,8 @@
       <div class="generic-form-grid">
         <div><label class="filter-dim-label" style="margin-top:0;">课程名称</label><input id="gen-tt-name" class="bs-input" type="text" placeholder="如：高等数学" /></div>
         <div><label class="filter-dim-label" style="margin-top:0;">教室地点（选填）</label><input id="gen-tt-loc" class="bs-input" type="text" placeholder="如：教三-201" /></div>
-        <div><label class="filter-dim-label" style="margin-top:0;">星期</label><select id="gen-tt-day" class="bs-input">${campus.WEEKDAYS.map((l, i) => `<option value="${i}">${l}</option>`).join('')}</select></div>
-        <div><label class="filter-dim-label" style="margin-top:0;">节次</label><select id="gen-tt-period" class="bs-input">${campus.PERIOD_SLOTS.map((s, i) => `<option value="${i}">${s.label} (${s.start})</option>`).join('')}</select></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">星期</label><select aria-label="星期" id="gen-tt-day" class="bs-input">${campus.WEEKDAYS.map((l, i) => `<option value="${i}">${l}</option>`).join('')}</select></div>
+        <div><label class="filter-dim-label" style="margin-top:0;">节次</label><select aria-label="节次" id="gen-tt-period" class="bs-input">${campus.PERIOD_SLOTS.map((s, i) => `<option value="${i}">${s.label} (${s.start})</option>`).join('')}</select></div>
         <div><label class="filter-dim-label" style="margin-top:0;">任课教师（选填）</label><input id="gen-tt-teacher" class="bs-input" type="text" placeholder="如：李老师" /></div>
         <div><label class="filter-dim-label" style="margin-top:0;">周次范围</label><input id="gen-tt-weeks" class="bs-input" type="text" value="1-16周" placeholder="如：1-16周 / 1-15单周" /></div>
       </div>
@@ -6722,6 +7659,11 @@
     rt.navDrawerOpen = false;
 
     const prevSpace = rt.space;
+    endRailDrag();
+    const place=planSpace(sp,o);
+    if(place && sp==='schedule' && !o.tab)rt.scheduleSubTab=place.tab;
+    if(place && sp==='campus' && !o.tab)rt.campus.activeTab=place.tab;
+    if(prevSpace==='schedule'&&sp!=='schedule')resetLiveRooms();
     rt.space = sp;
     // Desktop: auto-collapse left rail in study space to preserve dual-pane width; expand on other 4 spaces
     if (sp === 'study') {
@@ -6765,15 +7707,12 @@
       : (sp === 'schedule' ? document.getElementById('schedule-view')
       : (sp === 'grades' ? document.getElementById('grades-view')
       : (sp === 'campus' ? document.getElementById('campus-view') : document.getElementById('layout'))));
-    if (targetEl && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches)) {
-      targetEl.classList.remove('space-entering');
-      void targetEl.offsetWidth;
-      targetEl.classList.add('space-entering');
-      setTimeout(() => targetEl.classList.remove('space-entering'), 260);
-    }
+    syncRailAccess();
+    if(targetEl && prevSpace!==sp)placeWorkspace(targetEl,place,!!place||o.returning||sp==='today');
   }
 
   async function setCampusMode(mode, notify) {
+    resetLiveRooms();++roomRequest;rt.todayStudyRecsStatus='idle';rt.todayStudyRecs=[];rt.todayStudyRecsLoadedOnce=false;
     const next = mode === 'generic' ? 'generic' : 'hrbust';
     rt.prefs.campusMode = next;
     await store.saveGlobalPrefs(rt.prefs);
@@ -6910,12 +7849,16 @@
   }
 
   function closeModal(id) {
+    endListDrag();
+    if (id === 'settings-modal') endSettings();
     if (id === 'delete-course-modal') { clearDeleteCountdown(); rt.pendingDeleteCourse = null; }
     const el = document.getElementById(id);
     if (el) el.classList.remove('open');
     syncBodyLock();
   }
   function closeAllModals() {
+    endListDrag();
+    endSettings();
     clearDeleteCountdown();
     rt.pendingDeleteCourse = null;
     if (rt.campusTask && !rt.campusTask.minimized) {
@@ -7453,19 +8396,51 @@
     openModal('print-preview-modal');
   }
 
-  async function importBackupOrProgressObj(obj) {
+  async function importBackupOrProgressObj(obj,libraryIndex=null) {
     if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
       throw new Error('备份文件内容不是合法的 JSON 对象');
     }
-    if (saveProgTimer) {
-      clearTimeout(saveProgTimer);
-      saveProgTimer = null;
-      saveProgPendingOp = false;
-    }
+    await flushSaveProgNow();
     // Case 1: Full-device backup (serenty-full-backup-v1)
     if (obj.format === 'serenty-full-backup-v1') {
-      const isSmart = rt.mergeMode === 'smart';
-      let customCnt = 0;
+      const isSmart = !!libraryIndex || rt.mergeMode === 'smart';
+      if(rt.restoring)throw Error('请等待当前恢复任务完成');
+      if(obj.customCourses&&!Array.isArray(obj.customCourses))throw Error('课程数据异常');
+      if(obj.gradesArchive&&!Array.isArray(obj.gradesArchive.records))throw Error('成绩清单异常');
+      if(obj.prefs&&(!obj.prefs||typeof obj.prefs!=='object'||Array.isArray(obj.prefs)))throw Error('偏好数据异常');
+      if(isSmart&&obj.notices)for(const [key,x] of Object.entries(obj.notices)){
+        if(rt.notices[key]&&rt.notices[key].text!==x?.text)throw Error('存在同编号但正文不同的通知，已停止合并');
+      }
+      if(obj.notices&&Object.entries(obj.notices).some(([key,x])=>!/^n_[0-9a-f-]{36}$/.test(key)||typeof x?.text!=='string'))throw Error('通知原文清单异常');
+      if(obj.prefs?.todos&&(!Array.isArray(obj.prefs.todos)||obj.prefs.todos.some(t=>!t||typeof t.title!=='string'||typeof t.id!=='string')))throw Error('待办记录无效');
+      if(obj.schemaVersion && Number(obj.schemaVersion)>1)throw Error('该备份来自更新版本');
+      const conflicts=[];
+      for(const pack of obj.customCourses||[]){
+        if(!validator.validateCoursePack(pack)?.ok)throw Error('备份中含无效题库，已停止');
+        const cid=pack.courseMeta.courseId;
+        if(rt.coursesList.some(c=>c.courseId===cid && c.isBuiltin))throw Error('备份不能覆盖内置课程');
+        if(isSmart && rt.coursesList.some(c=>c.courseId===cid) && JSON.stringify(await store.loadCourse(cid))!==JSON.stringify(pack))conflicts.push(pack.courseMeta.title);
+      }
+      if(conflicts.length)throw Error('同编号题库内容不同，已停止合并：'+conflicts.join('、'));
+      if(!obj.progressByCourse || Array.isArray(obj.progressByCourse) || typeof obj.progressByCourse!=='object')throw Error('进度清单无效');
+      for(const [cid,progress] of Object.entries(obj.progressByCourse)){
+        if(!/^[a-z0-9_-]{2,48}$/.test(cid)||!progress||typeof progress!=='object'||Array.isArray(progress)||!progress.records||Array.isArray(progress.records))throw Error('进度记录异常，未导入');
+      }
+      const before=await UQ.updater.buildFullBackupPayload(store,rt);
+      await store.saveMeta('before_restore',before);
+      const touched=Object.keys(obj.progressByCourse).map(id=>'progress/'+id);
+      for(const p of obj.customCourses||[])touched.push('courses/'+p.courseMeta.courseId);
+      const previous={};
+      for(const k of ['progress','prefs','notices','gradesArchive','courseVariants','coursePatches','coursesList','campus'])previous[k]=structuredClone(rt[k]);
+      const snapshot=await store.beginRestore(touched);
+      rt.restoring=true;
+      const blocker=document.createElement('dialog');blocker.className='ser-dialog';
+      blocker.textContent='正在恢复，请稍候…';blocker.oncancel=e=>e.preventDefault();
+      document.body.append(blocker);
+      let customCnt = 0,progCnt=0;
+      try{
+      blocker.showModal();
+      if(libraryIndex)await store.saveMeta('library_v1',libraryIndex);
       if (Array.isArray(obj.customCourses)) {
         for (let i = 0; i < obj.customCourses.length; i++) {
           const pack = obj.customCourses[i];
@@ -7478,7 +8453,6 @@
       }
       const pMap = (obj.progressByCourse && typeof obj.progressByCourse === 'object') ? obj.progressByCourse : {};
       const cids = Object.keys(pMap);
-      let progCnt = 0;
       for (let i = 0; i < cids.length; i++) {
         const cid = cids[i];
         const remProg = pMap[cid];
@@ -7541,9 +8515,14 @@
           }
         } else {
           rt.prefs = Object.assign({}, storage.DEFAULT_PREFS, remP);
+          if(!obj.notices){rt.notices=Object.create(null);await store.saveMeta('notices',{})}
         }
         rt.prefs.unsyncedOps = 0;
         await store.saveGlobalPrefs(rt.prefs);
+      }
+      if(obj.notices && typeof obj.notices==='object'){
+        rt.notices=Object.assign(Object.create(null),isSmart?rt.notices:{},obj.notices);
+        await store.saveMeta('notices',rt.notices);
       }
       if (obj.gradesArchive && typeof obj.gradesArchive === 'object') {
         if (isSmart && rt.gradesArchive && Array.isArray(rt.gradesArchive.records) && rt.gradesArchive.records.length > 0) {
@@ -7596,6 +8575,20 @@
           await loadCampusCache();
         }
       }
+      await store.commitRestore();
+      }catch(error){
+        Object.assign(rt,previous);
+        try{await store.recoverRestore(snapshot)}
+        catch(rollbackError){
+          rt.restoreBlocked=true;
+          blocker.textContent='回滚未完成，已暂停操作。请释放空间并重新打开，系统将重试恢复。';
+          throw Error('回滚未完成，请重启');
+        }
+        throw Error('已回滚到导入前状态 · '+error.message);
+      }finally{
+        if(!rt.restoreBlocked){rt.restoring=false;blocker.remove()}
+      }
+      if(libraryIndex)libraryIndex.committed=true;
       rt.coursesList = await store.listCourses();
       await rebuildCourseSearchCache();
       const curCid = (rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId) || rt.prefs.lastCourseId || (rt.coursesList[0] && rt.coursesList[0].courseId) || '';
@@ -7604,8 +8597,11 @@
       applyFontStyle();
       applyFontSize();
       renderAll();
-      if (rt.space === 'portal') renderPortalView(false);
-      else if (rt.space === 'campus') renderCampusView();
+      if(rt.space==='today')renderTodayView();
+      else if(rt.space==='schedule')renderScheduleView();
+      else if(rt.space==='grades')renderGradesView();
+      else if(rt.space==='campus')renderCampusView();
+      renderRail();
       closeModal('settings-modal');
       closeModal('update-modal');
       showToast(`已${isSmart ? '智能合并' : '完整恢复'}整机备份（${progCnt} 门进度${customCnt ? ` · ${customCnt} 门自导课` : ''}）`);
@@ -7652,11 +8648,19 @@
   }
 
   // ===== Event Delegation =====
+  document.addEventListener('change',e=>{
+    const key=e.target.dataset.motionPref;
+    if(key==='burnMode'||key==='burnDuration'){
+      rt.prefs[key]=e.target.value;syncUiMotion();store.saveGlobalPrefs(rt.prefs);
+    }
+  });
   document.addEventListener('click', async function (e) {
+    markNavigation(e.target.closest('[data-act],[data-open]'));
     const openBtn = e.target.closest('[data-open]');
     if (openBtn) {
       const targetModal = openBtn.getAttribute('data-open');
       if (targetModal === 'cheat-modal') rt.cheatHighlight = '';
+      if (targetModal === 'settings-modal') settingsOwner = openBtn;
       openModal(targetModal);
       return;
     }
@@ -7679,6 +8683,8 @@
     const id = el.getAttribute('data-id');
     const val = el.getAttribute('data-val');
 
+    if(act==='pin-course'){rt.prefs.pinnedCourse=rt.prefs.pinnedCourse===val?'':val;renderRail();await store.saveGlobalPrefs(rt.prefs);return}
+    if(act==='pin-study-rail'){rt.prefs.pinStudyRail=!rt.prefs.pinStudyRail;syncRailBodyClasses();el.setAttribute('aria-pressed',String(rt.prefs.pinStudyRail));await store.saveGlobalPrefs(rt.prefs);return}
     if (act === 'delete-course') {
       e.stopPropagation();
       openDeleteCourseModal(val);
@@ -7796,7 +8802,12 @@
         }
         if (rt.space === 'portal') refreshPortalStatusOnly();
         showToast(p.isBuiltin ? '已删除内置课程并释放内存，12 秒内可撤销' : '已删除课程，12 秒内可在书架撤销');
-        renderBookshelfModal();
+        renderBookshelfModal();renderRail();
+        if(rt.deletedCourseUndo){
+          document.querySelector('.undo-course')?.remove();
+          const b=document.createElement('button');b.className='btn-soft undo-course';b.dataset.act='undo-delete-course';b.textContent='撤销删除';
+          document.body.append(b);setTimeout(()=>b.remove(),12000);
+        }
       } catch (err) { showToast(err.message); }
       return;
     }
@@ -7807,7 +8818,7 @@
       return;
     }
     if (act === 'undo-delete-course') {
-      await restoreDeletedCourse();
+      document.querySelector('.undo-course')?.remove();await restoreDeletedCourse();renderRail();
       return;
     }
     if (act === 'toggle-bookshelf-manage') {
@@ -8133,6 +9144,8 @@
       if (!name || !score) { showToast('请填写课程名称与成绩'); return; }
       const rec = grades.normRecord({
         id: rt.gradeEditId || undefined,
+        courseCode:document.getElementById('gr-inp-code').value.trim(),
+        independent:document.getElementById('gr-independent').checked,
         term, credit, courseName: name, rawScore: score, category: cat, examType, source: 'manual'
       });
       if (rt.gradeEditId) {
@@ -8304,6 +9317,7 @@
       return;
     }
     if (act === 'settings-jump-sec') {
+      if (compactSettings.matches) { changeSettingsPage(val); return; }
       const body = document.getElementById('settings-body');
       const seg = document.getElementById('seg-settings-anchor');
       if (seg) {
@@ -8311,13 +9325,7 @@
         setSegActiveInPlace(seg, val, true);
       }
       const sec = document.getElementById(val);
-      if (body && sec) {
-        settingsSpyLockUntil = performance.now() + 750;
-        const anchorBar = body.querySelector('.settings-anchor-bar');
-        const anchorH = (anchorBar ? anchorBar.offsetHeight : 48) + 8;
-        const targetTop = body.scrollTop + (sec.getBoundingClientRect().top - body.getBoundingClientRect().top) - anchorH;
-        body.scrollTo({ top: Math.max(0, targetTop), behavior: 'smooth' });
-      }
+      if (body && sec) scrollSettingsTo(body, sec);
       return;
     }
     if (act === 'copy-room-diag') {
@@ -8331,7 +9339,8 @@
       rt.bookshelfTab = (val === 'prompt' || val === 'raw' || val === 'chunk') ? val : 'import';
       const seg = el.closest('.tier-seg');
       if (seg) setSegActiveInPlace(seg, rt.bookshelfTab, true);
-      setTimeout(() => renderBookshelfModal(), 210);
+      if(seg)for(const b of seg.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b===el));
+      await renderBookshelfModal(true);
       return;
     }
     if (act === 'toggle-paste-json') {
@@ -8368,7 +9377,8 @@
       rt.promptDraft.scenario = val === 'photo' ? 'photo' : 'full';
       const seg = el.closest('.tier-seg');
       if (seg) setSegActiveInPlace(seg, rt.promptDraft.scenario, true);
-      setTimeout(() => renderBookshelfModal(), 210);
+      const pre = document.getElementById('prompt-preview-pre');
+      if (pre) pre.textContent = buildAiCoursePrompt(rt.promptDraft);
       return;
     }
     if (act === 'prompt-toggle-kind') {
@@ -8404,96 +9414,8 @@
       return;
     }
     // Serenty v3.2 · AI Vault, Socratic Tutor, Variants, Notice Batch & Today Brief
-    if (act === 'ai-toggle-enabled') {
-      triggerHaptic('toggle');
-      const next = Object.assign({}, rt.aiCfg, { enabled: !(rt.aiCfg && rt.aiCfg.enabled !== false) });
-      rt.aiCfg = await aiClient.saveConfig(next);
-      renderSettingsModal();
-      renderAll();
-      if (rt.space === 'today') renderTodayView();
-      return;
-    }
-    if (act === 'ai-set-provider') {
-      const p = aiClient.PRESETS[val];
-      if (!p) return;
-      const urlEl = document.getElementById('ai-base-url');
-      const modEl = document.getElementById('ai-model-name');
-      const keyEl = document.getElementById('ai-api-key');
-      const next = {
-        enabled: rt.aiCfg ? rt.aiCfg.enabled !== false : true,
-        provider: val,
-        baseUrl: val === 'custom' ? ((urlEl && urlEl.value) || '') : p.baseUrl,
-        model: val === 'custom' ? ((modEl && modEl.value) || '') : p.model,
-        apiKey: (keyEl && keyEl.value) || (rt.aiCfg && rt.aiCfg.apiKey) || ''
-      };
-      rt.aiCfg = next;
-      rt.aiTestState = null;
-      renderSettingsModal();
-      return;
-    }
-    if (act === 'ai-toggle-show-key') {
-      rt.aiShowKey = !rt.aiShowKey;
-      const keyEl = document.getElementById('ai-api-key');
-      if (keyEl) {
-        keyEl.type = rt.aiShowKey ? 'text' : 'password';
-        keyEl.setAttribute('data-no-trail', '1');
-        el.innerHTML = ic(rt.aiShowKey ? 'eyeOff' : 'eye', 'ic-sm');
-      }
-      return;
-    }
-    if (act === 'ai-save-cfg') {
-      const baseUrl = ((document.getElementById('ai-base-url') || {}).value || '').trim();
-      const model = ((document.getElementById('ai-model-name') || {}).value || '').trim();
-      const apiKey = ((document.getElementById('ai-api-key') || {}).value || '').trim();
-      if (baseUrl) {
-        const v = aiClient.validateEndpoint(baseUrl);
-        if (!v.ok) {
-          rt.aiTestState = { testing: false, ok: false, msg: v.error };
-          renderSettingsModal();
-          showToast(v.error);
-          return;
-        }
-      }
-      rt.aiCfg = await aiClient.saveConfig({
-        enabled: rt.aiCfg ? rt.aiCfg.enabled !== false : true,
-        provider: (rt.aiCfg && rt.aiCfg.provider) || 'deepseek',
-        baseUrl, model, apiKey
-      });
-      rt.aiTestState = { testing: false, ok: isAiReady(), msg: isAiReady() ? '已保存至本机独立加密保险箱，AI 私教与辅助拆解已就绪。' : '已保存，填写有效 API Key 后即可启用。' };
-      renderSettingsModal();
-      renderAll();
-      if (rt.space === 'today') renderTodayView();
-      showToast(isAiReady() ? 'AI 底座已就绪' : 'AI 配置已保存');
-      return;
-    }
-    if (act === 'ai-test-conn') {
-      const baseUrl = ((document.getElementById('ai-base-url') || {}).value || '').trim();
-      const model = ((document.getElementById('ai-model-name') || {}).value || '').trim();
-      const apiKey = ((document.getElementById('ai-api-key') || {}).value || '').trim();
-      const probeCfg = {
-        enabled: true,
-        provider: (rt.aiCfg && rt.aiCfg.provider) || 'deepseek',
-        baseUrl, model, apiKey
-      };
-      rt.aiCfg = probeCfg;
-      rt.aiTestState = { testing: true, ok: false, msg: '' };
-      renderSettingsModal();
-      const res = await aiClient.testConnection(probeCfg);
-      rt.aiTestState = {
-        testing: false,
-        ok: res.ok,
-        msg: res.ok ? `连通成功（${res.latencyMs}ms · 回复：${res.reply || 'OK'}）` : `连通失败：${res.error}`
-      };
-      renderSettingsModal();
-      return;
-    }
-    if (act === 'ai-clear-key') {
-      rt.aiCfg = await aiClient.clearKey();
-      rt.aiTestState = { testing: false, ok: true, msg: '已清空 API Key，已恢复为纯离线零干扰双模复制模式。' };
-      renderSettingsModal();
-      renderAll();
-      if (rt.space === 'today') renderTodayView();
-      showToast('已清空 AI API Key');
+    if (['ai-toggle-enabled','ai-set-provider','ai-toggle-show-key','ai-save-cfg','ai-test-conn','ai-clear-key'].includes(act)) {
+      await settingsAiAction(act,val,el);
       return;
     }
     if (act === 'open-ai-tutor') {
@@ -8515,6 +9437,7 @@
       const ts = rt.aiTutorByQid[id];
       if (ts) {
         if (ts.streamReqId) { aiClient.cancelRequest(ts.streamReqId); ts.streamReqId = ''; }
+        ts.version=(ts.version||0)+1;
         ts.loading = false;
         ts.open = false;
         refreshAiTutorDomInPlace(id);
@@ -8524,8 +9447,11 @@
     if (act === 'ai-tutor-stop') {
       const ts = rt.aiTutorByQid[id];
       if (ts && ts.streamReqId) {
+        ts.version=(ts.version||0)+1;
         aiClient.cancelRequest(ts.streamReqId);
-        ts.streamReqId = '';
+        ts.streamReqId = '';ts.loading=false;
+        if(ts.streamBuf)ts.messages.push({role:'assistant',content:ts.streamBuf,label:'已停止'});
+        ts.streamBuf='';refreshAiTutorDomInPlace(id);
       }
       return;
     }
@@ -8572,7 +9498,8 @@
       const raw = ta ? ta.value : (rt.noticeRawText || '');
       rt.noticeRawText = raw;
       if (!raw.trim()) { showToast('请先粘贴通知正文'); return; }
-      rt.aiNoticeLoading = true;
+      if(raw.length>4000){showToast('超过 AI 单次范围，请分段处理或使用离线识别保留全文');return}
+      rt.aiNoticeSource=raw;rt.aiNoticeLoading = true;
       rt.aiNoticeDrafts = null;
       if (rt.space === 'today') renderTodayView(); else if (rt.space === 'schedule') renderScheduleView();
       try {
@@ -8583,11 +9510,22 @@
         const clean = arr.map(it => ({
           title: String((it && it.title) || '').trim().slice(0, 60),
           dueDate: String((it && it.dueDate) || '').trim(),
-          dueTime: String((it && it.dueTime) || '23:59').trim(),
+          dueTime: String((it && it.dueTime) || '').trim(),
           courseName: String((it && it.courseName) || '').trim(),
           checked: true
         })).filter(it => !!it.title);
         if (clean.length === 0) throw new Error('未识别出明确待办事项');
+        const parsed=today.parseNoticeToTodoDraft(raw,known,today.getNowDate());
+        if(clean.length===1&&parsed){
+          const {title,courseName,dateWarning,...fields}=parsed;
+          Object.assign(clean[0],fields);
+        }else{
+          const parts=raw.split(/[，,；;。！!\n]/).map(x=>today.parseNoticeToTodoDraft(x,known,today.getNowDate())).filter(Boolean);
+          for(const it of clean){
+            const matched=parts.filter(x=>x.dueDate&&x.dueDate===it.dueDate&&x.dueTime===it.dueTime);
+            if(!matched.length){it.dueDate='';it.dueTime=''}
+          }
+        }
         rt.aiNoticeDrafts = clean;
       } catch (err) {
         showToast('AI 拆解失败：' + ((err && err.message) || '已保留离线识别'));
@@ -8607,21 +9545,8 @@
       const chks = Array.from(document.querySelectorAll('.ai-notice-chk'));
       const picked = batch.filter((it, idx) => chks[idx] ? chks[idx].checked : it.checked !== false);
       if (picked.length === 0) { showToast('请至少勾选 1 条待办'); return; }
-      rt.prefs.todos = Array.isArray(rt.prefs.todos) ? rt.prefs.todos : [];
-      picked.reverse().forEach(it => {
-        rt.prefs.todos.unshift({
-          id: 'td_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-          title: it.title, dueDate: it.dueDate, dueTime: it.dueTime || '23:59',
-          courseName: it.courseName || '', done: false, doneAt: 0, createdAt: Date.now()
-        });
-      });
-      rt.aiNoticeDrafts = null;
-      rt.noticeRawText = '';
-      rt.noticePanelOpen = false;
-      await store.saveGlobalPrefs(rt.prefs);
-      renderRail();
-      if (rt.space === 'today') renderTodayView(); else if (rt.space === 'schedule') renderScheduleView();
-      showToast(`已确认加入 ${picked.length} 条待办`);
+      if(rt.aiNoticeSource!==rt.noticeRawText){showToast("原文已改变，请重新拆解");return}
+      await commitNotice(picked.map(({checked,...item})=>item),rt.noticeRawText);
       return;
     }
     if (act === 'today-toggle-ai-brief') {
@@ -8673,25 +9598,42 @@
       try { await handle.promise; } catch (e) {}
       return;
     }
-    if (act === 'toggle-rail') { toggleRailOrDrawer(); return; }
+    if(act==='workspace-back'){goBackSpace();return}
+    if (act === 'toggle-rail') {
+      toggleRailOrDrawer();
+      if(!inDrawerMode())document.querySelector('.rail-collapse-btn')?.focus({preventScroll:true});
+      return;
+    }
     if (act === 'close-rail-or-drawer') {
-      if ((window.innerWidth || 1024) < 960 || rt.space === 'study') setNavDrawerOpen(false);
-      else { rt.railCollapsed = true; syncRailBodyClasses(); }
+      if(document.body.classList.contains('study-fixed')){rt.prefs.pinStudyRail=false;syncRailBodyClasses();await store.saveGlobalPrefs(rt.prefs)}
+      else if(innerWidth<960||rt.space==='study')setNavDrawerOpen(false);
+      else { toggleRailOrDrawer();visibleToggle()?.focus({preventScroll:true}); }
       return;
     }
-    if (act === 'rail-open-course') {
-      setNavDrawerOpen(false);
-      if (val && (!rt.course || rt.course.courseMeta.courseId !== val)) {
-        await activateCourse(val, false);
-      }
-      enterSpace('study');
+    if(act==='ink-card'){
+      const q=rt.idx?.qMap.get(id);
+      if(!q||rt.mock)return;
+      clearAutoNext();
+      const origin=inkQuestion(rt.course.courseMeta.courseId,q,rt.progress);
+      origin.topic=rt.idx.topicMap.get(q.topicId)?.name||'';
+      if(rt.progress.records?.[id]?.status)origin.explanation=strip(q.expBrief||q.expTeach?.intuition||q.answerHtml||'').slice(0,260);
+      try{
+        await UQ.ink.fromCard({store,origin,questions:inkQuestions,jump:inkJump,toast:showToast,
+          openLibrary:()=>showCourseLibrary(origin.cid)});
+      }catch(e){showToast(e.message)}
       return;
     }
+    if(act==='rail-open-course'||act==='library-home')return showCourseLibrary(val,el.dataset.file);
     if (act === 'focus-set-visual') { applyFocusVisualMode(val); return; }
     if (act === 'toggle-eva-info') { rt.evaInfoOpen = !rt.evaInfoOpen; renderCampusView(); return; }
     if (act === 'schedule-set-subtab') {
+      const tabs=['timetable','todos','rooms'],before=tabs.indexOf(rt.scheduleSubTab);
+      if(val!=='rooms')resetLiveRooms();
       rt.scheduleSubTab = val;
       renderScheduleView();
+      const host=document.getElementById('schedule-view');
+      host.querySelector('.v3-subtab.is-active')?.focus({preventScroll:true});
+      if(before!==tabs.indexOf(val))moveWorkspace(host.querySelector('.schedule-panel'),before>tabs.indexOf(val));
       if (val === 'rooms' && isHrbustMode() && campus.isSupported() && !rt.campus.roomFormMeta && rt.campus.loggedIn) {
         initRoomQueryForm();
       }
@@ -8757,7 +9699,7 @@
       const known = getVisibleCourses().map(c => c.title);
       const draft = today.parseNoticeToTodoDraft(raw, known, today.getNowDate());
       if (!draft) { showToast('请先粘贴通知正文'); return; }
-      rt.noticeDraft = draft;
+      rt.noticeDraft = draft;rt.noticeSource=raw;
       if (rt.space === 'today') renderTodayView();
       else if (rt.space === 'schedule') renderScheduleView();
       return;
@@ -8770,25 +9712,51 @@
     }
     if (act === 'confirm-notice-todo') {
       const title = (document.getElementById('notice-draft-title')?.value || '').trim();
-      const dueDate = (document.getElementById('notice-draft-date')?.value || '').trim();
-      const dueTime = (document.getElementById('notice-draft-time')?.value || '').trim();
+      const fields=readNoticeFields(el.closest('.v3-notice-draft'));
+      if(!fields)return;
       const courseName = (document.getElementById('notice-draft-course')?.value || '').trim();
       if (!title) { showToast('请输入待办标题'); return; }
-      rt.prefs.todos = Array.isArray(rt.prefs.todos) ? rt.prefs.todos : [];
-      rt.prefs.todos.unshift({
-        id: 'td_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
-        title, dueDate, dueTime, courseName, done: false, doneAt: 0, createdAt: Date.now()
-      });
-      rt.noticeDraft = null;
-      rt.noticeRawText = '';
-      rt.noticePanelOpen = false;
-      await store.saveGlobalPrefs(rt.prefs);
-      renderRail();
-      if (rt.space === 'today') renderTodayView();
-      else if (rt.space === 'schedule') renderScheduleView();
-      showToast('已加入待办 DDL');
+      const raw=document.getElementById('notice-raw-input')?.value||rt.noticeRawText;
+      if(raw!==rt.noticeSource){showToast('原文有修改，请重新识别');return}
+      await commitNotice([{title,...fields,courseName}],raw);
       return;
     }
+    if(act==='batch-finish'||act==='batch-undo'){
+      if(rt.batchSaving)return;
+      const undo=act==='batch-undo',last=rt.undoBatch;
+      if(undo&&!last)return;
+      const ids=undo?last.ids:[...document.querySelectorAll('#schedule-view [data-group]')].filter(x=>x.dataset.group===val).map(x=>x.querySelector('[data-act=toggle-todo]').dataset.id);
+      if(!ids.length)return;
+      const keys=new Set(ids),at=Date.now();
+      const todos=rt.prefs.todos.map(t=>{
+        if(!keys.has(t.id)||(undo?(!t.done||t.doneAt!==last.at):t.done))return t;
+        return {...t,done:!undo,doneAt:undo?0:at,updatedAt:at};
+      });
+      rt.batchSaving=true;
+      try{
+        await store.saveGlobalPrefs({...rt.prefs,todos});
+        rt.prefs.todos=todos;rt.undoBatch=undo?null:{ids,at};
+        redrawTodos();showToast(undo?'已撤销批量完成':'已完成 '+ids.length+' 项，可撤销');
+      }catch(e){await store.saveGlobalPrefs(rt.prefs).catch(()=>{});showToast('保存失败，请重试')}
+      finally{rt.batchSaving=false}
+      return;
+    }
+    if(act==='more-todos'){rt.todoLimit=(rt.todoLimit||60)+60;renderScheduleView();return}
+    if(act==='todo-read'){
+      const entry=el.closest('.notice-entry'),body=entry.querySelector('.notice-full');
+      const item=rt.prefs.todos.find(x=>x.id===id);
+      if(!item)return;
+      const expand=body.hidden;
+      body.textContent=expand?rt.notices?.[item.noticeId]?.text||'':'';
+      body.hidden=!expand;
+      const preview=entry.querySelector('.notice-preview');
+      if(preview)preview.hidden=expand;
+      el.setAttribute('aria-expanded',String(expand));
+      el.textContent=expand?'收起':'全文';
+      return;
+    }
+
+    if(act==='todo-detail'){openTodo(rt.prefs.todos.find(x=>x.id===id));return}
     if (act === 'toggle-todo') {
       const list = Array.isArray(rt.prefs.todos) ? rt.prefs.todos : [];
       const item = list.find(t => t && t.id === id);
@@ -8802,7 +9770,13 @@
       return;
     }
     if (act === 'delete-todo') {
+      const old=rt.prefs.todos.find(x=>x.id===id);
+      if(!await UQ.controls.confirm('删除这条待办？'))return;
       rt.prefs.todos = (rt.prefs.todos || []).filter(t => t && t.id !== id);
+      if(old?.noticeId&&!rt.prefs.todos.some(x=>x.noticeId===old.noticeId)){
+        await store.saveGlobalPrefs(rt.prefs);
+        delete rt.notices[old.noticeId];await store.saveMeta('notices',rt.notices);
+      }
       await store.saveGlobalPrefs(rt.prefs);
       renderRail();
       if (rt.space === 'today') renderTodayView();
@@ -8903,7 +9877,7 @@
       await store.saveGlobalPrefs(rt.prefs);
       return;
     }
-    if (act === 'open-focus') { closeAllModals(); openFocusMode(); return; }
+    if (act === 'open-focus') { setNavDrawerOpen(false);closeAllModals(); openFocusMode(); return; }
     if (act === 'replay-splash') {
       closeAllModals();
       if (UQ.particles && typeof UQ.particles.playSplash === 'function') {
@@ -8937,7 +9911,7 @@
     }
     if (act === 'toggle-add-course-form') {
       rt.campusAddCourseOpen = !rt.campusAddCourseOpen;
-      renderCampusView();
+      renderCampusModal();
       return;
     }
     if (act === 'save-custom-course') {
@@ -8953,20 +9927,26 @@
         weeks: (document.getElementById('gen-tt-weeks')?.value || '1-16周').trim() || '1-16周',
         source: 'manual'
       };
+      const clashes=(rt.prefs.customTimetable||[]).filter(x=>x.weekday===entry.weekday&&x.periodIdx===entry.periodIdx&&
+        Array.from({length:30},(_,i)=>i+1).some(w=>campus.isActiveInWeek(x.weeks,w)&&campus.isActiveInWeek(entry.weeks,w)));
+      if(clashes.some(x=>x.courseName===name&&x.weeks===entry.weeks&&x.location===entry.location)){showToast('这门课程已在课表中');return}
+      if(clashes.length&&!await UQ.controls.confirm('该时段与 '+clashes.map(x=>x.courseName).join('、')+' 有重合，仍要添加吗？'))return;
       rt.prefs.customTimetable = (rt.prefs.customTimetable || []).concat([entry]);
       await store.saveGlobalPrefs(rt.prefs);
       rt.campusAddCourseOpen = false;
-      renderCampusView();
+      renderCampusModal();
       showToast(`已添加课程《${name}》`);
       return;
     }
     if (act === 'delete-custom-course') {
       const idx = parseInt(el.getAttribute('data-idx'), 10);
       if (idx >= 0 && Array.isArray(rt.prefs.customTimetable)) {
+        const c=rt.prefs.customTimetable[idx];
+        if(!c||!await UQ.controls.confirm('从课表中移除《'+(c.courseName||c.title||'未命名')+'》的这条排课？题库和资料会保留。'))return;
         rt.prefs.customTimetable.splice(idx, 1);
         rt.campus.ttSelectedEntry = null;
         await store.saveGlobalPrefs(rt.prefs);
-        renderCampusView();
+        renderCampusModal();
         showToast('已删除该课程');
       }
       return;
@@ -8976,7 +9956,7 @@
       const en = (rt.prefs.customTimetable || [])[ei];
       if (en) {
         rt.campus.ttSelectedEntry = { _custom: true, _idx: ei, title: en.courseName, location: en.location, teacher: en.teacher, weekSpec: en.weeks };
-        renderCampusView();
+        renderCampusModal();
       }
       return;
     }
@@ -8990,7 +9970,7 @@
           rt.prefs.customTimetable = [];
           rt.campus.ttSelectedEntry = null;
           await store.saveGlobalPrefs(rt.prefs);
-          renderCampusView();
+          renderCampusModal();
           showToast('已清空课表');
         }
       });
@@ -9030,7 +10010,7 @@
       return;
     }
     if (act === 'switch-course-go-study') {
-      await activateCourse(val, false);
+      closeAllModals();setNavDrawerOpen(false);if(!await activateCourse(val, false))return;
       enterSpace('study');
       return;
     }
@@ -9039,8 +10019,12 @@
       return;
     }
     if (act === 'campus-set-tab') {
+      const prevTab=rt.campus.activeTab;
       rt.campus.activeTab = val;
       renderCampusModal();
+      const host=document.getElementById('campus-view');
+      host.querySelector('[data-act="campus-set-tab"][data-val="'+CSS.escape(val)+'"]')?.focus({preventScroll:true});
+      if(prevTab!==val)moveWorkspace(host,val==='exams');
       if (val === 'rooms' && !rt.campus.roomFormMeta && rt.campus.loggedIn) initRoomQueryForm();
       if (val === 'eva' && rt.campus.evaPlan.length === 0 && rt.campus.loggedIn) syncCampusEvaList();
       if (val === 'timetable' && !rt.campus.timetable && rt.campus.loggedIn) syncCampusTimetable();
@@ -9138,7 +10122,11 @@
     if (act === 'tt-close-detail') { rt.campus.ttSelectedEntry = null; renderCampusModal(); return; }
     if (act === 'campus-init-rooms') { await initRoomQueryForm(); return; }
     if (act === 'campus-query-rooms') { await runLiveRoomQuery(); return; }
-    if (act === 'room-period-filter') { rt.campus.roomPeriodFilter = val; renderCampusModal(); return; }
+    if (act === 'room-period-filter') {
+      rt.campus.roomPeriodFilter = val; renderCampusModal();
+      document.querySelector('#schedule-view [data-act=room-period-filter][data-val="'+CSS.escape(val)+'"]')?.focus({preventScroll:true});
+      return;
+    }
     if (act === 'campus-sync-eva') { await syncCampusEvaList(); return; }
     if (act === 'eva-set-all-exc') {
       (rt.campus.evaPlan || []).forEach(it => { if (it.status !== 'done') it.tier = 'excellent'; });
@@ -9567,7 +10555,14 @@
       rec.starredUpdatedAt = now;
       rt.progress.records[id] = rec;
       if (rec.starred && UQ.particles && rt.prefs.particlesEnabled !== false) UQ.particles.burstStar(el);
-      saveProg(true); patchCardInPlace(id);
+      saveProg(true);
+      if(rt.onlyStarred||!el.closest('.q-card'))patchCardInPlace(id);
+      else{
+        el.classList.toggle('on-star',rec.starred);
+        el.setAttribute('aria-pressed',String(rec.starred));
+        const label=el.querySelector('span');if(label)label.textContent=rec.starred?'已星标':'星标';
+        updateWorkbenchInPlace(id,rt.lastRenderedIds||getFilteredIds());
+      }
       showToast(rec.starred ? '已加星标收藏' : '已取消星标');
       return;
     }
@@ -9614,14 +10609,21 @@
     if (act === 'open-lb') { openLightbox(el.getAttribute('data-asset-id'), el.getAttribute('data-cap')); return; }
     if (act === 'toggle-zen') { rt.zenMode = !rt.zenMode; applyZen(); return; }
     if (act === 'toggle-wb') { rt.prefs.sidebarOpen = !rt.prefs.sidebarOpen; await store.saveGlobalPrefs(rt.prefs); renderWorkbench(rt.lastRenderedIds); return; }
+    if(act==='follow-system'){
+      rt.prefs.followSystem=!rt.prefs.followSystem;
+      el.setAttribute('aria-pressed',String(rt.prefs.followSystem));
+      if(rt.prefs.followSystem){rt.prefs.theme=systemDark.matches?'dark':'light';applyTheme(e);syncThemeChecks()}
+      await store.saveGlobalPrefs(rt.prefs);return;
+    }
     if (act === 'toggle-theme') {
+      rt.prefs.followSystem=false;
       triggerHaptic('toggle');
       rt.prefs.theme = rt.prefs.theme === 'dark' ? 'light' : 'dark';
       if (el.classList.contains('toggle-btn')) {
         el.setAttribute('aria-pressed', String(rt.prefs.theme === 'dark'));
         pulseToggleStretch(el);
       }
-      applyTheme(e); await store.saveGlobalPrefs(rt.prefs);
+      applyTheme(e);syncThemeChecks();await store.saveGlobalPrefs(rt.prefs);
       return;
     }
     if (act === 'set-font-style') {
@@ -9769,7 +10771,7 @@
       syncSheetCurHighlight(idx);
       const finishJump = () => {
         if (fromSheet) closeModal('sheet-modal');
-        if (fromDrawer) closeModal('workbench-drawer');
+        if (fromDrawer || (fromSheet && wbReturn)) closeModal('workbench-drawer');
         renderAll();
         if (rt.prefs.viewMode === 'focus') {
           window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -9856,6 +10858,15 @@
       document.getElementById('file-import-prog').click();
       return;
     }
+    if(act==='restore-previous'){
+      const snap=await store.loadMeta('before_restore');
+      if(!snap){showToast('尚无导入前快照');return}
+      if(await UQ.controls.confirm('用上次导入前的快照恢复已有记录？新增加的课程会保留。')){
+        const mode=rt.mergeMode;rt.mergeMode='replace';
+        try{await importBackupOrProgressObj(snap)}finally{rt.mergeMode=mode}
+      }
+      return;
+    }
     if (act === 'restore-auto-backup') {
       if (!UQ.updater || typeof UQ.updater.loadAutoPreUpdateBackup !== 'function') return;
       try {
@@ -9869,10 +10880,16 @@
       const br = store.getBridge && store.getBridge();
       if (!br) return;
       try {
+        await flushSaveProgNow();await store.retryWrites();
         const res = act === 'choose-data-dir' ? await br.chooseDataDir() : await br.resetDataDir();
         if (!res) return;
-        store.resetRuntimeCachesForDirChange(res);
+        cachedStudy.clear();rt.courseSearchCache.clear();store.resetRuntimeCachesForDirChange(res);
+        rt.course=null;rt.progress=null;rt.idx=null;++courseEpoch;
+        rt.gradesArchive=grades.normArchive(await store.loadGradesArchive());
+        rt.coursePatches=await store.loadCoursePatches()||{};
+        rt.courseVariants=await store.loadCourseVariants()||{};
         rt.prefs = await store.loadGlobalPrefs();
+    rt.notices=Object.assign(Object.create(null),await store.loadMeta('notices')||{});
         applyTheme(); applyFontStyle();
         const list = await store.listCourses();
         rt.coursesList = list;
@@ -10025,15 +11042,25 @@
 
   // Focus Astrolabe button bindings
   const focusToggleBtn = document.getElementById('focus-toggle-btn');
-  if (focusToggleBtn) focusToggleBtn.addEventListener('click', () => {
-    rt.focusRunning = !rt.focusRunning;
-    focusToggleBtn.textContent = rt.focusRunning ? '暂停' : '继续专注';
-    if (rt.focusRunning) {
-      focusInterval = setInterval(() => {
-        if (rt.focusSec > 0) { rt.focusSec--; updateFocusTimerDom(); }
-        else { clearInterval(focusInterval); focusInterval = null; rt.focusRunning = false; focusToggleBtn.textContent = '已完成'; }
-      }, 1000);
-    } else if (focusInterval) { clearInterval(focusInterval); focusInterval = null; }
+  let focusEnd=0;
+  function refreshFocusCountdown(){
+    if(!rt.focusRunning)return;
+    rt.focusSec=Math.max(0,Math.ceil((focusEnd-Date.now())/1000));updateFocusTimerDom();
+    if(!rt.focusSec){
+      clearInterval(focusInterval);focusInterval=null;rt.focusRunning=false;
+      focusToggleBtn.textContent='重新开始';
+    }
+  }
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshFocusCountdown()});
+  if(focusToggleBtn)focusToggleBtn.addEventListener('click',()=>{
+    if(rt.focusRunning){
+      refreshFocusCountdown();clearInterval(focusInterval);focusInterval=null;rt.focusRunning=false;
+      focusToggleBtn.textContent=rt.focusSec?'继续专注':'重新开始';return;
+    }
+    if(!rt.focusSec)rt.focusSec=25*60;
+    focusEnd=Date.now()+rt.focusSec*1000;rt.focusRunning=true;
+    focusToggleBtn.textContent='暂停';refreshFocusCountdown();
+    focusInterval=setInterval(refreshFocusCountdown,500);
   });
   const focusResetBtn = document.getElementById('focus-reset-btn');
   if (focusResetBtn) focusResetBtn.addEventListener('click', () => {
@@ -10047,10 +11074,10 @@
   async function startConsolidationRound(courseId) {
     const cid = courseId || (rt.course && rt.course.courseMeta && rt.course.courseMeta.courseId) || '';
     if (cid && (!rt.course || rt.course.courseMeta.courseId !== cid)) {
-      await activateCourse(cid, false);
+      if(!await activateCourse(cid, false))return;
     }
     if (!rt.idx || !rt.progress) return;
-    const dueIds = engine.getDueConsolidationIds(rt.idx, rt.progress);
+    const dueIds = dueFor(rt.idx,rt.progress,rt.course?.courseMeta.courseId);
     if (dueIds.length === 0) {
       showToast('当前没有到期的巩固题目');
       return;
@@ -10068,7 +11095,7 @@
       delete rt.feedbackById[qid];
       const q = rt.idx.qMap.get(qid);
       const rec = rt.progress.records[qid];
-      if (rec) { rec.status = 'unseen'; rec.choice = null; }
+      // The current round is transient. Keep the last recorded answer until submission.
       if (q && (q.kind === 'single' || q.kind === 'multi') && q.allowOptionShuffle !== false) {
         rt.progress.optOrder[qid] = engine.shuffleDifferent(engine.getOptOrder(q, rt.progress));
       }
@@ -10090,6 +11117,7 @@
 
   // Live input listeners for Safe Delete, AI Prompt Generator & Portal Command Capsule
   document.addEventListener('input', function (e) {
+    if(e.isComposing||document.querySelector('dialog[open]'))return;
     const tid = e.target && e.target.id;
     if (tid === 'portal-cmd-input') {
       clearInterval(portalTypingTimer);
@@ -10134,6 +11162,7 @@
     if (t.classList && t.classList.contains('room-sel')) {
       const name = t.getAttribute('data-name');
       const role = t.getAttribute('data-role');
+      resetLiveRooms();
       rt.campus.roomSelections[name] = t.value;
       if (role === 'area' || role === 'building') {
         cascadeRoomForm();
@@ -10174,7 +11203,7 @@
       const qid = e.target.getAttribute('data-ai-ask-for');
       const inp = e.target.querySelector('.ai-tutor-input');
       const txt = (inp && inp.value || '').trim();
-      if (!qid || !txt) return;
+      if (!qid || !txt || rt.aiTutorByQid[qid]?.loading) return;
       inp.value = '';
       await runAiTutorStep(qid, 3, txt);
       return;
@@ -10240,6 +11269,7 @@
   });
 
   document.addEventListener('keydown', function (e) {
+    if(document.querySelector('.ui-panel[open]'))return;
     const tid = e.target && e.target.id;
     if (tid === 'portal-cmd-input') {
       if (e.isComposing || imeComposing) return;
@@ -10287,6 +11317,7 @@
     if (resizeRaf) return;
     resizeRaf = requestAnimationFrame(() => {
       resizeRaf = 0;
+      syncRailBodyClasses();
       syncAllSegThumbs(document, false);
       const wbBtn = document.getElementById('st-wb-toggle-btn');
       if (wbBtn) wbBtn.style.display = window.innerWidth >= 1024 ? '' : 'none';
@@ -10312,6 +11343,7 @@
         drawer.style.background = '';
       };
       box.addEventListener('touchstart', (e) => {
+        if (drawer === wbPanel && rt.prefs.viewMode === 'list') return;
         if (!drawer.classList.contains('open') || !e.touches || e.touches.length !== 1) return;
         const tgt = e.target;
         if (tgt && tgt.closest && tgt.closest('input, textarea, select, [contenteditable="true"]')) return;
@@ -10370,17 +11402,19 @@
     const body = document.getElementById('settings-body');
     if (!body) return;
     let spyRaf = 0;
-    const unlockSpy = () => { settingsSpyLockUntil = 0; };
+    const unlockSpy = cancelSettingsScroll;
     body.addEventListener('wheel', unlockSpy, { passive: true });
     body.addEventListener('touchstart', unlockSpy, { passive: true });
     body.addEventListener('pointerdown', unlockSpy, { passive: true });
-    body.addEventListener('scrollend', unlockSpy, { passive: true });
+    body.addEventListener('keydown', e => {
+      if (['PageUp','PageDown','ArrowUp','ArrowDown','Home','End',' '].includes(e.key)) unlockSpy();
+    });
     body.addEventListener('scroll', () => {
-      if (performance.now() < settingsSpyLockUntil) return;
+      if (compactSettings.matches || settingsScrollFrame) return;
       if (spyRaf) return;
       spyRaf = requestAnimationFrame(() => {
         spyRaf = 0;
-        if (performance.now() < settingsSpyLockUntil) return;
+        if (compactSettings.matches || settingsScrollFrame) return;
         const seg = document.getElementById('seg-settings-anchor');
         if (!seg) return;
         const ids = ['set-sec-pref', 'set-sec-ai', 'set-sec-motion', 'set-sec-data'];
@@ -10529,6 +11563,12 @@
 
   // Conflict-free Keyboard Shortcuts (Spec 6.2)
   document.addEventListener('keydown', function (e) {
+    if(e.isComposing||document.querySelector('dialog[open]'))return;
+    if(e.target.matches?.('.v3-subtab[role=tab],.shelf-modes button') && ['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){
+      const items=[...e.target.parentElement.querySelectorAll('button')],n=items.length;
+      const idx=e.key==='Home'?0:e.key==='End'?n-1:(items.indexOf(e.target)+(e.key==='ArrowRight'?1:-1)+n)%n;
+      e.preventDefault();items[idx].focus();items[idx].click();return;
+    }
     if (e.key === 'F11') {
       e.preventDefault();
       const br = store.getBridge && store.getBridge();
@@ -10541,13 +11581,18 @@
       return;
     }
     if (e.key === 'Escape') {
+      if (listDrag?.drag || sheetReturn || rt.navDrawerOpen || railGesture?.drag) {handleBack();return}
+      if(!rt.portalStageFullscreen && !rt.focusOpen && !rt.zenMode && !document.querySelector('.modal-mask.open,.lb-mask.open') && !e.target.closest?.('input,select,textarea,[contenteditable]')){
+        goBackSpace();return;
+      }
       if (rt.portalStageFullscreen) { toggleStageFullscreen(false); return; }
       if (rt.focusOpen) { closeFocusMode(); return; }
       if (rt.zenMode && rt.space === 'study' && !document.querySelector('.modal-mask.open, .lb-mask.open')) {
         rt.zenMode = false; applyZen(); return;
       }
-      closeAllModals(); return;
+      if (!settingsBack()) closeAllModals(); return;
     }
+    if(e.isComposing||document.querySelector('dialog[open]'))return;
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) {
       if (rt.space === 'study' && rt.lastUndo && !document.querySelector('.modal-mask.open, .lb-mask.open')) {
         e.preventDefault();
@@ -10645,6 +11690,12 @@
   });
 
   function handleBack() {
+    if(listDrag?.drag){endListDrag();return true}
+    if(railGesture?.drag){endRailDrag();return true}
+    if(document.querySelector('.course-pop')){
+      document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));return true;
+    }
+    const dlg=Array.from(document.querySelectorAll('dialog[open]')).pop();if(dlg){if(dlg.dispatchEvent(new Event('cancel',{cancelable:true})))dlg.close();return true}
     if (UQ.particles && UQ.particles.hasActiveOverlay()) {
       UQ.particles.closeActiveOverlay();
       return true;
@@ -10664,16 +11715,13 @@
     const evaConfirm = document.getElementById('campus-eva-confirm-modal');
     if (evaConfirm && evaConfirm.classList.contains('open')) { closeModal('campus-eva-confirm-modal'); return true; }
     const wbDrawer = document.getElementById('workbench-drawer');
+    if (sheetReturn) { closeModal('sheet-modal'); return true; }
     if (wbDrawer && wbDrawer.classList.contains('open')) { closeModal('workbench-drawer'); return true; }
     const anyModal = document.querySelector('.modal-mask.open, .lb-mask.open');
-    if (anyModal) { closeAllModals(); return true; }
+    if (anyModal) { if (!settingsBack()) closeAllModals(); return true; }
     if (rt.navDrawerOpen) { setNavDrawerOpen(false); return true; }
     if (rt.space === 'study' && rt.zenMode) { rt.zenMode = false; applyZen(); return true; }
-    if (rt.space === 'schedule' || rt.space === 'grades' || rt.space === 'campus' || rt.space === 'study') {
-      enterSpace('today');
-      return true;
-    }
-    return false;
+    return goBackSpace();
   }
 
   // Expose light inspection API for self-test & future native bridge integration
@@ -10758,8 +11806,8 @@
     getCourseVariants: () => rt.courseVariants,
     setCourseVariants: async (v) => { rt.courseVariants = v || {}; await store.saveCourseVariants(rt.courseVariants); if (rt.course) await activateCourse(rt.course.courseMeta.courseId, false); },
     setAiMockTransport: (adapter) => { if (aiClient) aiClient.setMockTransport(adapter); },
-    saveAiConfig: async (cfg) => { rt.aiCfg = await aiClient.saveConfig(cfg); renderAll(); if (rt.space === 'today') renderTodayView(); return rt.aiCfg; },
-    clearAiKey: async () => { rt.aiCfg = await aiClient.clearKey(); renderAll(); if (rt.space === 'today') renderTodayView(); return rt.aiCfg; },
+    saveAiConfig: async (cfg) => { rt.aiCfg = publicAiConfig(await aiClient.saveConfig(cfg)); renderAll(); if (rt.space === 'today') renderTodayView(); return rt.aiCfg; },
+    clearAiKey: async () => { rt.aiCfg = publicAiConfig(await aiClient.clearKey()); renderAll(); if (rt.space === 'today') renderTodayView(); return rt.aiCfg; },
     isAiConfigured: () => isAiReady(),
     exportPureCoursePack: async (cid, opts) => {
       const rawPack = await store.loadCourse(cid);
@@ -10779,22 +11827,24 @@
   // ===== Bootstrap (Supports single or multi embedded courses + pinned startup space) =====
   async function boot() {
     await store.init();
-    rt.prefs = await store.loadGlobalPrefs();
-    try {
-      const savedGr = await store.loadGradesArchive();
-      rt.gradesArchive = grades.normArchive(savedGr);
-    } catch (e) { rt.gradesArchive = grades.createEmptyArchive(); }
-    try {
-      const savedPatches = await store.loadCoursePatches();
-      rt.coursePatches = (savedPatches && typeof savedPatches === 'object' && !Array.isArray(savedPatches)) ? savedPatches : {};
-    } catch (e) { rt.coursePatches = {}; }
-    try {
-      const savedVars = await store.loadCourseVariants();
-      rt.courseVariants = (savedVars && typeof savedVars === 'object' && !Array.isArray(savedVars)) ? savedVars : {};
-    } catch (e) { rt.courseVariants = {}; }
-    try {
-      if (aiClient) rt.aiCfg = await aiClient.loadConfig();
-    } catch (e) {}
+    try{if(await store.recoverRestore())setTimeout(()=>showToast('上次导入中断，已恢复导入前的记录'),1500)}
+    catch(e){document.body.textContent='恢复中断，已暂停写入。请检查设备空间与权限后重新打开。';return}
+    const [loadedPrefs, loadedNotices, savedGr, savedPatches, savedVars, loadedAi, loadedCampus] = await Promise.all([
+      store.loadGlobalPrefs(),
+      store.loadMeta('notices').catch(() => null),
+      store.loadGradesArchive().catch(() => null),
+      store.loadCoursePatches().catch(() => null),
+      store.loadCourseVariants().catch(() => null),
+      aiClient ? aiClient.loadConfig().catch(() => null) : Promise.resolve(null),
+      store.loadCampusState().catch(() => null)
+    ]);
+    rt.prefs = loadedPrefs;
+    rt.notices = Object.assign(Object.create(null), loadedNotices || {});
+    try { rt.gradesArchive = grades.normArchive(savedGr); } catch (e) { rt.gradesArchive = grades.createEmptyArchive(); }
+    rt.coursePatches = (savedPatches && typeof savedPatches === 'object' && !Array.isArray(savedPatches)) ? savedPatches : {};
+    rt.courseVariants = (savedVars && typeof savedVars === 'object' && !Array.isArray(savedVars)) ? savedVars : {};
+    if (aiClient && loadedAi) rt.aiCfg = publicAiConfig(loadedAi);
+    applyCampusCacheObj(loadedCampus);
     applyTheme();
     if (UQ.particles && UQ.particles.ambientBackdrop) UQ.particles.ambientBackdrop.init();
     applyAmbientBgPref();
@@ -10858,14 +11908,20 @@
     if (!targetId || !visibleList.some(c => c.courseId === targetId)) {
       targetId = visibleList[0] ? visibleList[0].courseId : '';
     }
-    if (targetId) await activateCourse(targetId, true);
+    if (targetId) {
+      const targetMeta = visibleList.find(c => c.courseId === targetId);
+      const hasCustomOverlay = !!(rt.coursePatches && rt.coursePatches[targetId] && Object.keys(rt.coursePatches[targetId]).length) || !!(rt.courseVariants && Array.isArray(rt.courseVariants[targetId]) && rt.courseVariants[targetId].length);
+      await activateCourse(targetId, true, { deferValidate: !!(targetMeta && targetMeta.isBuiltin && !hasCustomOverlay) });
+    }
     if (typeof requestIdleCallback === 'function') {
       requestIdleCallback(() => { rebuildCourseSearchCache(); }, { timeout: 1200 });
     } else {
       setTimeout(() => { rebuildCourseSearchCache(); }, 600);
     }
-    await loadCampusCache();
     enterSpace('today');
+    setTimeout(()=>store.loadMeta('library_v1').then(model=>{
+      if(model?.files?.length&&!document.querySelector('dialog[open]'))UQ.passages.schedule(store,model,rt.course?.courseMeta?.courseId||'');
+    }).catch(()=>{}),1800);
     if (nextClassTickTimer) clearInterval(nextClassTickTimer);
     nextClassTickTimer = setInterval(refreshNextClassReminderUi, 30000);
     if (UQ.updater) {

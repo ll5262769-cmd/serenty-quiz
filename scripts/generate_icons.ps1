@@ -4,7 +4,7 @@ $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
 Add-Type -AssemblyName System.Drawing
 
-$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
+$projRoot = Split-Path -Parent $PSScriptRoot
 $iconDir = Join-Path $projRoot 'assets\icons'
 New-Item -ItemType Directory -Force $iconDir | Out-Null
 

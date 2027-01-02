@@ -294,7 +294,7 @@
     const p = dStr.split('-').map(n => parseInt(n, 10));
     const tStr = /^\d{1,2}:\d{2}$/.test(String(dueTime || '').trim()) ? String(dueTime).trim() : '23:59';
     const tp = tStr.split(':').map(n => parseInt(n, 10));
-    const dueDt = new Date(p[0], p[1] - 1, p[2], tp[0] || 23, tp[1] || 59, 0);
+    const dueDt = new Date(p[0], p[1] - 1, p[2], tp[0] ?? 23, tp[1] ?? 59, 0);
     const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
     const due0 = new Date(p[0], p[1] - 1, p[2]).getTime();
     const dayDiff = Math.round((due0 - today0) / DAY_MS);
@@ -340,119 +340,126 @@
     return { '一': 0, '二': 1, '三': 2, '四': 3, '五': 4, '六': 5, '日': 6, '天': 6 }[ch];
   }
 
-  function parseNoticeToTodoDraft(rawText, knownCourses, nowDate) {
-    const now = getNowDate(nowDate);
-    const raw = String(rawText || '').replace(/\r/g, ' ').replace(/\n+/g, ' ').trim();
-    if (!raw) return null;
-
-    let dueDate = '';
-    let dueTime = '';
-    const today0 = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-
-    // 1. Absolute dates
-    const mIso = raw.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
-    const mCnDate = raw.match(/(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]/);
-    const mSlash = !mIso ? raw.match(/(?:^|[^\d])(\d{1,2})\/(\d{1,2})(?:[^\d]|$)/) : null;
-    if (mIso) {
-      dueDate = mIso[1] + '-' + pad2(mIso[2]) + '-' + pad2(mIso[3]);
-    } else if (mCnDate) {
-      const mo = parseInt(mCnDate[1], 10);
-      const dy = parseInt(mCnDate[2], 10);
-      const dt = new Date(now.getFullYear(), mo - 1, dy);
-      if (dt.getTime() < today0.getTime() - 30 * DAY_MS) dt.setFullYear(now.getFullYear() + 1);
-      dueDate = toIsoDate(dt);
-    } else if (mSlash) {
-      const mo = parseInt(mSlash[1], 10);
-      const dy = parseInt(mSlash[2], 10);
-      if (mo >= 1 && mo <= 12 && dy >= 1 && dy <= 31) {
-        const dt = new Date(now.getFullYear(), mo - 1, dy);
-        if (dt.getTime() < today0.getTime() - 30 * DAY_MS) dt.setFullYear(now.getFullYear() + 1);
-        dueDate = toIsoDate(dt);
-      }
+  // Local civil time. Only explicit deadline markers may populate dueDate/dueTime.
+  const daySource = /(?:\d{4}[-/.年]\d{1,2}[-/.月]\d{1,2}[日号]?|\d{1,2}月\d{1,2}[日号]?|\d{1,2}\/\d{1,2}|今[天日晚夜]|明[天日晚]|后[天晚]|次日|翌日|(?:下周|本周|这周|周|星期)[一二三四五六日天])/;
+  const clockSource = /(?:上午|下午|早上|晚上|凌晨|中午|傍晚|晚|早)?[ \t]{0,8}\d{1,3}\s*(?:[:：]\s*\d{1,3}|点(?:\s*(?:半|\d{1,2}分?))?)/;
+  const until = /截止(?:时间|日期)?(?:至|到|为)?|最迟|不晚于|限时提交至|\bDDL\b/i;
+  function readDay(s, now, previous) {
+    const date = new Date(now.getFullYear(),now.getMonth(),now.getDate());
+    const inc=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+    if(!s) return '';
+    if(/^次日|翌日/.test(s))return previous?toIsoDate(inc(new Date(previous+'T00:00'),1)):'';
+    if(/^[今明后]/.test(s))return toIsoDate(inc(date,'今明后'.indexOf(s[0])));
+    if(/周|星期/.test(s)){
+      let delta=cnWeekdayToNum(s.slice(-1))-(date.getDay()+6)%7;
+      if(s.startsWith('下')||(delta<0&&/^(周|星期)/.test(s)))delta+=7;
+      return toIsoDate(inc(date,delta));
     }
-
-    // 2. Relative dates
-    if (!dueDate) {
-      const todayDow = (now.getDay() + 6) % 7;
-      if (/今晚|今夜|今天|今日/.test(raw)) {
-        dueDate = toIsoDate(today0);
-      } else if (/明晚|明天|明日/.test(raw)) {
-        dueDate = toIsoDate(new Date(today0.getTime() + DAY_MS));
-      } else if (/后天|后晚/.test(raw)) {
-        dueDate = toIsoDate(new Date(today0.getTime() + 2 * DAY_MS));
-      } else {
-        const mWk = raw.match(/(下周|本周|这周|周|星期)([一二三四五六日天])/);
-        if (mWk) {
-          const targetDow = cnWeekdayToNum(mWk[2]);
-          if (targetDow !== undefined) {
-            let delta = targetDow - todayDow;
-            if (mWk[1] === '下周') delta += 7;
-            else if (mWk[1] === '周' || mWk[1] === '星期') {
-              if (delta < 0) delta += 7;
-            }
-            dueDate = toIsoDate(new Date(today0.getTime() + delta * DAY_MS));
-          }
-        }
-      }
-    }
-
-    // 3. Time parsing
-    const mHm = raw.match(/(\d{1,2})\s*[:：]\s*(\d{2})/);
-    const mCnT = raw.match(/(上午|下午|晚上|晚|早|早上|中午)?\s*(\d{1,2})\s*点(?:\s*(\d{1,2})\s*分?|(\s*半))?/);
-    if (mHm) {
-      let hh = parseInt(mHm[1], 10);
-      const mm = parseInt(mHm[2], 10);
-      if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) dueTime = pad2(hh) + ':' + pad2(mm);
-    } else if (mCnT) {
-      const per = mCnT[1] || '';
-      let hh = parseInt(mCnT[2], 10);
-      const mm = mCnT[4] ? 30 : (mCnT[3] ? parseInt(mCnT[3], 10) : 0);
-      if ((per === '下午' || per === '晚上' || per === '晚') && hh >= 1 && hh <= 11) hh += 12;
-      if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) dueTime = pad2(hh) + ':' + pad2(mm);
-    }
-    if (!dueTime && (/今晚|明晚|后晚|截止|前交|前提交|DDL/i.test(raw) || dueDate)) {
-      dueTime = '23:59';
-    }
-
-    // 4. Course name matching
-    let courseName = '';
-    const mBook = raw.match(/《([^》]{1,24})》/);
-    if (mBook) courseName = mBook[1].trim();
-    if (!courseName && Array.isArray(knownCourses)) {
-      const hits = knownCourses
-        .filter(n => typeof n === 'string' && n.trim().length >= 2)
-        .sort((a, b) => b.length - a.length);
-      for (let i = 0; i < hits.length; i++) {
-        const cn = hits[i].trim();
-        const shortCn = cn.replace(/[（(][^）)]*[）)]/g, '').trim();
-        if (raw.includes(cn) || (shortCn.length >= 2 && raw.includes(shortCn))) {
-          courseName = shortCn || cn;
-          break;
-        }
-      }
-    }
-
-    // 5. Clean title extraction
-    let title = raw
-      .replace(/@所有人|@全体成员/g, '')
-      .replace(/^[\s【\[]*(?:重要)?(?:通知|提醒|公告|作业)[\s】\][:：\-]*/i, '')
-      .replace(/(?:请)?(?:各位同学|大家|同学们)\s*/g, '')
-      .replace(/于?\s*\d{4}[-/.]\d{1,2}[-/.]\d{1,2}(?:\s*\d{1,2}[:：]\d{2})?\s*(?:前|之前|截止)?/g, ' ')
-      .replace(/于?\s*\d{1,2}\s*月\s*\d{1,2}\s*[日号](?:\s*(?:上午|下午|晚上|晚)?\s*\d{1,2}(?:点(?:\d{1,2}分?|半)?|[:：]\d{2}))?\s*(?:前|之前|截止)?/g, ' ')
-      .replace(/(?:在|于)?\s*(?:今晚|明晚|后晚|今天|明天|后天|本周[一二三四五六日天]|下周[一二三四五六日天]|周[一二三四五六日天]|星期[一二三四五六日天])(?:\s*(?:上午|下午|晚上|晚)?\s*\d{1,2}(?:点(?:\d{1,2}分?|半)?|[:：]\d{2}))?\s*(?:前|之前|截止)?/g, ' ')
-      .replace(/[，,。；;！!]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    if (!title) title = raw.slice(0, 36);
-    if (title.length > 36) title = title.slice(0, 36).trim();
-
-    return {
-      title,
-      dueDate: dueDate || toIsoDate(today0),
-      dueTime: dueTime || '23:59',
-      courseName
-    };
+    const parts=s.match(/\d+/g).map(Number),day=parts.pop(),month=parts.pop();
+    let y=parts.length?parts[0]:date.getFullYear();
+    if(!parts.length && new Date(y,month-1,day)<inc(date,-30))y++;
+    const dt=new Date(y,month-1,day);
+    return dt.getFullYear()===y&&dt.getMonth()===month-1&&dt.getDate()===day?toIsoDate(dt):'';
   }
+  function readClock(s,period) {
+    if(!s)return '';
+    const nums=s.match(/\d+/g);
+    let h=+nums[0],m=s.includes('半')?30:+(nums[1]||0);
+    if(h>23||m>59||(/[:：]/.test(s)&&nums[1].length!==2))return '';
+    if(/下午|晚|中午/.test(period)&&h>0&&h<12)h+=12;
+    if(/凌晨|上午/.test(period)&&h===12)h=0;
+    return pad2(h)+':'+pad2(m);
+  }
+  function parseNoticeToTodoDraft(rawText, knownCourses, nowDate) {
+    const now=getNowDate(nowDate);
+    const original=String(rawText||'').trim();
+    if(!original)return null;
+    const draft={startDate:'',startTime:'',endDate:'',endTime:'',dueDate:'',dueTime:'',location:'',dateWarning:''};
+    const loc=original.match(/(?:地点|地址|教室)\s*[:：]?\s*([^，,；;。\n！!]{1,80})/);
+    if(loc) draft.location=loc[1].trim();
+    const token=new RegExp('('+daySource.source+')(?:[ \\t]*('+clockSource.source+'))?|('+clockSource.source+')','g');
+    const hits=[...original.matchAll(token)];
+    let event=false,deadline=false,ambiguous=false,invalid=false;
+    const spans=[];
+    for(let i=0;i<hits.length;i++){
+      const a=hits[i],b=hits[i+1],cl=(a[2]||a[3]||'').trim();
+      const range=!!(b&&cl&&(b[2]||b[3])&&/^\s*(?:[-—–－~～至到]|->)+\s*$/.test(original.slice(a.index+a[0].length,b.index)));
+      const last=range?b:a, end=last.index+last[0].length;
+      const before=original.slice(Math.max(0,a.index-16),a.index),after=original.slice(end,end+14);
+      const isDue=new RegExp('(?:'+until.source+')\\s*[:：]?\\s*$','i').test(before)||/^\s*(?:之?前(?!往)|以前|截止|为止|之前提交)/.test(after);
+      const period=cl.match(/^[^\d\s]+/)?.[0]||(/晚|夜/.test(a[1]||'')?'晚':'');
+      const date=readDay(a[1],now,draft.startDate);
+      const time=readClock(cl,period);
+      if((a[1]&&!date)||(cl&&!time))invalid=true;
+      if(range||!isDue){
+        if(event)ambiguous=true;
+        event=true;draft.startDate=date;draft.startTime=time;
+        if(range){
+          i++;
+          const second=(b[2]||b[3]).trim();
+          draft.endDate=b[1]?readDay(b[1],now,date):date;
+          draft.endTime=readClock(second,/^\s*[^\d\s]/.test(second)?second:b[1]?(/晚|夜/.test(b[1])?'晚':''):period);
+          if(!draft.endTime||(b[1]&&!draft.endDate))invalid=true;
+          if(!invalid&&draft.endDate===date&&draft.endTime<=time){
+            if(!b[1]&&date&&+time.slice(0,2)>=18&&+draft.endTime.slice(0,2)<9){
+              const next=new Date(date+'T00:00');next.setDate(next.getDate()+1);draft.endDate=toIsoDate(next);
+            }else ambiguous=true;
+          }
+          if(draft.endDate<date)ambiguous=true;
+        }
+      }
+      if(isDue){
+        if(deadline)ambiguous=true;
+        deadline=true;
+        draft.dueDate=range?draft.endDate:date;
+        draft.dueTime=range?draft.endTime:time;
+        if(!draft.dueDate)ambiguous=true;
+      }
+      spans.push([a.index,end]);
+    }
+    if(ambiguous||invalid){
+      for(const k of ['startDate','startTime','endDate','endTime','dueDate','dueTime'])draft[k]='';
+      draft.dateWarning=invalid?'日期或时间无效，请核对原文':'时间不唯一或日期不明，请核对原文';
+    }else if(draft.startTime&&!draft.startDate)draft.dateWarning='未注明日期，请核对原文';
+    let cleaned=original;
+    if(!invalid&&!ambiguous)for(const [i,j] of spans.reverse())cleaned=cleaned.slice(0,i)+' '+cleaned.slice(j);
+    if(loc)cleaned=cleaned.replace(loc[0],' ');
+
+    let courseName='';
+    const book=original.match(/《([^》]{1,24})》/);
+    if(book)courseName=book[1].trim();
+    else if(Array.isArray(knownCourses)){
+      const names=knownCourses.filter(n=>typeof n==='string').map(n=>n.replace(/[（(][^）)]*[）)]/g,'').trim()).sort((a,b)=>b.length-a.length);
+      courseName=names.find(n=>n.length>=2&&original.includes(n))||'';
+    }
+    const title=cleaned.trim().split(/\n/)[0].replace(/@所有人|@全体成员/g,'')
+      .replace(/^[\s【\[]*(?:重要)?(?:通知|提醒|公告)[\s】\][:：\-]*/i,'')
+      .replace(/(?:请)?(?:各位同学|大家|同学们)\s*/g,'')
+      .replace(/(?:截止(?:时间|日期)?(?:至|到|为)?|最迟|不晚于|\bDDL\b)\s*[:：]?/gi,'')
+      .replace(/^[\s，,。；;！!]*(?:请)?(?:在|于)?\s*(?:之前|前(?!往)|以前)?/,'')
+      .replace(/[，,。；;！!]+/g,' ').replace(/\s+/g,' ').trim();
+    return {...draft,courseName,title:Array.from(title||original).slice(0,36).join('')};
+  }
+
+  function formatTodoTag(t,nowDate){
+    const now=getNowDate(nowDate);
+    let due=formatDueTag(t.dueDate,t.dueTime,now);
+    if(!t.dueDate&&t.dueAt){
+      const legacy=new Date(t.dueAt);
+      if(Number.isFinite(+legacy))due=formatDueTag(toIsoDate(legacy),pad2(legacy.getHours())+':'+pad2(legacy.getMinutes()),now);
+    }
+    if(!t.startDate&&!t.startTime)return t.noticeId&&(t.dueDate||t.dueAt)?{...due,label:'截止 '+due.label}:due;
+    const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+    const day=t.startDate?new Date(t.startDate+'T00:00'):null;
+    const distance=day?Math.round((day-today)/DAY_MS):Infinity;
+    const dateLabel=distance===0?'今天':distance===1?'明天':t.startDate||'日期待定';
+    const cross=t.endDate&&t.endDate!==t.startDate;
+    const label=dateLabel+(t.startTime?' '+t.startTime:'')+(t.endTime?'–'+(cross?t.endDate+' ':'')+t.endTime:'');
+    if(t.dueDate||t.dueAt)return {...due,label:label+' · 截止 '+due.label};
+    const start=day&&new Date(t.startDate+'T'+(t.startTime||'00:00'));
+    return {label,tone:distance===0||distance===1?'soon':'later',sortMs:start&&distance>=0?+start:Number.MAX_SAFE_INTEGER};
+  }
+
 
   // ===== Live Zero-Cache Study Room Recommender (Progressive Scan) =====
   function extractBuildingHint(locationText) {
@@ -681,14 +688,14 @@
     // 3. Overdue / today / tomorrow DDL
     const pendingTodos = (Array.isArray(c.todos) ? c.todos : [])
       .filter(td => td && !td.done)
-      .map(td => ({ td, tag: formatDueTag(td.dueDate, td.dueTime, now) }))
+      .map(td => ({ td, tag: formatTodoTag(td,now) }))
       .sort((a, b) => a.tag.sortMs - b.tag.sortMs);
     const urgentTodo = pendingTodos.find(x => x.tag.tone === 'overdue' || x.tag.tone === 'soon');
     if (urgentTodo && items.length < 3) {
       items.push({
         id: 'ins_todo_' + urgentTodo.td.id,
         icon: 'clock',
-        text: urgentTodo.td.title + (urgentTodo.td.courseName ? (' · ' + urgentTodo.td.courseName) : ''),
+        text: urgentTodo.td.title + (urgentTodo.td.location ? " · "+urgentTodo.td.location : "") + (urgentTodo.td.courseName ? (' · ' + urgentTodo.td.courseName) : ''),
         tag: urgentTodo.tag.label,
         tagTone: urgentTodo.tag.tone,
         action: 'go-schedule-todos',
@@ -741,7 +748,7 @@
     getDayClasses,
     getWeekSchedule,
     resolveNextClass,
-    formatDueTag,
+    formatDueTag, formatTodoTag,
     parseNoticeToTodoDraft,
     extractBuildingHint,
     rankStudyRooms,

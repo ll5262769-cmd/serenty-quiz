@@ -1,0 +1,197 @@
+dialog.lib-view,dialog.reading{padding:clamp(12px,2vw,32px);width:min(1150px,96vw);height:90dvh;max-height:96dvh;display:flex;flex-direction:column;gap:12px}
+dialog.lib-view:not([open]),dialog.reading:not([open]){display:none}
+.lib-view h2{margin:8px 0 4px;font-size:24px;font-family:var(--font-serif);font-weight:600}
+.lib-view select,.lib-view input,.reading select,.reading input{height:34px;padding:0 9px;color:inherit;border:1px solid var(--card-border);background:var(--surface2);border-radius:8px;min-width:0;max-width:100%;font:inherit;font-size:13px}
+.lib-view button,.reading button{font-size:13px;min-height:34px}
+.lib-title select{max-width:44%;font-weight:600;margin-right:auto}
+.lib-view small,.reading small,.lib-status,.lib-bottom span,.read-head span{font-size:12px;color:var(--ink2)}
+.lib-status:empty{display:none}
+.lib-bar input{flex:1;min-width:100px}
+.lib-list{flex:1;min-height:120px;overflow:auto;border-block:1px solid var(--card-border)}
+.lib-empty{margin:10vh auto;color:var(--ink3);text-align:center}
+.lib-row,.lib-open{display:flex;gap:12px;align-items:center;min-width:0}
+.lib-row{border-bottom:1px solid var(--card-border);padding:13px 8px}
+.lib-row:hover{background:var(--surface2)}
+.lib-list.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(290px,100%),1fr));align-content:start;gap:12px;padding:8px}
+.lib-list.grid .lib-row{border:1px solid var(--card-border);border-radius:12px;padding:16px}
+.lib-open{flex:1;text-align:left}
+.lib-open>span{font-size:11px;color:var(--accent);background:var(--accent-soft);min-width:44px;line-height:40px;border-radius:6px;text-align:center;font-weight:700}
+.lib-open>div{min-width:0}
+.lib-open b{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;font-size:14px}
+.lib-open small{display:block;margin-top:3px}
+.lib-star,.lib-more-btn{min-width:26px;color:var(--accent);font-size:18px!important}
+.lib-bottom span{margin-right:auto}
+.lib-more{max-width:min(340px,94vw);overflow-wrap:anywhere}
+.lib-more button{display:block;margin-top:10px;width:100%}
+dialog.reading{width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border:none;border-radius:0;padding:calc(12px + var(--sat,0px)) 16px calc(12px + var(--sab,0px))}
+.reading[data-tone="dark"]{--bg:#22211f;--ink:#f5f0e7;--ink2:#c6bfb6;--surface2:#35332e;--card-border:#524f49;color-scheme:dark}
+.reading[data-tone="light"]{--bg:#f5f4ef;--ink:#302e2a;--ink2:#68645c;--surface2:#fbfaf7;--card-border:#dad6cd;color-scheme:light}
+.read-head b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.reading-area{--sheet:var(--bg);--type:var(--ink);position:relative;overflow:auto;flex:1;background:var(--sheet);color:var(--type);user-select:text;overscroll-behavior:contain}
+.reading[data-paper="paper"] .reading-area{--sheet:#fbf7ee;--type:#302b24}
+.reading[data-paper="carbon"] .reading-area{--sheet:#211f1d;--type:#eee8db}
+.reading[data-paper="green"] .reading-area{--sheet:#d6e2cf;--type:#293b2a}
+.reading[data-paper="parchment"] .reading-area{--sheet:#ede1c8;--type:#4a3b2a}
+.reader-text{font-family:var(--reader-face,serif);line-height:var(--reader-spacing,1.8);font-size:calc(18px * var(--zoom));max-width:var(--reader-width,46em);white-space:pre-wrap;overflow-wrap:anywhere;margin:auto;padding:4%}
+.reader-table{border-collapse:collapse;font-size:calc(14px * var(--zoom))}
+.reader-table td{border:1px solid #8f887866;padding:7px 11px;white-space:pre}
+.pdf-page,.reader-media{width:calc(min(100%,950px) * var(--zoom));margin:0 auto 12px;background:white;max-width:none;display:block}
+.pdf-page[hidden]{display:none}
+.pdf-page canvas{display:block;width:100%;height:100%}
+.reading:not([data-paper="source"]) .pdf-page{background:var(--sheet)}
+.reading:not([data-paper="source"]) .pdf-page canvas{mix-blend-mode:multiply}
+.reading[data-paper="carbon"] .pdf-page canvas{mix-blend-mode:normal;filter:brightness(.86)}
+@media(max-width:640px){.read-tools{flex-wrap:nowrap;overflow-x:auto;padding-bottom:4px}.read-tools>*{flex-shrink:0}.lib-title select{max-width:56%}.lib-view .ser-actions{gap:5px}.lib-view .btn-soft{padding:0 8px}.lib-list .lib-row{gap:5px}.lib-title select{flex:1}.lib-view small{font-size:11px}}
+
+.read-tools input[type=number]{flex:0 0 66px;min-width:60px}.lib-title select{max-width:42%}.lib-view input:focus-visible,.lib-view select:focus-visible{outline:1px solid var(--accent)}
+
+
+.find-bar[hidden]{display:none}
+.find-bar{padding-block:4px;flex-wrap:wrap}
+.find-bar input{min-width:130px;flex:1 1 160px}
+.find-bar small{max-width:32ch;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.reading .read-head b{min-width:0}
+.reader-text img{display:block;max-width:100%;height:auto;margin:1em auto}
+.reading-area.pair-mode{display:flex;align-items:flex-start;gap:10px;justify-content:safe center}
+.pair-mode .pdf-page{flex:0 0 calc((50% - 5px) * var(--zoom));margin:0}
+.reading button:disabled{opacity:.43;cursor:default}
+.reading :is(button,input,select):focus-visible,.lib-view button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:640px){
+  dialog.reading{padding-inline:10px;gap:7px}
+  .reading .read-tools{flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-inline:contain}
+  .read-tools select{min-width:max-content}.read-head .btn-soft,.find-bar .btn-soft{padding-inline:9px}
+  .find-bar{gap:5px}.find-bar small{max-width:100%}.find-bar input{flex-basis:120px}
+}
+
+
+.lib-heading{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.lib-heading small{margin-inline-start:auto;font-variant-numeric:tabular-nums}
+.lib-heading h2{margin:0;letter-spacing:.01em}
+.lib-view [hidden]{display:none!important}
+.lib-list .lib-row{padding-block:12px}
+.lib-row .lib-open>span{font-variant-numeric:tabular-nums;letter-spacing:.02em}
+.lib-row .lib-open:has(>span) small{font-variant-numeric:tabular-nums}
+.lib-row .lib-star[aria-pressed=true]{font-weight:600}
+.lib-list .lib-star,.lib-list .lib-more-btn,.lib-list .lib-open{border-radius:7px}
+.lib-list .lib-more-btn:hover,.lib-list .lib-star:hover{background:var(--accent-soft)}
+.lib-empty{padding-inline:18px;line-height:1.7;text-wrap:balance}
+.lib-view .lib-bottom{gap:7px}
+.lib-view .lib-bottom button{font-size:12px;padding-inline:11px}
+.lib-list{scrollbar-gutter:stable;overscroll-behavior:contain}
+.lib-title select{max-width:52%}
+.lib-view .lib-status{overflow-wrap:anywhere}
+@media(max-width:640px){
+  dialog.lib-view{width:calc(100vw - 16px);max-width:100vw;height:calc(100dvh - 16px);max-height:calc(100dvh - 16px);gap:10px;padding:max(12px,var(--sat,0px)) 12px max(12px,var(--sab,0px))}
+  .lib-heading h2{font-size:21px}
+  .lib-title .btn-soft,.lib-bottom button,.lib-view .lib-bottom button{font-size:12px;padding-inline:7px}
+  .lib-bottom>span{flex:1 1 100%}
+  .lib-view .lib-bottom{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:5px}
+  .lib-bottom>span,.lib-bottom>.undo-file{grid-column:1/-1}
+  .lib-view .lib-bottom button{padding-inline:1px;white-space:nowrap}
+  .lib-title select{font-size:12px;padding-inline:5px}
+  .lib-bar select{flex:1 1 110px}
+  .lib-view .lib-bar input{min-width:calc(100% - 120px)}
+  .lib-row .lib-open>span{min-width:36px;font-size:10px}
+  .lib-view .lib-open{gap:8px}
+  .lib-heading small{font-size:11px}
+  .lib-view .lib-row{padding-inline:1px}
+}
+
+
+
+/* Document controls stay outside the scrolling sheet. */
+dialog.reading.pdf-reader{gap:6px;padding:calc(6px + var(--sat,0px)) 8px calc(6px + var(--sab,0px));overflow:hidden;background:var(--bg);color:var(--ink)}
+.pdf-reader .read-head,.pdf-reader .read-tools,.pdf-reader .find-bar{flex:0 0 auto;display:flex;gap:6px;align-items:center;min-width:0}
+.pdf-reader .read-head{flex-wrap:nowrap}
+.pdf-reader .read-head b{font-weight:600;font-size:var(--ui-body);flex:1 1 70px}
+.pdf-reader .read-head button{flex:none;white-space:nowrap}
+.pdf-reader .read-tools,.pdf-reader .find-bar{flex-wrap:wrap;justify-content:center;overflow:auto;max-height:40dvh}
+.pdf-reader .find-bar[hidden],.pdf-reader:not(.show-tools) .read-tools{display:none}
+.pdf-reader .pdf-group{display:flex;align-items:center;gap:4px;min-width:0;max-width:100%}
+.pdf-reader .pdf-group select{min-width:0;width:auto;flex:1;padding-inline:6px}
+.pdf-reader .pdf-group input{min-height:var(--ui-hit);text-align:center;flex:0 0 62px}
+dialog.pdf-reader .ser-actions :is(button.btn-soft,select,input){
+ color:var(--ink);background:var(--surface2);border:1px solid var(--card-border);
+ font-size:var(--ui-control);min-height:var(--ui-hit);padding-inline:10px;line-height:1.3;
+}
+.pdf-reader .pdf-counter{font-variant-numeric:tabular-nums}
+.pdf-reader .find-bar input{width:100%;min-width:80px}
+.pdf-reader .find-bar input::placeholder{color:var(--ink2)}
+.pdf-reader .reading-area{min-height:0;min-width:0;overflow-anchor:none;scroll-behavior:auto;touch-action:pan-x pan-y;user-select:none}
+.pdf-reader .pdf-page{width:calc(100% * var(--zoom));position:relative;overflow:hidden;margin-bottom:8px;cursor:grab}
+.pdf-reader .panning .pdf-page{cursor:grabbing}
+.pdf-reader .pdf-page canvas{position:absolute;inset:0;pointer-events:none}
+.pdf-reader .pdf-detail{right:auto;bottom:auto}
+.pdf-reader .pdf-error{position:absolute;left:0;top:0;padding:5px;background:var(--bg);color:var(--ink)}
+.pdf-reader .pair-mode .pdf-page{margin:0;flex:0 0 calc((50% - 5px) * var(--zoom))}
+@media(max-width:760px){
+ dialog.reading.pdf-reader{padding-inline:4px;gap:4px}
+ .pdf-reader .read-head,.pdf-reader .find-bar,.pdf-reader .read-tools{gap:4px}
+ dialog.pdf-reader .ser-actions :is(button.btn-soft,select,input){padding-inline:5px;min-width:48px}
+ .pdf-reader .read-head b{font-size:var(--ui-control)}
+ .pdf-reader .read-tools{justify-content:space-between;padding:0}
+ .pdf-reader .pdf-group{flex:1 1 46%;gap:3px}
+ .pdf-reader .pdf-group:first-child{flex:1 1 56%}
+ .pdf-reader .pdf-group:last-child{flex-basis:100%}
+ .pdf-reader .pdf-group button{flex:1}
+ .pdf-reader .pdf-group input{flex:1 1 54px;min-width:48px;width:54px;appearance:textfield}
+ .pdf-reader .pdf-group input::-webkit-inner-spin-button{appearance:none}
+ .pdf-reader .pdf-group:nth-child(2){flex:1 1 38%}
+ .pdf-reader .pdf-group:nth-child(2) button:nth-child(2){flex:2;min-width:62px}
+ .pdf-reader .find-bar input{flex:1 1 calc(100% - 60px)}
+ .pdf-reader .find-bar small{flex:1 1 60px;min-width:0}
+}
+@media(max-width:410px){
+ .pdf-reader .pdf-group:first-child,.pdf-reader .pdf-group:nth-child(2){flex:1 0 100%}
+}
+
+/* Apply a paper tint once after composing the preview and the detail window. */
+.reading.pdf-reader .pdf-page{isolation:isolate}
+.reading.pdf-reader:not([data-paper="source"]) .pdf-page canvas{mix-blend-mode:normal}
+.reading.pdf-reader:is([data-paper="paper"],[data-paper="green"],[data-paper="parchment"]) .pdf-page::after{
+ content:"";position:absolute;inset:0;background:var(--sheet);mix-blend-mode:multiply;pointer-events:none;
+}
+.pdf-reader .pdf-error{z-index:1}
+
+
+/* Local annotations. All overlays are out of flow, anchored to the unmodified page. */
+.ink-bar,.ink-row {display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.ink-bar[hidden],.ink-bar button[hidden]{display:none}
+.ink-bar small,.ink-row b,.ink-row input,.ink-row select,.ink-row .ink-link{flex:1;min-width:0}
+.ink-bar small{font-size:12px;color:var(--ink2)}
+.ink-bar button{padding-inline:10px}
+.ink-layer,.ink-patch {position:absolute;inset:0;z-index:3;pointer-events:none;transform-origin:0 0}
+.ink-layer {overflow:hidden;line-height:1;text-align:left;text-size-adjust:none;-webkit-text-size-adjust:none}
+.reading[data-ink="text"] .ink-layer,.reading[data-ink="text"] .ink-layer :is(span,br){pointer-events:auto;cursor:text;user-select:text;-webkit-user-select:text}
+.ink-layer :is(span,br){position:absolute;white-space:pre;transform-origin:0 0;color:transparent;-webkit-text-fill-color:transparent;
+ font-size:calc(var(--ink-scale) * var(--font-height) * var(--min-font-size,1));line-height:1;
+ transform:rotate(var(--rotate,0deg)) scaleX(var(--scale-x,1)) scale(calc(1 / var(--min-font-size,1)))}
+.ink-layer ::selection{background:#639de872;color:transparent}
+.hiddenCanvasElement{display:none}
+.ink-0{--swatch:#edb932}.ink-1{--swatch:#39be93}.ink-2{--swatch:#63a2ed}.ink-3{--swatch:#e98096}
+.ink-patch{background:var(--swatch);opacity:.37;z-index:2;border-radius:2px}
+.ink-draft{position:fixed;pointer-events:none;background:#eab53f55;outline:2px solid var(--amber);z-index:9}
+.reading-area .reader-text{position:relative;user-select:text;-webkit-user-select:text;isolation:isolate}
+.reading[data-ink="area"] :is(.pdf-page,.reading-area img){touch-action:none;cursor:crosshair;user-select:none;-webkit-user-drag:none}
+dialog.ink-panel{padding:18px;max-width:94vw;width:32rem;max-height:86dvh;color:var(--ink);background:var(--bg);overflow:auto;overscroll-behavior:contain}
+dialog.ink-panel[open],.ink-rows:not(:empty){display:flex;flex-direction:column;gap:10px}
+.ink-panel>*{flex-shrink:0}
+.ink-panel :is(input,select,textarea){padding:9px 11px;border:1px solid var(--card-border);border-radius:10px;color:inherit;background:var(--surface2);font:inherit;max-width:100%}
+.ink-panel textarea{resize:vertical;width:100%;min-height:76px}
+.ink-panel button{height:auto;min-height:var(--ui-hit,38px);padding:8px 11px;white-space:pre-line;overflow-wrap:anywhere;line-height:1.55;text-align:left}
+.ink-panel button[class*="ink-"]:is(.ink-0,.ink-1,.ink-2,.ink-3){border-bottom:4px solid var(--swatch)}
+.ink-panel button[aria-pressed=true]{outline:2px solid var(--ink);outline-offset:1px}
+.ink-panel blockquote{margin:0;max-height:18dvh;overflow:auto;padding:9px 14px;line-height:1.7;overflow-wrap:anywhere;background:var(--surface2);border-inline-start:3px solid var(--amber);font-family:var(--font-serif)}
+.ink-panel small{color:var(--ink2);line-height:1.65}
+.ink-panel small:empty,.ink-panel .ink-rows:empty{display:none}
+.ink-panel :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:520px){
+ .reading.pdf-reader .read-head b{display:none}
+ .reading.pdf-reader .read-head{justify-content:space-between;flex-wrap:wrap}
+ .ink-bar{gap:4px}
+ .ink-bar small{flex-basis:100%}
+ .ink-bar button{flex:1}
+ .ink-panel .ink-row button{padding-inline:8px}
+}
+
+.exp-status:has([data-act=ink-card]){flex-wrap:wrap}

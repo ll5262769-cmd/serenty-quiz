@@ -14,7 +14,7 @@
     installMode: 'web',
     canWriteSelfDir: true,
     canInstallPackages: true,
-    currentVersion: String(global.__APP_VERSION__ || '3.2.0'),
+    currentVersion: String(global.__APP_VERSION__ || '3.2.1'),
     currentVersionCode: 0,
     certSha256: '',
     repo: String(global.__UPDATE_REPO__ || DEFAULT_REPO),
@@ -202,8 +202,9 @@
     return JSON.parse(JSON.stringify({
       format: 'serenty-full-backup-v1',
       schemaVersion: 1,
-      appVersion: String(global.__APP_VERSION__ || '3.2.0'),
+      appVersion: String(global.__APP_VERSION__ || '3.2.1'),
       exportedAt: Date.now(),
+      notices: rt?.notices || {},
       prefs: Object.assign({}, (rt && rt.prefs) || {}),
       progressByCourse,
       customCourses,
@@ -222,8 +223,8 @@
       if (br && typeof br.kvSet === 'function') {
         await br.kvSet('meta/auto_pre_update_backup', raw);
       } else if (global.localStorage) {
-        try { global.localStorage.setItem('serenty_auto_pre_update_backup', raw); } catch (e) {}
-      }
+        global.localStorage.setItem('serenty_auto_pre_update_backup', raw);
+      } else return null;
       state.autoBackupAt = payload.exportedAt;
       return payload;
     } catch (e) {
@@ -258,7 +259,7 @@
     const repo = String(global.__UPDATE_REPO__ || DEFAULT_REPO);
     state.repo = repo;
     state.releasePageUrl = `https://github.com/${repo}/releases/latest`;
-    state.currentVersion = String(global.__APP_VERSION__ || '3.2.0');
+    state.currentVersion = String(global.__APP_VERSION__ || '3.2.1');
 
     if (br && typeof br.updateGetInfo === 'function') {
       try {
@@ -469,10 +470,12 @@
     const flushSave = o.flushSave || null;
 
     if (typeof flushSave === 'function') {
-      try { await flushSave(); } catch (e) {}
+      try { await flushSave(); await store?.retryWrites?.(); } catch (e) {state.status='error';state.errorMessage='尚有未保存的进度，请重试';emit();return getState()}
     }
     if (store && rt) {
-      await saveAutoPreUpdateBackup(store, rt);
+      if(!await saveAutoPreUpdateBackup(store, rt)){
+        state.status='error';state.errorMessage='自动备份失败，安装已暂停。请检查存储空间并重试';emit();return getState();
+      }
     }
 
     const br = getActiveBridge();

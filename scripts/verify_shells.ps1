@@ -123,7 +123,7 @@ try {
   });
 })()
 '@ | ConvertFrom-Json
-  Check 'S1. Offline HTML boots cleanly into today (HRBUST 3 courses/622 Qs + Generic 0 courses)' ($s1a.errs.Count -eq 0 -and $s1a.ver -eq '3.2.0' -and $s1a.space -eq 'today' -and $s1a.courses -eq 3 -and $s1a.sum -eq 622 -and $s1a.hasTodayObj -and $s1a.sw -le $s1a.iw -and $s1b.errs.Count -eq 0 -and $s1b.ver -eq '3.2.0' -and $s1b.space -eq 'today' -and $s1b.defaultCampusMode -eq 'generic' -and $s1b.embeddedCount -eq 0) (($s1a | ConvertTo-Json -Compress) + ' ' + ($s1b | ConvertTo-Json -Compress))
+  Check 'S1. Offline HTML boots cleanly into today (HRBUST 3 courses/622 Qs + Generic 0 courses)' ($s1a.errs.Count -eq 0 -and $s1a.ver -eq '3.2.1' -and $s1a.space -eq 'today' -and $s1a.courses -eq 3 -and $s1a.sum -eq 622 -and $s1a.hasTodayObj -and $s1a.sw -le $s1a.iw -and $s1b.errs.Count -eq 0 -and $s1b.ver -eq '3.2.1' -and $s1b.space -eq 'today' -and $s1b.defaultCampusMode -eq 'generic' -and $s1b.embeddedCount -eq 0) (($s1a | ConvertTo-Json -Compress) + ' ' + ($s1b | ConvertTo-Json -Compress))
 
   # S2: Version consistency across build.ps1, tauri.conf.json, Cargo.toml, build.gradle.kts, updater.js
   $buildTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'scripts\build.ps1'), $utf8NoBom)
@@ -131,13 +131,13 @@ try {
   $cargoTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\desktop-tauri\src-tauri\Cargo.toml'), $utf8NoBom)
   $gAppTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'shells\android-webview\app\build.gradle.kts'), $utf8NoBom)
   $updJsTxt = [IO.File]::ReadAllText((Join-Path $projRoot 'src\core\updater.js'), $utf8NoBom)
-  $verOk = ($buildTxt -match "window\.__APP_VERSION__ = '3\.2\.0';") `
-    -and ($tauriConf.version -eq '3.2.0') `
-    -and ($cargoTxt -match 'version\s*=\s*"3\.2\.0"') `
-    -and ($gAppTxt -match 'versionName\s*=\s*"3\.2\.0"') `
-    -and ($gAppTxt -match 'versionCode\s*=\s*14') `
-    -and ($updJsTxt -match "'3\.2\.0'")
-  Check 'S2. Version 3.2.0 & Android versionCode 14 consistent across all targets' $verOk ("tauri=$($tauriConf.version), gradleMatch=$($gAppTxt -match 'versionCode\s*=\s*14')")
+  $verOk = ($buildTxt -match "window\.__APP_VERSION__ = '3\.2\.1';") `
+    -and ($tauriConf.version -eq '3.2.1') `
+    -and ($cargoTxt -match 'version\s*=\s*"3\.2\.1"') `
+    -and ($gAppTxt -match 'versionName\s*=\s*"3\.2\.1"') `
+    -and ($gAppTxt -match 'versionCode\s*=\s*15') `
+    -and ($updJsTxt -match "'3\.2\.1'")
+  Check 'S2. Version 3.2.1 & Android versionCode 15 consistent across all targets' $verOk ("tauri=$($tauriConf.version), gradleMatch=$($gAppTxt -match 'versionCode\s*=\s*15')")
 
   # S3: Apple / iPhone PWA cleanly removed & update mirror workflow present
   $noPwaDir = -not (Test-Path -LiteralPath (Join-Path $projRoot 'dist\pwa'))

@@ -1,7 +1,8 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([Parameter(Mandatory=$true)][string]$psSrc,[Parameter(Mandatory=$true)][string]$emSrc)
+$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
-$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
+$projRoot = Split-Path -Parent $PSScriptRoot
 
 # ===== Strict JSON Serializer (protects single-element arrays, booleans, numbers) =====
 function Escape-JsonStr([string]$s) {
@@ -237,7 +238,6 @@ Write-Host "   HVI-2026 updated."
 # 2. Extract & migrate 电力工程 (ps-2026) via Chrome Headless CDP
 # =====================================================================
 Write-Host "2) Extracting 电力工程 (ps-2026) via Chrome CDP..."
-$psSrc = 'G:\我的云端硬盘\电力系统\电力工程_考前手机交互刷题版.html'
 $psRawJson = Extract-JsonViaChrome $psSrc 'JSON.stringify({choice:CHOICE_QS,judge:JUDGE_QS,fill:FILL_QS})'
 $psData = $psRawJson | ConvertFrom-Json
 $psPatch = Load-ExpPatch (Join-Path $projRoot 'courses\ps-2026\exp_teach_patch.json')
@@ -409,7 +409,6 @@ Write-Host ("   PS-2026 DONE: {0} questions ({1:N0} bytes)" -f $psQuestions.Coun
 # 3. Extract & migrate 电工材料基础 (em-2026) via Chrome Headless CDP
 # =====================================================================
 Write-Host "3) Extracting 电工材料基础 (em-2026) via Chrome CDP..."
-$emSrc = 'G:\我的云端硬盘\电工材料\电工材料基础_考前手机交互刷题版.html'
 $emJs = @'
 (function(){
   const rev = {};

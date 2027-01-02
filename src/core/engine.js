@@ -72,6 +72,9 @@
     (pack.questions || []).forEach(q => {
       const tid = kindToTab.get(q.kind);
       if (tid && byTab[tid]) byTab[tid].push(q.id);
+    });
+    function indexText(q){
+      if(searchIndex.has(q.id))return searchIndex.get(q.id);
       const optsText = (q.options || []).map(o => strip(o.html) + ' ' + strip(o.note || '')).join(' ');
       const teachText = q.expTeach
         ? [q.expTeach.intuition, q.expTeach.derivation, q.expTeach.pitfall].join(' ')
@@ -79,10 +82,24 @@
       const blanksText = Array.isArray(q.blanks) ? q.blanks.map(b => (b.accept || []).join(' ')).join(' ') : '';
       const stepsText = Array.isArray(q.steps) ? q.steps.map(s => (s.title || '') + ' ' + strip(s.content || '')).join(' ') : '';
       const hay = strip([q.stem, optsText, q.expBrief, q.answerHtml, teachText, blanksText, stepsText, q.source, q.num].join(' '));
-      searchIndex.set(q.id, { hay, hayLower: hay.toLowerCase(), title: strip(q.stem).slice(0, 62) });
-    });
-
-    return { pack, qMap, topicMap, groupMap, tabs, byTab, kindToTab, searchIndex, total: qMap.size };
+      const entry={hay,hayLower:hay.toLowerCase(),title:strip(q.stem).slice(0,62)};
+      searchIndex.set(q.id,entry);return entry;
+    }
+    if(qMap.size<=1200)qMap.forEach(indexText);
+    else{
+      const pending=qMap.values();
+      const schedule=fn=>global.requestIdleCallback?global.requestIdleCallback(fn,{timeout:350}):setTimeout(fn,25);
+      function fill(){
+        const start=performance.now();
+        do{
+          const item=pending.next();if(item.done)return;
+          indexText(item.value);
+        }while(performance.now()-start<3);
+        schedule(fill);
+      }
+      schedule(fill);
+    }
+    return { pack, qMap, topicMap, groupMap, tabs, byTab, kindToTab, searchIndex, indexText, total: qMap.size };
   }
 
   function getOptOrder(q, progress) {
@@ -329,7 +346,7 @@
 
     idx.qMap.forEach(q => {
       if (qHits.length >= maxN) return;
-      const pre = idx.searchIndex && idx.searchIndex.get(q.id);
+      const pre = idx.searchIndex?.get(q.id) || idx.indexText?.(q);
       const noteText = (recs[q.id] && recs[q.id].note) || '';
       let hay = pre ? pre.hay : '';
       let hayLower = pre ? pre.hayLower : '';
