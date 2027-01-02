@@ -2,10 +2,11 @@ name: Deploy Serenty Update Mirror to GitHub Pages
 
 on:
   workflow_dispatch:
-  workflow_run:
-    workflows: ["Build Serenty (Windows EXE + Android APK)"]
-    types: [completed]
-
+    inputs:
+      manifest_sha256:
+        type: string
+        required: true
+        description: SHA256 of the approved v3.2.1 release manifest
 permissions:
   contents: read
   pages: write
@@ -17,38 +18,45 @@ concurrency:
 
 jobs:
   deploy:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'll5262769-cmd/serenty-quiz' && github.ref == 'refs/heads/main'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Assemble versioned update mirror site
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.manifest_sha256 }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           rm -rf site dl
           mkdir -p site
           touch site/.nojekyll
-          TAG=$(gh api "repos/$REPO/releases/latest" --jq .tag_name 2>/dev/null || true)
-          if [ -z "$TAG" ]; then
-            echo "No published release found; writing minimal placeholder page."
-            cat > site/index.html <<'HTML'
-          <!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>Serenty 更新镜像</title></head><body><h1>Serenty Update Mirror</h1><p>暂无已发布版本。</p></body></html>
-          HTML
-            exit 0
-          fi
+          TAG=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          test "$TAG" = v3.2.1
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
           echo "Latest release: $TAG"
           mkdir -p dl
           gh release download "$TAG" -R "$REPO" -D dl \
             --pattern 'update-manifest.json' \
-            --pattern '*.exe' \
+            --pattern 'Serenty_3.2.1_x64-setup.exe' --pattern 'Serenty-Windows-Portable.exe' \
             --pattern 'Serenty-Android.apk'
+          echo "$EXPECTED  dl/update-manifest.json" | sha256sum -c -
+          test "$(gh api "repos/$REPO/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$REPO/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          old=site/updates/v3.2.0
+          mkdir -p "$old"
+          gh release download v3.2.0 -R "$REPO" -D "$old" --pattern 'Serenty_3.2.0_x64-setup.exe' --pattern 'Serenty-Windows-Portable.exe' --pattern 'Serenty-Android.apk'
+          echo "cedd2473233f626f3b9389cb6599520de7afaf22668062c03accc8b8252c31cf  $old/Serenty_3.2.0_x64-setup.exe" | sha256sum -c -
+          echo "268d61e0c6e02fa3c58308973fdd700e8469ee5dfeb3f1c31c87e111878fa027  $old/Serenty-Windows-Portable.exe" | sha256sum -c -
+          echo "02293634516743bd0fe7adda9f1acbfc7fb0d2fb6d378513bd0d7cc12e3d3163  $old/Serenty-Android.apk" | sha256sum -c -
           mkdir -p "site/updates/$TAG"
           find dl -maxdepth 1 -type f \( -name '*.exe' -o -name 'Serenty-Android.apk' \) -exec cp -f {} "site/updates/$TAG/" \;
           python3 - "$TAG" "$REPO" <<'PY'
@@ -58,6 +66,16 @@ jobs:
           base = f'https://{owner.lower()}.github.io/{name}/'
           with open('dl/update-manifest.json', 'r', encoding='utf-8') as f:
               manifest = json.load(f)
+          import hashlib, pathlib
+          if manifest['tag'] != tag or manifest['version'] != tag[1:]:
+              raise SystemExit('Release mismatch')
+          for asset in (manifest['windows']['nsis'], manifest['windows']['portable'], manifest['android']):
+              fn = asset['fileName']
+              if pathlib.Path(fn).name != fn:
+                  raise SystemExit('Unexpected asset name')
+              binary = pathlib.Path('dl', fn).read_bytes()
+              if len(binary) != asset['size'] or hashlib.sha256(binary).hexdigest().upper() != asset['sha256'].upper():
+                  raise SystemExit('Release asset mismatch')
           mirrored = []
           def rewrite(info):
               if isinstance(info, dict) and info.get('fileName'):
@@ -92,13 +110,13 @@ jobs:
           find site -maxdepth 3 -type f | sort
 
       - name: Setup Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
 
       - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
+        uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
         with:
           path: site
 
       - name: Deploy to GitHub Pages
         id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4

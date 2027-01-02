@@ -1,43 +1,58 @@
 name: Build Serenty (Windows EXE + Android APK)
-
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    tags:
-      - 'v*.*.*'
+    inputs:
+      approved_commit:
+        description: Exact reviewed main commit, also required at promotion
+        type: string
+        required: true
+      action:
+        type: choice
+        options: [build, promote]
+        default: build
+        required: true
+      build_run:
+        description: Exact reviewed build run ID (promote only)
+        type: string
+      binary_set_sha256:
+        description: Approved binary and HTML file-set SHA256 (promote only)
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: serenty-release
+  cancel-in-progress: false
 
 jobs:
   build-windows-tauri:
+    if: github.sha == inputs.approved_commit && github.repository == 'll5262769-cmd/serenty-quiz' && github.ref == 'refs/heads/main' && inputs.action == 'build'
     name: Windows Tauri 2 (.exe)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '20'
 
       - name: Setup Rust stable
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
-      - name: Generate Cargo.lock
+      - name: Verify pinned Rust dependencies
         working-directory: shells/desktop-tauri/src-tauri
-        run: cargo generate-lockfile
-
-      - name: Cache Rust dependencies
-        uses: swatinem/rust-cache@v2
-        continue-on-error: true
-        with:
-          workspaces: 'shells/desktop-tauri/src-tauri -> target'
+        run: cargo metadata --locked --format-version 1 --no-deps
 
       - name: Build Tauri 2 Windows app
         working-directory: shells/desktop-tauri
         env:
           SERENTY_UPDATE_REPO: ${{ github.repository }}
-        run: npx --yes @tauri-apps/cli@2 build
+        run: npx --yes @tauri-apps/cli@2.13.1 build -- --locked
 
       - name: Collect Windows EXE and NSIS Installer
         shell: pwsh
@@ -57,20 +72,23 @@ jobs:
           }
 
       - name: Upload Windows-Tauri-EXE
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Windows-Tauri-EXE
           path: out-win/*
 
   build-android-apk:
-    name: Android Kotlin WebView (Signed Release APK)
+    if: github.sha == inputs.approved_commit && github.repository == 'll5262769-cmd/serenty-quiz' && github.ref == 'refs/heads/main' && inputs.action == 'build'
+    name: Android Kotlin WebView (unsigned build)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -87,93 +105,153 @@ jobs:
           ls "$SDK_ROOT/build-tools" | tail -5
 
       - name: Setup Gradle 8.10.2
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: '8.10.2'
+          cache-disabled: true
 
-      - name: Decode Release Keystore from Secrets
-        id: decode_keystore
+      - name: Build unsigned without signing access
+        working-directory: shells/android-webview
+        run: |
+          set -euo pipefail
+          gradle --no-daemon assembleRelease -PserentyUpdateRepo="$GITHUB_REPOSITORY"
+          sha256sum app/build/outputs/apk/release/app-release-unsigned.apk
+          unzip -p app/build/outputs/apk/release/app-release-unsigned.apk assets/www/index.html | cmp - app/src/main/assets/www/index.html
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Android-Unsigned
+          if-no-files-found: error
+          path: shells/android-webview/app/build/outputs/apk/release/app-release-unsigned.apk
+
+  sign-android:
+    needs: [build-android-apk, build-windows-tauri]
+    if: github.sha == inputs.approved_commit && github.repository == 'll5262769-cmd/serenty-quiz' && github.ref == 'refs/heads/main' && inputs.action == 'build'
+    runs-on: ubuntu-latest
+    environment: android-signing
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: Android-Unsigned
+          path: unsigned
+      - name: Require unchanged main and actual package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ]; then
+            tools="$SDK_ROOT/build-tools/35.0.0"
+          else
+            tools=$(dirname "$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)")
+          fi
+          test -x "$tools/apksigner" && test -x "$tools/zipalign" && test -x "$tools/aapt"
+          apk=unsigned/app-release-unsigned.apk
+          test -f "$apk" && test ! -L "$apk"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt" dump badging "$apk" > before.txt
+          grep -F "package: name='com.serenty.app' versionCode='15' versionName='3.2.1'" before.txt
+          if grep -q 'application-debuggable' before.txt; then exit 1; fi
+          sha256sum "$apk"
+          unzip -p "$apk" assets/www/index.html | sha256sum | grep '^5c72ca459d816160d5feac0002ab878443fa9a7429d3e0f6d7c4ee2dfec70c1f ' 
+      - name: Sign in protected environment
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -euo pipefail
+          umask 077
           if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
-            echo "::error::Missing Android signing secrets! Refusing to build unsigned release APK."
+            echo "::error::Missing required Android signing environment secret(s)."
             exit 1
           fi
-          KS_PATH="$RUNNER_TEMP/serenty-release.jks"
-          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$KS_PATH"
-          if [ ! -s "$KS_PATH" ]; then
-            echo "::error::Decoded keystore file is empty!"
-            exit 1
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ]; then
+            tools="$SDK_ROOT/build-tools/35.0.0"
+          else
+            tools=$(dirname "$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)")
           fi
-          echo "ks_path=$KS_PATH" >> "$GITHUB_OUTPUT"
-
-      - name: Assemble Signed Release APK
-        working-directory: shells/android-webview
-        env:
-          ANDROID_KEYSTORE_PATH: ${{ steps.decode_keystore.outputs.ks_path }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          SERENTY_UPDATE_REPO: ${{ github.repository }}
-        run: gradle assembleRelease -PserentyUpdateRepo="${{ github.repository }}"
-
-      - name: Verify APK Signature & Extract SHA-256
+          test -x "$tools/apksigner"
+          mkdir out-android
+          ks=$(mktemp "$RUNNER_TEMP/serenty.XXXXXXXX")
+          trap 'rm -f -- "$ks"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 --decode > "$ks"
+          unset ANDROID_KEYSTORE_BASE64
+          test -s "$ks"
+          "$tools/apksigner" sign --ks "$ks" --ks-key-alias "$ANDROID_KEY_ALIAS" --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out out-android/Serenty-Android.apk unsigned/app-release-unsigned.apk
+      - name: Verify output before upload
         run: |
-          mkdir -p out-android
-          APK_SRC="shells/android-webview/app/build/outputs/apk/release/app-release.apk"
-          if [ ! -f "$APK_SRC" ]; then
-            echo "::error::Release APK not found at $APK_SRC"
-            exit 1
+          set -euo pipefail
+          APK_SRC=out-android/Serenty-Android.apk
+          SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          if [ -x "$SDK_ROOT/build-tools/35.0.0/apksigner" ]; then
+            tools="$SDK_ROOT/build-tools/35.0.0"
+          else
+            tools=$(dirname "$(find "$SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)")
           fi
-          APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
-          if [ -z "$APKSIGNER" ]; then
-            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1 || true)
-          fi
-          if [ -z "$APKSIGNER" ]; then
-            echo "::error::apksigner not found in Android SDK build-tools!"
-            exit 1
-          fi
+          test -x "$tools/apksigner" && test -x "$tools/zipalign" && test -x "$tools/aapt"
+          "$tools/zipalign" -c -P 16 4 "$APK_SRC"
+          "$tools/aapt" dump badging "$APK_SRC" > after.txt
+          diff -u before.txt after.txt
+          APKSIGNER="$tools/apksigner"
           CERT_OUT=$("$APKSIGNER" verify --verbose --print-certs "$APK_SRC")
-          echo "$CERT_OUT"
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' <<< "$CERT_OUT")" -eq 1
+          grep -F 'Verified using v2 scheme (APK Signature Scheme v2): true' <<< "$CERT_OUT"
+          grep -F 'Verified using v3 scheme (APK Signature Scheme v3): true' <<< "$CERT_OUT"
+          sha256sum "$APK_SRC"
           CERT_SHA256=$(echo "$CERT_OUT" | grep -m1 'SHA-256 digest:' | awk '{print toupper($NF)}' | tr -d ':')
           if [ "${#CERT_SHA256}" -ne 64 ]; then
             echo "::error::Failed to extract valid 64-hex cert SHA-256 fingerprint!"
             exit 1
           fi
+          test "$CERT_SHA256" = "8B0B3D5640AFD441BCC0A96187507765E5B30C59F98FAF23D23E4FC883BB25C8" || exit 1
           echo "$CERT_SHA256" > out-android/android-cert-sha256.txt
-          cp "$APK_SRC" out-android/Serenty-Android.apk
-          ls -lh out-android
-
-      - name: Cleanup Keystore (Always)
-        if: always()
-        run: rm -f "$RUNNER_TEMP/serenty-release.jks"
-
       - name: Upload Android-Kotlin-APK
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: Android-Kotlin-APK
-          path: out-android/*
+          if-no-files-found: error
+          path: |
+            out-android/Serenty-Android.apk
+            out-android/android-cert-sha256.txt
 
   publish-release:
     name: Publish GitHub Release & Update Manifest
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: [build-windows-tauri, build-android-apk]
+    if: github.sha == inputs.approved_commit && github.repository == 'll5262769-cmd/serenty-quiz' && github.ref == 'refs/tags/v3.2.1' && inputs.action == 'promote'
+    environment: production
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      actions: write
+      actions: read
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
 
-      - name: Download built artifacts
-        uses: actions/download-artifact@v4
+      - name: Require the reviewed successful build of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.build_run }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" > run.json
+          jq -e --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+            .head_sha == $sha and .head_branch == "main" and .event == "workflow_dispatch" and
+            .head_repository.full_name == $repo and .conclusion == "success" and
+            .path == ".github/workflows/build-three-platforms.yml" and (.run_attempt == 1)' run.json
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+
+      - name: Download exact reviewed build
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: ci-artifacts
+          pattern: "*-*-*"
+          run-id: ${{ inputs.build_run }}
+          github-token: ${{ github.token }}
 
       - name: Assemble release assets, SHA256SUMS.txt & update-manifest.json
         env:
@@ -198,7 +276,9 @@ jobs:
           with open('shells/android-webview/app/build.gradle.kts', 'r', encoding='utf-8') as f:
               g_txt = f.read()
           m_vc = re.search(r'versionCode\s*=\s*(\d+)', g_txt)
-          version_code = int(m_vc.group(1)) if m_vc else 12
+          version_code = int(m_vc.group(1))
+          if version_code != 15 or version != '3.2.1' or cert_sha != '8B0B3D5640AFD441BCC0A96187507765E5B30C59F98FAF23D23E4FC883BB25C8':
+              raise SystemExit('Unexpected version or signer')
 
           def file_info(fname):
               path = os.path.join(assets_dir, fname)
@@ -280,39 +360,42 @@ jobs:
           print(json.dumps(manifest, ensure_ascii=False, indent=2))
           PY
 
-      - name: Create or update GitHub Release (idempotent)
+      - name: Refuse replacements and require the reviewed byte set
         env:
           GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.binary_set_sha256 }}
           TAG: ${{ github.ref_name }}
         run: |
-          if [ -f "RELEASE_NOTES.md" ]; then
-            NOTES_FILE="RELEASE_NOTES.md"
-            REL_TITLE=$(head -n 1 RELEASE_NOTES.md | sed 's/^#* *//')
+          set -euo pipefail
+          [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+          test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 8
+          cd release-assets
+          sha256sum -c SHA256SUMS.txt
+          actual=$(sha256sum Serenty_3.2.1_x64-setup.exe Serenty-Windows-Portable.exe Serenty-Android.apk Serenty_Generic_Clean.html Serenty_Offline_Quiz.html Serenty_Installation_Guide.md | sha256sum | cut -d' ' -f1)
+          test "$actual" = "$EXPECTED"
+          cd ..
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v3.2.0
+          existing_rel=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[] | select(.tag_name == \"$TAG\") | \"\(.id):\(.draft)\"")
+          if [ -z "$existing_rel" ]; then
+            gh release create "$TAG" release-assets/* --draft --verify-tag --title "Serenty $TAG" --notes-file RELEASE_NOTES.md
           else
-            NOTES_FILE="release-notes.md"
-            REL_TITLE="Serenty ${TAG} · 双端个人学术工作台"
-            cat > "$NOTES_FILE" <<EOF
-          # Serenty ${TAG} · 双端个人学术工作台
-
-          ## 主要更新
-          - **Windows + Android 双端固定签名与高速更新**：经 \`apksigner verify\` 校验后发布 Release APK，jsDelivr \`.exe.bin\` 竞速 + GitHub Pages 镜像回退。
-          - **五板块平权工作台**：今日总览、日程与实时自习推荐、双模复制刷题与跨天巩固、成绩档案、教务工具。
-
-          ## 校验说明
-          所有附件 SHA-256 见 \`SHA256SUMS.txt\`；更新元数据见 \`update-manifest.json\`。
-          EOF
-          fi
-          [ -z "$REL_TITLE" ] && REL_TITLE="Serenty ${TAG}"
-
-          if gh release view "$TAG" >/dev/null 2>&1; then
-            echo "Release $TAG already exists; updating notes and assets idempotently."
-            gh release edit "$TAG" --title "$REL_TITLE" --notes-file "$NOTES_FILE" --latest
-            gh release upload "$TAG" release-assets/* --clobber
-          else
-            gh release create "$TAG" release-assets/* \
-              --title "$REL_TITLE" \
-              --notes-file "$NOTES_FILE" \
-              --latest
+            case "$existing_rel" in
+              *:true)
+                echo "Resuming existing draft release ($existing_rel); verifying original bytes without replacing assets."
+                rm -rf release-assets && mkdir -p release-assets
+                gh release download "$TAG" --dir release-assets --pattern "*"
+                test "$(find release-assets -maxdepth 1 -type f | wc -l)" -eq 8
+                cd release-assets
+                sha256sum -c SHA256SUMS.txt
+                actual=$(sha256sum Serenty_3.2.1_x64-setup.exe Serenty-Windows-Portable.exe Serenty-Android.apk Serenty_Generic_Clean.html Serenty_Offline_Quiz.html Serenty_Installation_Guide.md | sha256sum | cut -d' ' -f1)
+                test "$actual" = "$EXPECTED"
+                cd ..
+                ;;
+              *)
+                echo "::error::Refusing to modify existing non-draft or ambiguous release: $existing_rel"
+                exit 1
+                ;;
+            esac
           fi
 
       - name: Publish asset mirror tag (jsDelivr CDN source)
@@ -331,23 +414,34 @@ jobs:
             cp "$f" "asset-mirror/$(basename "$f").bin"
           done
           cp release-assets/update-manifest.json asset-mirror/update-manifest.json
-          cd asset-mirror
-          git init -q
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -q -b asset-mirror
-          git add -A
-          git commit -q -m "Serenty ${TAG} release binaries for CDN mirror"
-          git tag -f "${ASSET_TAG}"
-          git push -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${ASSET_TAG}"
-          echo "Pushed asset mirror tag ${ASSET_TAG} (served by jsDelivr /gh)."
+          existing_tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/${ASSET_TAG}" --jq length)
+          if [ "$existing_tag" = "0" ]; then
+            cd asset-mirror
+            git init -q
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git checkout -q -b asset-mirror
+            git add -A
+            git commit -q -m "Serenty ${TAG} release binaries for CDN mirror"
+            git tag "${ASSET_TAG}"
+            git -c credential.helper='!gh auth git-credential' push "https://github.com/${GITHUB_REPOSITORY}.git" "refs/tags/${ASSET_TAG}"
+            echo "Pushed asset mirror tag ${ASSET_TAG} (served by jsDelivr /gh)."
+          else
+            echo "Asset mirror tag ${ASSET_TAG} already exists; skipping push and deferring to strict byte verification."
+          fi
 
-      - name: Trigger Pages update mirror deploy
+      - name: Verify draft assets and make latest
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          # workflow_run does not fire for tag pushes in this repository, so dispatch the
-          # Pages update mirror deploy explicitly on main.
-          gh workflow run deploy-update-mirror.yml --ref main
-          echo "Dispatched Pages update mirror deploy on main for release ${TAG}."
+          set -euo pipefail
+          gh release download "$TAG" --dir verify --pattern "*"
+          diff -qr release-assets verify
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$TAG" --jq .sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v3.2.0
+          git -c credential.helper='!gh auth git-credential' clone --depth 1 --branch "assets-$TAG" "https://github.com/$GITHUB_REPOSITORY.git" checked-mirror
+          diff -qr --exclude=.git asset-mirror checked-mirror
+          gh release edit "$TAG" --draft=false --latest
+          # deploy-update-mirror.yml runs separately with the reviewed manifest digest.
