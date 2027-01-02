@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "version": "3.2.1",
+  "tag": "v3.2.1",
+  "publishedAt": "2027-01-02T07:13:50Z",
+  "releaseUrl": "https://github.com/ll5262769-cmd/serenty-quiz/releases/tag/v3.2.1",
+  "notes": "# Serenty v3.2.1 · 阅读、刷题与校园工作台体验更新\n\n## 使用变化\n\n- 通知识别保留原文、地点和起止时间。只有明确写出截止时间才显示截止。点「全文」就地展开，再点收起。修改内容请用「编辑」。\n- 首页统计、日程和自习位操作适应窄屏，统一离线宋体、日夜选择面板和按钮反馈。侧栏「专注」保留原来的 3D 场景。\n- PDF 放大时按缩放比例与像素密度重新渲染，改善连续阅读、工具栏辨识和返回定位。原文排版保持不变。\n- 手机上可按分组进入设置。切换 AI 服务时保留滚动和焦点，分别维护各服务配置。网页版请勿输入真实密钥。\n- 刷题列表中从题卡向右滑动可打开原来的学习面板，向左滑动面板即可收起。仍可用「面板」按钮。单题模式沿用原来的切题手势。\n\n## 资料阅读、批注与错题双向定位（F1）\n\n- 在错题卡片中查找同课程资料，核对原文后可标亮、记笔记并关联题目。从阅读器的批注可返回原题。自动定位不可靠时请手动检索。\n- PDF 支持单页选文、扫描页区域标记，DOCX 支持单段或表格单元内的选文与插图框选。扫描框只记录位置，不识别文字（无 OCR）。旧式 `.doc` 请用外部应用打开。\n- 原件和批注保存在本机。资料库索引支持暂停与继续，按当前课程及较小文件优先分批提取，不阻塞阅读与刷题。核对原件失败时会停用批注，不要用来源不明的文件覆盖原件。\n\n## 选择与升级\n\nWindows 安装版用于常规安装，便携版适合独立运行。Android 包名沿用 com.serenty.app，版本号 15。升级或迁移前请在课程资料库导出「完整迁移包」，并单独留存原始教材、旧版本备份和新版快照。遇到签名不匹配时请停止安装，保留旧程序和资料。\n\n- 完整迁移包与资料 ZIP 包含原件与批注，整机 JSON 和进度码不包含它们。完整包可能包含个人学习信息，请妥善保管。\n- 完整迁移会合并可识别的同一原件及缺失批注，同编号批注保留本地版本，旧备份可能补回已经删除的标记。资料 ZIP 恢复为新副本，可能产生重复项。需要回退时使用升级前的备份，避免旧版写入新版的资料库。\n\n网页版可选三门课程完整版 Serenty_Offline_Quiz.html 或不预装课程的 Serenty_Generic_Clean.html。两端本地资料需要按需备份迁移。文件校验信息见 SHA256SUMS.txt。",
+  "windows": {
+    "nsis": {
+      "fileName": "Serenty_3.2.1_x64-setup.exe",
+      "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.2.1/Serenty_3.2.1_x64-setup.exe",
+      "sha256": "6858AE15EC31D2AC0F8702453F0F6B6835517D672303593F70E095AE1D302937",
+      "size": 5459980
+    },
+    "portable": {
+      "fileName": "Serenty-Windows-Portable.exe",
+      "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.2.1/Serenty-Windows-Portable.exe",
+      "sha256": "3729C06C3703284995340F5E2D827FCB8E26F0BBD8BA5FB182A3576C92BBD1E7",
+      "size": 14776832
+    }
+  },
+  "android": {
+    "fileName": "Serenty-Android.apk",
+    "url": "https://github.com/ll5262769-cmd/serenty-quiz/releases/download/v3.2.1/Serenty-Android.apk",
+    "sha256": "DD514A0BF75E0F4321C42000C36007E1B1F883765274352B5A0409F023DC6FB0",
+    "size": 5891913,
+    "versionCode": 15,
+    "certSha256": "8B0B3D5640AFD441BCC0A96187507765E5B30C59F98FAF23D23E4FC883BB25C8"
+  },
+  "mirrors": [
+    {
+      "name": "jsdelivr-gcore",
+      "provider": "jsdelivr",
+      "tag": "assets-v3.2.1",
+      "baseUrl": "https://gcore.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.2.1/"
+    },
+    {
+      "name": "jsdelivr-testingcf",
+      "provider": "jsdelivr",
+      "tag": "assets-v3.2.1",
+      "baseUrl": "https://testingcf.jsdelivr.net/gh/ll5262769-cmd/serenty-quiz@assets-v3.2.1/"
+    }
+  ]
+}
