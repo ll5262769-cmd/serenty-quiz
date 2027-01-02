@@ -1,6 +1,6 @@
-# Serenty 3.2 · 校园与专业课双端学术工作台
+# Serenty 3.2.1 · 校园与专业课工作台
 
-**Serenty v3.2.0** 是面向高校学生的 **Windows + Android 双端离线学习与校园工作台**，并同步生成零预设题库的通用高校纯净版单文件网页与完整版单文件离线网页（自 v3.0.0 起不再维护苹果端 / iPhone PWA）。
+**Serenty v3.2.1** 是面向高校学生的 **Windows + Android 双端离线学习与校园工作台**，并同步生成零预设题库的通用高校纯净版单文件网页与完整版单文件离线网页（自 v3.0.0 起不再维护苹果端 / iPhone PWA）。
 
 完整版内置哈尔滨理工大学三门严格隔离的专业课，共 **622 道题**（逐题审计 `errors=0`、`warnings=0`），全部带三段式教学解析：
 
@@ -10,7 +10,15 @@
 | 电力工程 | 125 |
 | 电工材料基础 | 272 |
 
-## v3.2.0 核心升级（含 v3.1.0）
+## 3.2.1 更新
+
+- 通知识别保留原文、地点和起止时间。只有明确写出截止时间才显示截止。点「全文」就地展开，再点收起。修改内容请用「编辑」。
+- 首页统计、日程和自习位操作适应窄屏，统一离线宋体、日夜选择面板和按钮反馈。侧栏「专注」保留原来的 3D 场景。
+- PDF 放大时按缩放比例与像素密度重新渲染，改善连续阅读、工具栏辨识和返回定位。原文排版保持不变。
+- 手机上可按分组进入设置。切换 AI 服务时保留滚动和焦点，分别维护各服务配置。网页版请勿输入真实密钥。
+- 刷题列表中从题卡向右滑动可打开原来的学习面板，向左滑动面板即可收起。仍可用「面板」按钮。单题模式沿用原来的切题手势。
+
+## 延续的核心功能
 
 - **可选可切换 AI 底座（BYOK · 未配 Key 100% 零干扰）**：预设 DeepSeek / 通义百炼 / Kimi / 自定义 OpenAI 兼容端点；Windows Rust（DPAPI 加密，本机回环支持 Ollama）与 Android Kotlin（KeyStore 加密，死守 HTTPS）双端原生零 CORS 代理；API Key 独立隔离永不落入整机备份。
 - **AI 错题私教与变式题收录**：配好 Key 后题卡胶囊无损升级为 `[✦ AI 私教 | 复制 | ⇄]`，流式三步闭环（① 苏格拉底点拨 → ② 原理拆解 → ③ 变式题当场作答并收录至 `course_variants`）+ 自由追问；未配 Key 时 100% 保持原双模秒复制零报错。
@@ -24,8 +32,8 @@
 
 | 平台 | 推荐方式 |
 | --- | --- |
-| Windows 10 / 11 x64 | 从 **[最新发布页](https://github.com/ll5262769-cmd/serenty-quiz/releases/latest)** 下载 `Serenty_3.2.0_x64-setup.exe`，或 `Serenty-Windows-Portable.exe`；应用内支持检测新版与一键更新（GitHub 不可达时自动走 [Pages 镜像](https://ll5262769-cmd.github.io/serenty-quiz/update-manifest.json)，大文件优先 jsDelivr CDN） |
-| Android 7.0+ | 下载 `Serenty-Android.apk`（固定正式签名，`versionCode 14` / `v3.2.0`）。v2.4.x / v3.0.x 可直接覆盖升级；更早 debug 包请先整机备份 → 卸载 → 安装 → 恢复 |
+| Windows 10 / 11 x64 | 从 **[最新发布页](https://github.com/ll5262769-cmd/serenty-quiz/releases/latest)** 下载 `Serenty_3.2.1_x64-setup.exe`，或 `Serenty-Windows-Portable.exe`；应用内支持检测新版与一键更新（GitHub 不可达时自动走 [Pages 镜像](https://ll5262769-cmd.github.io/serenty-quiz/update-manifest.json)，大文件优先 jsDelivr CDN） |
+| Android 7.0+ | 使用正式发布的 Serenty-Android.apk（versionCode 15）。先备份，再从原正式版直接升级。如系统提示签名不一致，请停止安装。 |
 | 通用高校纯净版 | `Serenty_Generic_Clean.html`（本地名 `Serenty_通用高校纯净版.html`），零预设题库，可导入课程包与 `.ics` 课表 |
 | 完整版单文件离线备用 | `Serenty_Offline_Quiz.html`（本地名 `Serenty_三合一专业课刷题.html`） |
 
@@ -34,17 +42,17 @@
 ## 延续核心能力
 
 - **双端自主更新与安全底线**：Windows 安装版 NSIS 静默更新、便携版原位替换 `.old` 后重启、Android 校验签名证书 SHA-256 与安装包哈希后唤起系统安装器；更新前自动保存 `serenty-full-backup-v1` 整机快照，可跳过单版本。支持 Windows 系统代理 / 环境变量代理与 30 秒卡死切换下一源。
-- **安卓固定正式签名**：RSA-4096 正式签名由 CI Secrets 注入并经 `apksigner verify` 核验；当前 `versionCode 14` / `versionName 3.2.0`。
+- **Android 更新校验** 使用固定发布证书校验签名连续性，下载后再检查 APK 的 SHA-256。
 - **公式出版级排版 & 双栏独立滚动**：高电压绝缘技术 158 处公式语义化；刷题题列与右侧答题卡独立顺滑滚动，点击题号保留侧栏位置。
-- **整机备份一键恢复 & 离线优先**：涵盖自导课程、全科进度、成绩档案、勘误补丁、变式题、待办、临时调课与考试日程（**绝不含 AI API Key**）；空教室仅驻内存不落盘。
+- **整机备份一键恢复 & 离线优先**：涵盖自导课程、全科进度、成绩档案、勘误补丁、变式题、待办、临时调课与考试日程（**不含 AI API Key**）；空教室仅驻内存不落盘。
 
 ### Windows 路径说明
 
 标准安装包安装到纯英文的 `%LOCALAPPDATA%\Serenty`。便携版请放在纯英文、无空格的目录（如 `D:\Serenty\` 或默认下载目录）再双击，以免 WebView2 在异常路径下退出。
 
-## 自动构建与验证
+## 构建与验证
 
-推送 `main` 或手动运行 `.github/workflows/build-three-platforms.yml`：生成 `Windows-Tauri-EXE`、`Android-Kotlin-APK`（固定签名 Release）。推送 `v*.*.*` 标签时，`publish-release` 作业自动生成 `update-manifest.json`（含 jsDelivr `mirrors` 声明）并创建/更新 GitHub Release，随后把安装版、便携版（以 `.exe.bin` 存放）与 APK 推送到资源标签 `assets-<tag>` 供 jsDelivr `/gh` 分发，再显式派发 `deploy-update-mirror.yml`（`--ref main`）部署 GitHub Pages 更新镜像（`update-manifest.json` + `updates/<tag>/`）。
+构建和发布分开执行。手动构建仅生成待核验的附件。正式发布需指定已核验的构建记录、文件摘要和版本标签。镜像另行核对发布清单摘要。
 
 本地重建（Windows PowerShell 5.1+，默认只写本地 `dist\` 与壳层，不触碰 Google Drive）：
 
@@ -54,7 +62,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\verify_shells.ps1
 powershell -ExecutionPolicy Bypass -File .\scripts\verify_cdp.ps1
 ```
 
-- `verify_shells.ps1`：S1–S6 离线 HTML、版本 `3.2.0` / `vc=14` 一致性、苹果端清理、Windows Tauri / Android WebView 桥接（含原生 AI 代理/SSE/Vault 与 Android HTTPS 强制拦截）、安全与品牌红线。
+- `verify_shells.ps1`：S1–S6 离线 HTML、版本 `3.2.1` / `vc=15` 一致性、苹果端清理、Windows Tauri / Android WebView 桥接（含原生 AI 代理/SSE/Vault 与 Android HTTPS 强制拦截）、安全与品牌红线。
 - `verify_cdp.ps1`：0–73 项端到端回归断言（涵盖五板块今日、双模复制、成绩档案与 GPA 沙盘、离线快建与补丁隔离、考场抢分三件套、未配 Key 零干扰、三步流式私教 + 变式题收录、确认式多待办与按需简报、备份无 Key 泄密与 622 题零警告）。
 - 产物：`dist\Serenty_三合一专业课刷题.html`、`dist\Serenty_通用高校纯净版.html` 与 `dist\Serenty_源码与云端打包工程.zip`。
 

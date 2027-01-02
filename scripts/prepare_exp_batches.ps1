@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
-$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
+$projRoot = Split-Path -Parent $PSScriptRoot
 $inDir = Join-Path $projRoot 'courses\_work\in'
 $outDir = Join-Path $projRoot 'courses\_work\out'
 

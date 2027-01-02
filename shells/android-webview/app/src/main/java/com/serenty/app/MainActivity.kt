@@ -38,6 +38,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var updateManager: UpdateManager
     private val ioExecutor = Executors.newSingleThreadExecutor()
 
+    private val library = LibraryBridge(this,ioExecutor,::resolveJs)
+    private var filesCallback: android.webkit.ValueCallback<Array<Uri>>? = null
+    private val filesPicker=registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){ uris ->
+        val safe=uris.filter{it.scheme=="content" && it.authority!=packageName+".fileprovider"}
+        filesCallback?.onReceiveValue(if(safe.isEmpty())null else safe.toTypedArray())
+        filesCallback=null
+    }
     private var pendingPickReqId: String? = null
     private var pendingSaveReqId: String? = null
     private var pendingSaveContent: String? = null
@@ -223,8 +230,21 @@ class MainActivity : AppCompatActivity() {
             }
         )
 
+        webView.webChromeClient=object:android.webkit.WebChromeClient(){
+            override fun onShowFileChooser(view:WebView,cb:android.webkit.ValueCallback<Array<Uri>>,params:android.webkit.WebChromeClient.FileChooserParams):Boolean{
+                if(view.url?.startsWith("https://appassets.androidplatform.net/assets/www/")!=true)return false
+                filesCallback?.onReceiveValue(null)
+                filesCallback=cb
+                filesPicker.launch(arrayOf("*/*"))
+                return true
+            }
+        }
+        webView.addJavascriptInterface(library,"SerentyFiles")
         webView.addJavascriptInterface(bridge, "AndroidQuizBridge")
         webView.webViewClient = object : WebViewClientCompat() {
+            override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean {
+                return !request.url.toString().startsWith("https://appassets.androidplatform.net/assets/www/")
+            }
             override fun shouldInterceptRequest(
                 view: WebView,
                 request: WebResourceRequest

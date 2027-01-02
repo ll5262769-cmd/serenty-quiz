@@ -1,3 +1,4 @@
+mod library;
 mod ai;
 mod campus;
 mod updater;
@@ -234,21 +235,29 @@ fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn copy_dir_missing(src: &Path, dst: &Path) {
-    if !src.exists() {
-        return;
-    }
-    let Ok(entries) = fs::read_dir(src) else { return };
-    for entry in entries.flatten() {
-        let from = entry.path();
-        let to = dst.join(entry.file_name());
-        if from.is_dir() {
-            let _ = fs::create_dir_all(&to);
-            copy_dir_missing(&from, &to);
-        } else if !to.exists() {
-            let _ = fs::copy(&from, &to);
+fn copy_dir_missing(src: &Path, dst: &Path) -> std::io::Result<()> {
+    use std::io::{Error, ErrorKind};
+    if !src.try_exists()? {return Ok(())}
+    if src.is_symlink() || dst.is_symlink() {return Err(Error::new(ErrorKind::InvalidInput,"不支持链接目录"))}
+    fs::create_dir_all(dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry=entry?;
+        let from=entry.path();
+        let to=dst.join(entry.file_name());
+        if from.is_symlink() || to.is_symlink(){return Err(Error::new(ErrorKind::InvalidInput,"无法迁移链接"))}
+        if from.is_dir() { copy_dir_missing(&from,&to)?; continue; }
+        if to.try_exists()? {
+            if fs::read(&from)? != fs::read(&to)? {return Err(Error::new(ErrorKind::AlreadyExists,"目标存在不同数据，请选择空目录"))}
+        } else {
+            let mut f=fs::OpenOptions::new().write(true).create_new(true).open(&to)?;
+            let copied=std::io::copy(&mut fs::File::open(&from)?,&mut f)?;
+            f.sync_all()?;
+            if copied!=fs::metadata(&from)?.len() || fs::read(&from)?!=fs::read(&to)? {
+                return Err(Error::new(ErrorKind::InvalidData,"复制校验失败"));
+            }
         }
     }
+    Ok(())
 }
 
 #[tauri::command]
@@ -308,6 +317,8 @@ async fn kv_set(app: AppHandle, key: String, value: String) -> Result<(), String
 fn kv_delete(app: AppHandle, key: String) -> Result<(), String> {
     let (root, _) = resolve_data_dir(&app)?;
     let path = key_to_path(&root, &key)?;
+    let bak = path.with_extension("json.bak");
+    if bak.exists() { fs::remove_file(bak).map_err(|e| format!("清理旧副本失败: {e}"))?; }
     if path.exists() {
         fs::remove_file(&path).map_err(|e| format!("删除失败: {}", e))?;
     }
@@ -426,8 +437,12 @@ async fn choose_data_dir(app: AppHandle) -> Result<Option<StorageInfo>, String> 
     fs::create_dir_all(&new_dir).map_err(|e| format!("无法访问所选目录: {}", e))?;
 
     // Migrate missing data subdirectories cleanly without overwriting newer cloud data
-    for sub in ["progress", "courses", "meta", "campus"] {
-        copy_dir_missing(&old_dir.join(sub), &new_dir.join(sub));
+    let src=old_dir.canonicalize().map_err(|e|e.to_string())?;
+    let dst=new_dir.canonicalize().map_err(|e|e.to_string())?;
+    if src==dst {return Ok(None)}
+    if dst.starts_with(&src) || src.starts_with(&dst) {return Err("请选择相互独立的目录".into())}
+    for sub in ["progress", "courses", "meta", "campus", "grades", "library"] {
+        copy_dir_missing(&old_dir.join(sub), &new_dir.join(sub)).map_err(|e|format!("迁移未完成，仍使用原目录: {e}"))?;
     }
 
     let ptr = pointer_file(&app)?;
@@ -525,6 +540,7 @@ pub fn run() {
             kv_set,
             kv_delete,
             kv_list_prefix,
+            library::library_io,
             pick_json_file,
             save_text_file,
             choose_data_dir,

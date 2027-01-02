@@ -45,7 +45,7 @@
 
   function normConfig(raw) {
     const r = (raw && typeof raw === 'object') ? raw : {};
-    const provider = PRESETS[r.provider] ? r.provider : 'deepseek';
+    const provider = Object.prototype.hasOwnProperty.call(PRESETS, r.provider) ? r.provider : 'deepseek';
     const preset = PRESETS[provider];
     return {
       enabled: r.enabled !== false,
@@ -122,51 +122,60 @@
     return (PRESETS[c.provider] && PRESETS[c.provider].label) || '自定义';
   }
 
+  // The top-level record is still readable by older versions. Only the vault
+  // contains inactive profiles. Callers and transport receive a single profile.
+  let otherProfiles = new Map(), vaultBlocked = false, writing = false;
+  const knownProvider = id => Object.prototype.hasOwnProperty.call(PRESETS, id);
+  function profile(id) {
+    if (!knownProvider(id)) throw new Error('无效的 AI 底座');
+    const saved = id === currentCfg.provider ? currentCfg : otherProfiles.get(id);
+    return normConfig({ ...(saved || {}), provider: id, enabled: currentCfg.enabled });
+  }
   async function loadConfig() {
     const br = global.__QUIZ_BRIDGE__;
-    let loaded = null;
-    if (br && typeof br.aiVaultGet === 'function') {
-      try { loaded = await br.aiVaultGet(); } catch (e) { loaded = null; }
-    } else if (global.localStorage) {
-      try {
-        const raw = global.localStorage.getItem(LS_VAULT_KEY);
-        if (raw) loaded = JSON.parse(raw);
-      } catch (e) { loaded = null; }
-    }
-    currentCfg = normConfig(loaded);
+    try {
+      const loaded = br && typeof br.aiVaultGet === 'function'
+        ? await br.aiVaultGet() : JSON.parse(global.localStorage.getItem(LS_VAULT_KEY) || 'null');
+      if (loaded && (!knownProvider(loaded.provider || 'deepseek') || typeof loaded !== 'object')) throw new Error();
+      const next = normConfig(loaded), others = new Map();
+      for (const id of Object.keys(PRESETS)) {
+        const item = loaded?.profiles?.[id];
+        if (id !== next.provider && item && item.provider === id) others.set(id, normConfig(item));
+      }
+      otherProfiles = others;
+      currentCfg = next;
+      vaultBlocked = false;
+    } catch (_) { vaultBlocked = true; }
     return getConfig();
   }
-
+  async function commit(next, others) {
+    if (vaultBlocked || writing) throw new Error('配置暂不可写');
+    writing = true;
+    try {
+      const payload = { ...next, profiles: Object.fromEntries(others) };
+      const br = global.__QUIZ_BRIDGE__;
+      if (br && typeof br.aiVaultSet === 'function') await br.aiVaultSet(payload);
+      else if (br && (br.aiVaultGet || br.platform === 'android-webview' || br.platform === 'tauri')) throw new Error();
+      else global.localStorage.setItem(LS_VAULT_KEY, JSON.stringify(payload));
+      currentCfg = next;
+      otherProfiles = others;
+      return getConfig();
+    } finally { writing = false; }
+  }
   async function saveConfig(cfg) {
-    currentCfg = normConfig(cfg);
-    const br = global.__QUIZ_BRIDGE__;
-    if (br && typeof br.aiVaultSet === 'function') {
-      await br.aiVaultSet(currentCfg);
-    } else if (global.localStorage) {
-      try { global.localStorage.setItem(LS_VAULT_KEY, JSON.stringify(currentCfg)); } catch (e) {}
-    }
-    return getConfig();
+    const next = normConfig(cfg), others = new Map(otherProfiles);
+    if (next.provider !== currentCfg.provider) others.set(currentCfg.provider, getConfig());
+    others.delete(next.provider);
+    return commit(next, others);
+  }
+  async function clearKey(id = currentCfg.provider) {
+    const cleared = { ...profile(id), apiKey: '' };
+    if (id === currentCfg.provider) return saveConfig(cleared);
+    const others = new Map(otherProfiles);
+    if (others.has(id)) others.set(id, cleared);
+    return commit(getConfig(), others);
   }
 
-  async function clearKey() {
-    const next = Object.assign({}, currentCfg, { apiKey: '' });
-    currentCfg = next;
-    const br = global.__QUIZ_BRIDGE__;
-    if (br && typeof br.aiVaultClear === 'function' && !isLoopbackUrl(next.baseUrl)) {
-      await br.aiVaultClear();
-    } else if (br && typeof br.aiVaultSet === 'function') {
-      await br.aiVaultSet(next);
-    } else if (global.localStorage) {
-      try {
-        if (!next.apiKey && next.provider === 'deepseek' && !next.baseUrl) {
-          global.localStorage.removeItem(LS_VAULT_KEY);
-        } else {
-          global.localStorage.setItem(LS_VAULT_KEY, JSON.stringify(next));
-        }
-      } catch (e) {}
-    }
-    return getConfig();
-  }
 
   function setMockTransport(adapter) {
     mockTransport = adapter || null;
@@ -747,7 +756,7 @@
         content: [
           `当前时间：${nowIso || new Date().toISOString()}`,
           `已知课程：${courseHint}`,
-          '输出 JSON 数组，每项格式：{"title":"简短行动标题","dueDate":"YYYY-MM-DD","dueTime":"HH:MM","courseName":"匹配到的课程名或空字符串"}。若无明确时间则 dueTime 默认 "23:59"。',
+          '输出 JSON 数组，每项格式：{"title":"简短行动标题","dueDate":"YYYY-MM-DD","dueTime":"HH:MM","courseName":"匹配到的课程名或空字符串"}。只有明确截止才填写 dueDate 和 dueTime，未注明的字段留空。活动开始和结束不视为截止，时间区间与地点保留在标题。',
           '--- 通知原文 ---',
           String(rawText || '').slice(0, 4000)
         ].join('\n')
@@ -777,6 +786,7 @@
 
   UQ.aiClient = {
     PRESETS,
+    profile,
     loadConfig,
     saveConfig,
     clearKey,

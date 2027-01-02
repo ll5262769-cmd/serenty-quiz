@@ -3,7 +3,7 @@
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
 $srcHtml = 'G:\我的云端硬盘\高电压绝缘技术\高电压绝缘技术_考前手机交互刷题版.html'
-$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
+$projRoot = Split-Path -Parent $PSScriptRoot
 $patchPath = Join-Path $projRoot 'courses\hvi-2026\exp_teach_patch.json'
 $outJson = Join-Path $projRoot 'courses\hvi-2026\course.json'
 

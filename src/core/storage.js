@@ -58,14 +58,18 @@
 
   function normTodoItem(it) {
     if (!it || typeof it !== 'object') return null;
-    const title = typeof it.title === 'string' ? it.title.trim().slice(0, 80) : '';
+    const title = typeof it.title === 'string' ? it.title.trim() : '';
     if (!title) return null;
     return {
       id: typeof it.id === 'string' && it.id.trim() ? it.id.trim() : ('td_' + Math.random().toString(36).slice(2, 10)),
       title,
+      ...(typeof it.dueAt==='string'||typeof it.dueAt==='number'?{dueAt:it.dueAt}:{}),
+      ...Object.fromEntries(['startDate','endDate','startTime','endTime','location'].filter(k=>typeof it[k]==='string'&&
+        (k==='location'||(k.endsWith('Time')?/^(?:[01]\d|2[0-3]):[0-5]\d$/:/^\d{4}-\d{2}-\d{2}$/).test(it[k]))).map(k=>[k,it[k]])),
+      noticeId: typeof it.noticeId==='string'?it.noticeId:'', updatedAt:Number(it.updatedAt)||0,
       dueDate: typeof it.dueDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(it.dueDate.trim()) ? it.dueDate.trim() : '',
       dueTime: typeof it.dueTime === 'string' && /^\d{1,2}:\d{2}$/.test(it.dueTime.trim()) ? it.dueTime.trim() : '',
-      courseName: typeof it.courseName === 'string' ? it.courseName.trim().slice(0, 40) : '',
+      courseName: typeof it.courseName === 'string' ? it.courseName.trim() : '',
       done: !!it.done,
       doneAt: Number(it.doneAt) || 0,
       createdAt: Number(it.createdAt) || Date.now()
@@ -115,7 +119,7 @@
       ? out.customOverrides.map(normOverrideItem).filter(Boolean).slice(0, 200)
       : [];
     out.todos = Array.isArray(out.todos)
-      ? out.todos.map(normTodoItem).filter(Boolean).slice(0, 300)
+      ? out.todos.map(normTodoItem).filter(Boolean)
       : [];
     out.semesterStartMonday = (typeof out.semesterStartMonday === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(out.semesterStartMonday.trim()))
       ? out.semesterStartMonday.trim() : '';
@@ -185,7 +189,8 @@
         const os = tx.objectStore(store);
         const req = fn(os);
         if (req) {
-          req.onsuccess = () => resolve(req.result);
+          tx.oncomplete = () => resolve(req.result);
+          tx.onabort = () => reject(tx.error || Error('写入中止'));
           req.onerror = () => reject(req.error);
         } else {
           tx.oncomplete = () => resolve();
@@ -199,6 +204,97 @@
 
   function createStorageAdapter() {
     let bridge = null;
+    const pending = new Map();
+    const retry = new Map();
+    function enqueue(key,operation) {
+      const next=(pending.get(key)||Promise.resolve()).catch(()=>{}).then(operation);
+      pending.set(key,next);
+      next.then(()=>retry.delete(key), err=>{
+        retry.set(key,operation);
+        global.dispatchEvent?.(new CustomEvent('serenty-write-error',{detail:{key}}));
+      }).finally(()=>{if(pending.get(key)===next)pending.delete(key)});
+      return next;
+    }
+    async function retryWrites(){
+      await Promise.allSettled([...pending.values()]);
+      await Promise.all([...retry].map(([key,op])=>enqueue(key,op)));
+    }
+    function put(key,value) {
+      const raw=JSON.stringify(value);
+      return enqueue(key,()=>bridge.kvSet(key,raw));
+    }
+    async function loadMeta(key){
+      if(bridge){const raw=await bridge.kvGet('meta/'+key);return raw?JSON.parse(raw):null}
+      if(db)return (await idbOp(db,'meta','readonly',os=>os.get(key)))?.value;
+      return lsOk?JSON.parse(global.localStorage.getItem(LS_PREFIX+key)||'null'):null;
+    }
+    function saveMeta(key,value){
+      if(bridge)return put('meta/'+key,value);
+      return enqueue('meta/'+key,()=>{
+        if(db)return idbOp(db,'meta','readwrite',os=>os.put({key,value}));
+        if(lsOk)return global.localStorage.setItem(LS_PREFIX+key,JSON.stringify(value));
+        throw Error('本地存储不可用');
+      });
+    }
+    // Persist the previous values before any restore writes. Replaying is idempotent.
+    const journalKey='restore_journal_v1';
+    function recordSpec(key){
+      const [bucket,id]=key.split('/');
+      if(/^(courses|progress)\/[a-z0-9_-]{2,48}$/.test(key))return [bucket,id,(bucket==='courses'?'course_':'prog_')+id];
+      if(!/^(meta\/(prefs|notices|course_variants|course_patches|library_v1)|grades\/archive|campus\/state)$/.test(key))throw Error('快照键值异常');
+      const name=bucket==='meta'?id:bucket+'_'+id;
+      return ['meta',name,name];
+    }
+    let restoring=false;
+    async function beginRestore(ids){
+      if(restoring)throw Error('已有恢复任务');
+      restoring=true;
+      try{
+        await retryWrites();
+        if((await loadMeta(journalKey))?.rows)throw Error('上次恢复未完成，请重启后再试');
+        const keys=new Set(['meta/prefs','meta/notices','grades/archive','campus/state','meta/course_variants','meta/course_patches','meta/library_v1',...ids]);
+        const rows=[];
+        for(const key of keys){
+          const [bucket,id,local]=recordSpec(key);
+          const value=bridge?await bridge.kvGet(key):db?await idbOp(db,bucket,'readonly',o=>o.get(id)):null;
+          rows.push({key,value:value??null,cache:!bridge&&lsOk?global.localStorage.getItem(LS_PREFIX+local):null});
+        }
+        const snapshot={rows,at:Date.now(),index:!bridge&&lsOk?global.localStorage.getItem(LS_PREFIX+'custom_course_ids'):null};
+        await saveMeta(journalKey,snapshot);
+        return snapshot;
+      }catch(e){retry.delete('meta/'+journalKey);restoring=false;throw e}
+    }
+    async function commitRestore(){
+      try{await saveMeta(journalKey,{complete:true});restoring=false}
+      catch(e){retry.delete('meta/'+journalKey);throw e}
+    }
+    async function recoverRestore(snapshot){
+      const state=snapshot||await loadMeta(journalKey);
+      if(!state?.rows)return false;
+      restoring=true;
+      await Promise.allSettled([...pending.values()]);
+      function cache(name,v){
+        if(!bridge&&lsOk){
+          if(v==null)global.localStorage.removeItem(LS_PREFIX+name);
+          else global.localStorage.setItem(LS_PREFIX+name,v);
+        }
+      }
+      for(const {key,value,cache:old} of state.rows){
+        const [bucket,id,local]=recordSpec(key);
+        retry.delete(key);
+        if(bridge){
+          if(value==null)await bridge.kvDelete(key);
+          else await bridge.kvSet(key,value);
+        }else{
+          if(db)await idbOp(db,bucket,'readwrite',o=>value==null?o.delete(id):o.put(value));
+          cache(local,old);
+        }
+        if(bucket==='courses')memCourses.delete(id);
+        if(bucket==='progress')memProgress.delete(id);
+      }
+      cache('custom_course_ids',state.index);
+      await commitRestore();return true;
+    }
     let bridgeInfo = { dataDir: '', isCustomDir: false };
     let db = null;
     let lsOk = probeLocalStorage();
@@ -265,19 +361,26 @@
 
     async function saveCourse(pack, isBuiltin) {
       const cid = pack.courseMeta.courseId;
-      const entry = { courseId: cid, pack, isBuiltin: !!isBuiltin, importedAt: Date.now() };
+      const appVer = global.__APP_VERSION__ || '';
+      const entry = { courseId: cid, pack, isBuiltin: !!isBuiltin, appVer, importedAt: Date.now() };
       memCourses.set(cid, entry);
       if (bridge) {
         // Builtin packs are already embedded inside app bundle: skip redundant disk copy
         if (!isBuiltin) {
-          try {
-            await bridge.kvSet('courses/' + cid, JSON.stringify(entry));
-          } catch (e) {}
+          await put('courses/' + cid, entry);
         }
         return summarize(pack, isBuiltin);
       }
       if (db) {
-        try { await idbOp(db, 'courses', 'readwrite', os => os.put(entry)); } catch (e) {}
+        if (isBuiltin) {
+          try {
+            const existing = await idbOp(db, 'courses', 'readonly', os => os.get(cid));
+            if (existing && existing.isBuiltin && existing.appVer === appVer && existing.pack && existing.pack.courseMeta && existing.pack.courseMeta.version === (pack.courseMeta && pack.courseMeta.version) && Array.isArray(existing.pack.questions) && existing.pack.questions.length === (Array.isArray(pack.questions) ? pack.questions.length : -1)) {
+              return summarize(pack, isBuiltin);
+            }
+          } catch (e) {}
+        }
+        await idbOp(db, 'courses', 'readwrite', os => os.put(entry));
       } else if (lsOk && !isBuiltin) {
         try {
           global.localStorage.setItem(LS_PREFIX + 'course_' + cid, JSON.stringify(entry));
@@ -298,6 +401,8 @@
         try {
           const keys = await bridge.kvListPrefix('courses/');
           for (let i = 0; i < keys.length; i++) {
+            const cid=keys[i].replace(/^courses\//,'');
+            if(map.has(cid))continue;
             const raw = await bridge.kvGet(keys[i]);
             if (!raw) continue;
             const entry = JSON.parse(raw);
@@ -311,7 +416,11 @@
       }
       if (db) {
         try {
-          const rows = await idbOp(db, 'courses', 'readonly', os => os.getAll());
+          const keys=await idbOp(db,'courses','readonly',os=>os.getAllKeys());
+          const missing=keys.filter(k=>!map.has(k));
+          const rows=missing.length===keys.length&&keys.length
+            ?await idbOp(db,'courses','readonly',os=>os.getAll())
+            :await Promise.all(missing.map(id=>idbOp(db,'courses','readonly',os=>os.get(id))));
           (rows || []).forEach(v => {
             if (v && v.courseId && v.pack) {
               if (!map.has(v.courseId)) memCourses.set(v.courseId, v);
@@ -382,13 +491,13 @@
       memCourses.delete(courseId);
       memProgress.delete(courseId);
       if (bridge) {
-        try { await bridge.kvDelete('courses/' + courseId); } catch (e) {}
-        try { await bridge.kvDelete('progress/' + courseId); } catch (e) {}
+        await enqueue('courses/' + courseId,()=>bridge.kvDelete('courses/' + courseId));
+        await enqueue('progress/' + courseId,()=>bridge.kvDelete('progress/' + courseId));
         return;
       }
       if (db) {
-        try { await idbOp(db, 'courses', 'readwrite', os => os.delete(courseId)); } catch (e) {}
-        try { await idbOp(db, 'progress', 'readwrite', os => os.delete(courseId)); } catch (e) {}
+        await idbOp(db, 'courses', 'readwrite', os => os.delete(courseId));
+        await idbOp(db, 'progress', 'readwrite', os => os.delete(courseId));
       }
       if (lsOk) {
         try { global.localStorage.removeItem(LS_PREFIX + 'prog_' + courseId); } catch (e) {}
@@ -437,16 +546,17 @@
     }
 
     async function saveProgress(courseId, progress) {
+      if(!bridge&&!db&&!lsOk)throw Error("本地存储不可用");
       memProgress.set(courseId, progress);
       if (bridge) {
-        try { await bridge.kvSet('progress/' + courseId, JSON.stringify(progress)); } catch (e) {}
+        await put('progress/' + courseId, progress);
         return;
       }
       if (lsOk) {
-        try { global.localStorage.setItem(LS_PREFIX + 'prog_' + courseId, JSON.stringify(progress)); } catch (e) { lsOk = false; }
+        try { global.localStorage.setItem(LS_PREFIX + 'prog_' + courseId, JSON.stringify(progress)); } catch (e) { if(!db)throw e;lsOk=false; }
       }
       if (db) {
-        try { await idbOp(db, 'progress', 'readwrite', os => os.put({ courseId, data: progress })); } catch (e) {}
+        await idbOp(db, 'progress', 'readwrite', os => os.put({ courseId, data: progress }));
       }
     }
 
@@ -482,15 +592,16 @@
 
     async function saveGlobalPrefs(prefs) {
       memPrefs = clonePrefs(prefs);
+      if(!bridge && !db && !lsOk)throw Error("无可用存储");
       if (bridge) {
-        try { await bridge.kvSet('meta/prefs', JSON.stringify(memPrefs)); } catch (e) {}
+        await put('meta/prefs', memPrefs);
         return;
       }
       if (lsOk) {
-        try { global.localStorage.setItem(LS_PREFIX + 'prefs', JSON.stringify(memPrefs)); } catch (e) {}
+        try { global.localStorage.setItem(LS_PREFIX + 'prefs', JSON.stringify(memPrefs)); } catch (e) { if(!db)throw e; }
       }
       if (db) {
-        try { await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'prefs', value: memPrefs })); } catch (e) {}
+        await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'prefs', value: memPrefs }));
       }
     }
 
@@ -520,14 +631,14 @@
     async function saveCampusState(stateObj) {
       if (!stateObj || typeof stateObj !== 'object') return;
       if (bridge) {
-        try { await bridge.kvSet('campus/state', JSON.stringify(stateObj)); } catch (e) {}
+        await put('campus/state', stateObj);
         return;
       }
       if (lsOk) {
-        try { global.localStorage.setItem(LS_PREFIX + 'campus_state', JSON.stringify(stateObj)); } catch (e) {}
+        try { global.localStorage.setItem(LS_PREFIX + 'campus_state', JSON.stringify(stateObj)); } catch (e) {if(!db)throw e}
       }
       if (db) {
-        try { await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'campus_state', value: stateObj })); } catch (e) {}
+        await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'campus_state', value: stateObj }));
       }
     }
 
@@ -557,14 +668,14 @@
     async function saveGradesArchive(archiveObj) {
       if (!archiveObj || typeof archiveObj !== 'object') return;
       if (bridge) {
-        try { await bridge.kvSet('grades/archive', JSON.stringify(archiveObj)); } catch (e) {}
+        await put('grades/archive', archiveObj);
         return;
       }
       if (lsOk) {
-        try { global.localStorage.setItem(LS_PREFIX + 'grades_archive', JSON.stringify(archiveObj)); } catch (e) {}
+        try { global.localStorage.setItem(LS_PREFIX + 'grades_archive', JSON.stringify(archiveObj)); } catch (e) {if(!db)throw e}
       }
       if (db) {
-        try { await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'grades_archive', value: archiveObj })); } catch (e) {}
+        await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'grades_archive', value: archiveObj }));
       }
     }
 
@@ -594,14 +705,14 @@
     async function saveCoursePatches(patchesMap) {
       if (!patchesMap || typeof patchesMap !== 'object') return;
       if (bridge) {
-        try { await bridge.kvSet('meta/course_patches', JSON.stringify(patchesMap)); } catch (e) {}
+        await put('meta/course_patches', patchesMap);
         return;
       }
       if (lsOk) {
-        try { global.localStorage.setItem(LS_PREFIX + 'course_patches', JSON.stringify(patchesMap)); } catch (e) {}
+        try { global.localStorage.setItem(LS_PREFIX + 'course_patches', JSON.stringify(patchesMap)); } catch (e) {if(!db)throw e}
       }
       if (db) {
-        try { await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'course_patches', value: patchesMap })); } catch (e) {}
+        await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'course_patches', value: patchesMap }));
       }
     }
 
@@ -631,14 +742,14 @@
     async function saveCourseVariants(variantsMap) {
       if (!variantsMap || typeof variantsMap !== 'object') return;
       if (bridge) {
-        try { await bridge.kvSet('meta/course_variants', JSON.stringify(variantsMap)); } catch (e) {}
+        await put('meta/course_variants', variantsMap);
         return;
       }
       if (lsOk) {
-        try { global.localStorage.setItem(LS_PREFIX + 'course_variants', JSON.stringify(variantsMap)); } catch (e) {}
+        try { global.localStorage.setItem(LS_PREFIX + 'course_variants', JSON.stringify(variantsMap)); } catch (e) {if(!db)throw e}
       }
       if (db) {
-        try { await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'course_variants', value: variantsMap })); } catch (e) {}
+        await idbOp(db, 'meta', 'readwrite', os => os.put({ key: 'course_variants', value: variantsMap }));
       }
     }
 
@@ -661,6 +772,7 @@
 
     return {
       init,
+      retryWrites, loadMeta, saveMeta, beginRestore, recoverRestore, commitRestore,
       resetRuntimeCachesForDirChange,
       saveCourse,
       listCourses,

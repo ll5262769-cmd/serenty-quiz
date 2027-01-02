@@ -1,8 +1,8 @@
 ﻿$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
-$htmlPath = 'G:\我的云端硬盘\Serenty_粒子动画预览版.html'
-$outDir = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz\shots'
+$htmlPath = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/Serenty_粒子动画预览版.html'
+$outDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'shots'
 $chrome = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 $port = 9253
 $userData = Join-Path $env:TEMP ("serenty_prev_" + [guid]::NewGuid().ToString('N'))

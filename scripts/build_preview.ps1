@@ -1,8 +1,9 @@
-﻿$ErrorActionPreference = 'Stop'
+﻿param([string]$OutDrive = '')
+$ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 $utf8NoBom = [System.Text.UTF8Encoding]::new($false)
 
-$projRoot = 'C:\Users\LI\.gemini\antigravity\scratch\universal-quiz'
+$projRoot = Split-Path -Parent $PSScriptRoot
 $particlesJs = [System.IO.File]::ReadAllText((Join-Path $projRoot 'src\core\particles.js'), $utf8NoBom)
 $icon512B64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $projRoot 'assets\icons\icon-512.png')))
 $apple180B64 = [Convert]::ToBase64String([System.IO.File]::ReadAllBytes((Join-Path $projRoot 'assets\icons\apple-touch-icon-180.png')))
@@ -484,10 +485,9 @@ $particlesJs
 $distDir = Join-Path $projRoot 'dist'
 New-Item -ItemType Directory -Force $distDir | Out-Null
 $outDist = Join-Path $distDir 'Serenty_粒子动画预览版.html'
-$outDrive = 'G:\我的云端硬盘\Serenty_粒子动画预览版.html'
 [System.IO.File]::WriteAllText($outDist, $html, $utf8NoBom)
-[System.IO.File]::WriteAllText($outDrive, $html, $utf8NoBom)
+if ($OutDrive) { [System.IO.File]::WriteAllText($OutDrive, $html, $utf8NoBom) }
 
-$fi = Get-Item -LiteralPath $outDrive
+$fi = Get-Item -LiteralPath $outDist
 Write-Output ("PREVIEW OK! Size: {0:N0} bytes ({1:N1} KB)" -f $fi.Length, ($fi.Length / 1KB))
-Write-Output ("Drive: $outDrive")
+Write-Output ("Preview: $outDist")

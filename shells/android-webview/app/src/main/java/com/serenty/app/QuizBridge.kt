@@ -106,21 +106,21 @@ class QuizBridge(
     }
 
     @JavascriptInterface
-    fun kvSet(key: String, value: String) {
-        try {
-            val f = keyToFile(key) ?: return
+    fun kvSet(key: String, value: String): Boolean {
+        return try {
+            val f = keyToFile(key) ?: return false
             atomicWrite(f, value)
-        } catch (_: Exception) {
-        }
+            true
+        } catch (_: Exception) { false }
     }
 
     @JavascriptInterface
-    fun kvDelete(key: String) {
-        try {
-            val f = keyToFile(key) ?: return
-            if (f.exists()) f.delete()
-        } catch (_: Exception) {
-        }
+    fun kvDelete(key: String): Boolean {
+        return try {
+            val f = keyToFile(key) ?: return false
+            val bak = File(f.parentFile, "${f.name}.bak")
+            (!bak.exists() || bak.delete()) && (!f.exists() || f.delete())
+        } catch (_: Exception) { false }
     }
 
     @JavascriptInterface

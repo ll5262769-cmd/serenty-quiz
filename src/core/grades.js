@@ -10,7 +10,7 @@
     '不及格': 0, '未通过': 0, 'f': 0
   };
   const PASS_WORDS = ['合格', '通过', '免修', 'p', 'pass'];
-  const FAIL_WORDS = ['不合格', '不通过', '缺考', '作弊', '缓考', '旷考', 'np', 'fail'];
+  const FAIL_WORDS = ['不合格', '不通过', '缺考', '作弊', '旷考', 'np', 'fail'];
 
   function createEmptyArchive() {
     return {
@@ -24,6 +24,8 @@
   }
 
   function normCourseKey(name, code) {
+    const normalizedCode=String(code||'').replace(/\s+/g,'').toLowerCase();
+    if(normalizedCode)return 'code:'+normalizedCode;
     const cleanName = String(name || '')
       .replace(/[（(][^）)]*[）)]/g, '')
       .replace(/[\s·\-_:：,，.。/]/g, '')
@@ -88,12 +90,12 @@
       const num = FIVE_LEVEL_MAP[low];
       return { numeric: num, passed: num >= 60, isPassFail: false, isEmpty: false, display: s };
     }
-    const numMatch = s.match(/^-?\d+(?:\.\d+)?/);
-    if (numMatch) {
-      const num = Math.max(0, Math.min(100, parseFloat(numMatch[0])));
-      return { numeric: num, passed: num >= 60, isPassFail: false, isEmpty: false, display: s };
+    const match=s.match(/^(\d+(?:\.\d+)?)\s*(?:分|%)?$/);
+    if(match&&Number(match[1])<=100){
+      const numeric=Number(match[1]);
+      return {numeric,passed:numeric>=60,isPassFail:false,isEmpty:false,display:s};
     }
-    return { numeric: null, passed: false, isPassFail: true, isEmpty: false, display: s };
+    return {numeric:null,passed:false,isPassFail:false,isEmpty:true,needsReview:true,display:s};
   }
 
   function scoreToGpa(scoreNum, scale) {
@@ -135,6 +137,7 @@
       term: termObj.termKey,
       termLabel: termObj.termLabel,
       courseCode,
+      independent:raw.independent===true,
       courseName,
       credit: Number(credit.toFixed(2)),
       rawScore,
@@ -163,7 +166,7 @@
     const list = (Array.isArray(records) ? records : []).map(normRecord).filter(Boolean);
     const byCourse = new Map();
     list.forEach(r => {
-      const key = normCourseKey(r.courseName, r.courseCode);
+      const key = r.independent?'independent:'+r.id:normCourseKey(r.courseName, r.courseCode);
       if (!byCourse.has(key)) byCourse.set(key, []);
       byCourse.get(key).push(r);
     });
@@ -254,6 +257,7 @@
       scopeFilter: scope,
       weightedAvg: numericCredits > 0 ? Number((weightedSum / numericCredits).toFixed(2)) : null,
       gpa: numericCredits > 0 ? Number((gpaSum / numericCredits).toFixed(3)) : null,
+      weightedSum:Number(weightedSum.toFixed(4)),gpaSum:Number(gpaSum.toFixed(4)),
       numericCredits: Number(numericCredits.toFixed(2)),
       totalCredits: Number(totalCredits.toFixed(2)),
       courseCount,
@@ -417,13 +421,13 @@
     const byKey = new Map();
     const out = base.records.map(r => Object.assign({}, r));
     out.forEach((r, idx) => {
-      const k = `${r.term}|${normCourseKey(r.courseName, r.courseCode)}|${r.examType || '正常'}`;
+      const k = r.independent?'separate:'+r.id:`${r.term}|${normCourseKey(r.courseName, r.courseCode)}|${r.examType || '正常'}`;
       byKey.set(k, idx);
     });
     let newCount = 0;
     let updatedCount = 0;
     incoming.forEach(inc => {
-      const k = `${inc.term}|${normCourseKey(inc.courseName, inc.courseCode)}|${inc.examType || '正常'}`;
+      const k = inc.independent?'separate:'+inc.id:`${inc.term}|${normCourseKey(inc.courseName, inc.courseCode)}|${inc.examType || '正常'}`;
       if (byKey.has(k)) {
         const idx = byKey.get(k);
         const old = out[idx];

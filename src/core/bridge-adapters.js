@@ -20,6 +20,7 @@
     const invoke = global.__TAURI__.core.invoke;
     return {
       platform: 'windows-tauri',
+      libraryIO:(action,id,offset=0,data='')=>invoke('library_io',{action,id,offset,data}),
       capabilities: {
         canPickNativeFile: true,
         canSaveNativeFile: true,
@@ -176,6 +177,7 @@
 
     return {
       platform: 'android-webview',
+      libraryIO:(action,id,offset=0,data='')=>callAsync(req=>global.SerentyFiles.command(req,action,id,offset,data)),
       capabilities: {
         canPickNativeFile: typeof native.pickJsonFile === 'function',
         canSaveNativeFile: typeof native.saveTextFile === 'function',
@@ -197,10 +199,10 @@
         return (res === undefined || res === null || res === '') ? null : String(res);
       },
       async kvSet(key, value) {
-        native.kvSet(String(key), String(value));
+        if(native.kvSet(String(key),String(value))===false)throw Error('设备保存失败，请检查可用空间');
       },
       async kvDelete(key) {
-        native.kvDelete(String(key));
+        if(native.kvDelete(String(key))===false)throw Error('设备删除失败');
       },
       async kvListPrefix(prefix) {
         const raw = native.kvListPrefix(String(prefix));

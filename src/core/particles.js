@@ -1143,16 +1143,14 @@
     let isPortrait = false, R = 100, boxHalf = 118, iconSize = 132, wordSize = 40;
     let cx = 512, cy = 300, boxBottom = 418, wordY = 470, wordTop = 450, subY = 496;
     let emblemAsset = null, wordAsset = null, sheenCv = null, sheenCtx = null;
-    let particles = [], orbitMotes = [];
+    let particles = [], orbitMotes = [], wordOffsetY = 0, assetsReady = false;
 
-    function setupScene() {
-      const dark = isDark();
-      const pal = getPalette();
+    function setupLayout() {
       W = Math.max(240, global.innerWidth || 1024);
       H = Math.max(360, global.innerHeight || 768);
       dpr = Math.min(global.devicePixelRatio || 1, MAX_DPR);
-      cv.width = Math.round(W * dpr);
-      cv.height = Math.round(H * dpr);
+      if(cv.width!==Math.round(W*dpr)) cv.width = Math.round(W*dpr);
+      if(cv.height!==Math.round(H*dpr)) cv.height = Math.round(H*dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
       isPortrait = H > W * 1.05;
@@ -1168,7 +1166,7 @@
       const maxCy = H - footerReserve - boxHalf - desiredWordGap - wordSize * 0.5 - desiredSubGap;
       cy = Math.max(boxHalf + 54, Math.min(H * (isPortrait ? 0.37 : 0.39), maxCy));
       boxBottom = cy + boxHalf;
-      const wordOffsetY = boxHalf + desiredWordGap + wordSize * 0.5;
+      wordOffsetY = boxHalf + desiredWordGap + wordSize * 0.5;
       wordY = cy + wordOffsetY;
       wordTop = wordY - wordSize * 0.5;
       subY = wordY + desiredSubGap;
@@ -1178,7 +1176,14 @@
         iconSize, wordSize, wordY, wordTop, subY,
         ringGap: Number((wordTop - boxBottom).toFixed(1))
       };
+      assetsReady = false;
+    }
 
+    function ensureSceneAssets() {
+      if (assetsReady) return;
+      assetsReady = true;
+      const dark = isDark();
+      const pal = getPalette();
       emblemAsset = buildSplashVectorEmblem(dark, iconSize, dpr);
       wordAsset = buildSplashVectorWord(pal, wordSize, dpr);
       sheenCv = document.createElement('canvas');
@@ -1223,6 +1228,11 @@
       }));
     }
 
+    function setupScene() {
+      setupLayout();
+      ensureSceneAssets();
+    }
+
     function particlePos(pt, tSec) {
       const convDur = 0.66;
       const local = Math.max(0, tSec - pt.delay);
@@ -1237,6 +1247,7 @@
     }
 
     function drawFrame(elapsedMs) {
+      ensureSceneAssets();
       const dark = isDark();
       const pal = getPalette();
       const tSec = elapsedMs / 1000;
@@ -1414,8 +1425,8 @@
       }
     }
 
-    setupScene();
-    const t0 = performance.now();
+    setupLayout();
+    let t0 = performance.now();
     let raf = 0;
     let fadeTimer = 0;
     let destroyed = false;
@@ -1467,8 +1478,12 @@
     if (holdAtMs !== null) {
       drawFrame(holdAtMs);
     } else {
-      drawFrame(0);
-      raf = requestAnimationFrame(tick);
+      raf = requestAnimationFrame(now => {
+        if (destroyed || leaving) return;
+        t0 = now;
+        drawFrame(0);
+        raf = requestAnimationFrame(tick);
+      });
     }
 
     const api = {
@@ -2015,7 +2030,7 @@
 
   // ===== 7c. Scheme 3 Precision Micro-Grid Telemetry Backdrop (Dual-Theme Prebaked + Sprite Filaments, 0 GC) =====
   const ambientBackdrop = (function () {
-    let cv = null, ctx = null, hudEl = null, tlEl = null, brEl = null;
+    let trails, trailCtx, paintedMix = -1, cv = null, ctx = null, hudEl = null, tlEl = null, brEl = null;
     let staticLightCv = null, staticDarkCv = null, spriteCv = null;
     let w = 0, h = 0, dpr = 1, pitch = 44;
     let enabled = true, paused = false, raf = 0, lastTs = 0, ready = false;
@@ -2149,6 +2164,9 @@
       cv.width = Math.round(w * dpr);
       cv.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      paintedMix = -1;
+      trails.width = cv.width; trails.height = cv.height;
+      trailCtx.setTransform(dpr,0,0,dpr,0,0);
       rebuildStaticGrid();
       draw(0.016);
     }
@@ -2163,6 +2181,8 @@
         if (p >= 1) themeAnim = null;
       }
 
+      if (paintedMix !== themeMix) {
+      paintedMix = themeMix;
       ctx.clearRect(0, 0, w, h);
       if (staticLightCv && staticDarkCv) {
         if (themeMix <= 0.005) {
@@ -2177,6 +2197,13 @@
         }
       }
 
+      }
+      if (!sharedTrails) paintTrails(trailCtx, dt, now);
+    }
+
+    let sharedTrails = false;
+    function paintTrails(ctx, dt, now) {
+      if (ctx === trailCtx) ctx.clearRect(0,0,w,h);
       const dark = themeMix >= 0.5;
       const pal = palFor(dark);
       const cols = Math.floor(w / pitch);
@@ -2290,6 +2317,9 @@
         document.body.insertBefore(cv, document.body.firstChild);
       }
       ctx = cv.getContext('2d');
+      trails = document.createElement('canvas');
+      trails.id='serenty-trails'; trails.setAttribute('aria-hidden','true');
+      cv.after(trails); trailCtx=trails.getContext('2d');
       hudEl = document.getElementById('serenty-ambient-hud');
       if (!hudEl) {
         hudEl = document.createElement('div');
@@ -2332,15 +2362,48 @@
         else start();
       });
 
+      const motion = global.matchMedia?.('(prefers-reduced-motion: reduce)');
+      const syncMotion = () => {
+        if (motion.matches) {
+          stop();
+          paperBurn.cancel();
+        } else if (!document.hidden) start();
+      };
+      if (motion?.addEventListener) motion.addEventListener('change', syncMotion);
+      else motion?.addListener?.(syncMotion);
       resize();
       start();
     }
 
     return {
       init,
+      // Both live layers sit above the outgoing page. Composite trails first
+      // on the flame canvas to avoid repainting a second full-screen texture.
+      shareTrails(target) {
+        if (!trails || !enabled || paused || document.body.classList.contains('is-zen')) return null;
+        target.drawImage(trails,0,0,w,h);
+        sharedTrails = true;
+        trails.style.display = 'none';
+        return {
+          draw(dt, now) {
+            if (!enabled || paused || document.body.classList.contains('is-zen')) return;
+            target.save();
+            paintTrails(target, dt, now);
+            target.restore();
+          },
+          release() {
+            sharedTrails = false;
+            target.save(); target.resetTransform();
+            target.clearRect(0,0,target.canvas.width,target.canvas.height); target.restore();
+            trails.style.display = enabled ? '' : 'none';
+            if (enabled && !paused) paintTrails(trailCtx, 0, performance.now());
+          }
+        };
+      },
       setEnabled(val) {
         enabled = !!val;
         if (cv) cv.style.display = enabled ? '' : 'none';
+        if (trails) trails.style.display = enabled && !sharedTrails ? '' : 'none';
         if (hudEl) hudEl.style.display = enabled ? '' : 'none';
         if (!enabled) stop();
         else { if (!staticLightCv) rebuildStaticGrid(); draw(0.016); start(); }
@@ -2361,7 +2424,7 @@
         }
       },
       renderOnce() { if (ready && enabled) draw(0.016); },
-      getState: () => ({ ready, enabled, paused, running: !!raf, w, h, pitch, themeMix: Number(themeMix.toFixed(2)), prebaked: !!(staticLightCv && staticDarkCv && spriteCv) })
+      getState: () => ({ pulse: pulses[0]?.pos, ready, enabled, paused, running: !!raf, w, h, pitch, themeMix: Number(themeMix.toFixed(2)), prebaked: !!(staticLightCv && staticDarkCv && spriteCv) })
     };
   })();
 
@@ -2739,8 +2802,9 @@
     let activeSession = null;
     let pendingReplay = null;
     let ashPool = [];
-    let xs = null, ys = null;
     let sprites = null;
+    let easeBudget=0;
+    let lastOverload=-Infinity, recoverAt=0;
     let lastMetrics = {
       active: false,
       frames: 0,
@@ -2751,83 +2815,167 @@
       lastDir: ''
     };
 
-    function makeSprite(drawFn) {
-      const c = document.createElement('canvas');
-      c.width = 64;
-      c.height = 64;
-      const g = c.getContext('2d');
-      drawFn(g);
-      return c;
+    // The match falls on the sheet, independently of pointer or keyboard focus.
+    const origins = [[.50,.54],[.59,.40],[.47,.49],[.54,.52]];
+    let ignition = 0;
+    function ensureSprites() {
+      if (sprites) return;
+      function feather(rgb) {
+        const c = document.createElement('canvas');
+        c.width = 64; c.height = 128;
+        const g = c.getContext('2d');
+        const ink = g.createLinearGradient(0,124,0,0);
+        ink.addColorStop(0,'rgba(152,100,222,0)');
+        ink.addColorStop(.10,'rgba('+rgb+',.60)');
+        ink.addColorStop(.55,'rgba('+rgb+',.34)');
+        ink.addColorStop(1,'rgba('+rgb+',.02)');
+        g.fillStyle = ink;
+        for (let j=-2; j<=2; j++) {
+          const x=32+j*10, h=[78,93,122,69,100][j+2], bend=j*4;
+          g.beginPath(); g.moveTo(x-10,125);
+          g.bezierCurveTo(x-3,115-h*.36,x+15,134-h*.57,x-3+bend,125-h);
+          g.bezierCurveTo(x+22,125-h*.65,x+6,125-h*.51,x+9,125);
+          g.closePath(); g.fill();
+        }
+        return c;
+      }
+      sprites = { violet:feather('125,98,211'), blue:feather('89,144,222') };
     }
 
-    function ensureSprites() {
-      if (sprites) return sprites;
-      const warmFlame = makeSprite((g) => {
-        const g1 = g.createRadialGradient(32, 34, 1, 32, 34, 28);
-        g1.addColorStop(0, 'rgba(218,96,44,0.42)');
-        g1.addColorStop(0.55, 'rgba(196,76,34,0.16)');
-        g1.addColorStop(1, 'rgba(196,76,34,0)');
-        g.fillStyle = g1;
-        g.fillRect(0, 0, 64, 64);
+    // Static burn times on a padded grid. The threshold only advances, so
+    // tongues of fresh paper never grow back, even where holes join.
+    function makePaper(w,h,ox,oy,seed,lite) {
+      const step=Math.max(lite?9:5, Math.ceil(Math.sqrt(w*h/(lite?8500:26000))));
+      const left=Math.ceil(ox/step)+2, top=Math.ceil(oy/step)+2;
+      const cols=left+Math.ceil((w-ox)/step)+3, rows=top+Math.ceil((h-oy)/step)+3;
+      const n=cols*rows, time=new Float32Array(n);
+      let state=73121+seed*1753;
+      function noise() {
+        state=(Math.imul(state,1664525)+1013904223)>>>0;
+        return state/2147483648-1;
+      }
+      const scale=Math.min(w,h);
+      for (const [period,gain] of [[.31,.16],[.136,.088],[.053,.043],[.021,.019],[.008,.007]]) {
+        const pitch=Math.max(1,scale*period/step);
+        const stride=Math.ceil(cols/pitch)+2;
+        const field=new Float32Array(stride*(Math.ceil(rows/pitch)+2));
+        for(let i=0;i<field.length;i++) field[i]=noise();
+        for(let y=0;y<rows;y++) {
+          const v=y/pitch, iy=v|0, fy=v-iy, b=fy*fy*(3-2*fy);
+          for(let x=0;x<cols;x++) {
+            const u=x/pitch, ix=u|0, fx=u-ix, a=fx*fx*(3-2*fx), i=iy*stride+ix;
+            const t=field[i]*(1-a)+field[i+1]*a;
+            const l=field[i+stride]*(1-a)+field[i+stride+1]*a;
+            time[y*cols+x]+=(t+(l-t)*b)*gain*scale;
+          }
+        }
+      }
+      let end=0;
+      for(let y=0;y<rows;y++) for(let x=0;x<cols;x++) {
+        const i=y*cols+x;
+        if(!x||!y||x===cols-1||y===rows-1) { time[i]=1e8; continue; }
+        const dx=(x-left)*step, dy=(y-top)*step;
+        const r=Math.sqrt(dx*dx+dy*dy);
+        const t=r+time[i]*Math.min(1,r/(scale*.25));
+        time[i]=Math.max(.38*r,t);
+        end=Math.max(end,time[i]);
+      }
 
-        const g2 = g.createRadialGradient(32, 42, 1, 32, 42, 18);
-        g2.addColorStop(0, 'rgba(255,206,118,0.65)');
-        g2.addColorStop(0.55, 'rgba(232,126,56,0.24)');
-        g2.addColorStop(1, 'rgba(232,126,56,0)');
-        g.fillStyle = g2;
-        g.fillRect(0, 0, 64, 64);
+      // Marching squares. Shared edge IDs join adjacent cells without
+      // coordinate hashing. Each closed loop is used by both clip and paint.
+      const first=new Int32Array(n*2), second=new Int32Array(n*2);
+      const ids=new Int32Array(n*2), xs=new Float32Array(n*2), ys=new Float32Array(n*2);
+      let size=0;
+      function link(a,b) {
+        if(first[a]<0) {first[a]=b; ids[size++]=a;} else second[a]=b;
+        if(first[b]<0) {first[b]=a; ids[size++]=b;} else second[b]=a;
+      }
+      function trace(p) {
+        const u=Math.max(0,(p-.066)/.934);
+        const level=(Math.min(1,u*7)*step*.95)+(end+1)*Math.pow(u,1.54);
+        first.fill(-1); size=0;
+        let path='', loops=0, visible=0;
+        if(!u) return {path,loops,visible};
+        for(let y=0;y<rows-1;y++) for(let x=0,i=y*cols;x<cols-1;x++,i++) {
+          const a=time[i]<level, b=time[i+1]<level, c=time[i+1+cols]<level, d=time[i+cols]<level;
+          if(a===b && b===c && c===d) continue;
+          const north=i*2, east=north+3, south=north+cols*2, west=north+1;
+          if(a!==b) {
+            if(c!==d && a!==d) {
+              const mid=(time[i]+time[i+1]+time[i+cols]+time[i+1+cols])*.25;
+              if((mid<level)===a) {link(north,east);link(south,west);}
+              else {link(north,west);link(south,east);}
+            } else link(north,b!==c?east:c!==d?south:west);
+          } else if(b!==c) link(east,c!==d?south:west);
+          else link(south,west);
+        }
+        for(let k=0;k<size;k++) {
+          let id=ids[k];
+          if(first[id]<0) continue;
+          let prev=-1;
+          loops++;
+          path+='M';
+          do {
+            const i=id>>1, vertical=id&1;
+            const f=(level-time[i])/(time[i+(vertical?cols:1)]-time[i]);
+            const x=ox+(i%cols-left+(vertical?0:f))*step;
+            const y=oy+((i/cols|0)-top+(vertical?f:0))*step;
+            path+=Math.round(x)+' '+Math.round(y)+' ';
+            if(x>=-2 && y>=-2 && x<=w+2 && y<=h+2) {
+              xs[visible]=x; ys[visible++]=y;
+            }
+            const next=first[id]===prev?second[id]:first[id];
+            first[id]=-1; prev=id; id=next;
+          } while(first[id]>=0);
+          path+='Z';
+        }
+        return {path,loops,visible};
+      }
+      return {trace,xs,ys};
+    }
 
-        const g3 = g.createRadialGradient(32, 48, 0.5, 32, 48, 9);
-        g3.addColorStop(0, 'rgba(255,246,214,0.80)');
-        g3.addColorStop(0.6, 'rgba(255,224,152,0.18)');
-        g3.addColorStop(1, 'rgba(255,224,152,0)');
-        g.fillStyle = g3;
-        g.fillRect(0, 0, 64, 64);
-      });
-
-      const blueFlame = makeSprite((g) => {
-        const g1 = g.createRadialGradient(32, 30, 1, 32, 30, 30);
-        g1.addColorStop(0, 'rgba(118,134,216,0.36)');
-        g1.addColorStop(0.55, 'rgba(138,118,204,0.14)');
-        g1.addColorStop(1, 'rgba(138,118,204,0)');
-        g.fillStyle = g1;
-        g.fillRect(0, 0, 64, 64);
-
-        const g2 = g.createRadialGradient(32, 40, 1, 32, 40, 19);
-        g2.addColorStop(0, 'rgba(94,144,232,0.54)');
-        g2.addColorStop(0.55, 'rgba(130,142,224,0.18)');
-        g2.addColorStop(1, 'rgba(130,142,224,0)');
-        g.fillStyle = g2;
-        g.fillRect(0, 0, 64, 64);
-
-        const g3 = g.createRadialGradient(32, 49, 0.5, 32, 49, 9);
-        g3.addColorStop(0, 'rgba(255,244,216,0.78)');
-        g3.addColorStop(0.6, 'rgba(234,186,122,0.22)');
-        g3.addColorStop(1, 'rgba(234,186,122,0)');
-        g.fillStyle = g3;
-        g.fillRect(0, 0, 64, 64);
-      });
-
-      const smokeDark = makeSprite((g) => {
-        const g1 = g.createRadialGradient(32, 32, 2, 32, 32, 30);
-        g1.addColorStop(0, 'rgba(54,42,36,0.24)');
-        g1.addColorStop(0.55, 'rgba(72,58,50,0.09)');
-        g1.addColorStop(1, 'rgba(72,58,50,0)');
-        g.fillStyle = g1;
-        g.fillRect(0, 0, 64, 64);
-      });
-
-      const smokeLight = makeSprite((g) => {
-        const g1 = g.createRadialGradient(32, 32, 2, 32, 32, 30);
-        g1.addColorStop(0, 'rgba(98,102,126,0.20)');
-        g1.addColorStop(0.55, 'rgba(128,126,144,0.07)');
-        g1.addColorStop(1, 'rgba(128,126,144,0)');
-        g.fillStyle = g1;
-        g.fillRect(0, 0, 64, 64);
-      });
-
-      sprites = { warmFlame, blueFlame, smokeDark, smokeLight };
-      return sprites;
+    function paintPaper(paper,front,ox,oy,p,t,toDark,lite,maxPool,dt,constrained) {
+      const {path,visible}=front;
+      if(path) {
+        const rim=new Path2D(path);
+        ctx.lineJoin='round';
+        for(const [width,color] of constrained ? [[11,'rgba(235,112,36,.25)'],[3.1,'#492519'],[1,'#ffb363']] : [[13,'rgba(235,112,36,.15)'],[6,'rgba(215,94,30,.29)'],
+          [3.1,'#492519'],[1.5,'#9d4930'],[.7,'#ffb363']]) {
+          ctx.strokeStyle=color; ctx.lineWidth=width; ctx.stroke(rim);
+        }
+      }
+      if(p<.185) {
+        const a=Math.min(1,(.185-p)/.09);
+        const y=oy-6*Math.max(0,1-p/.06);
+        const glow=ctx.createRadialGradient(ox,y,1,ox,y,18);
+        glow.addColorStop(0,'#fff3b3');glow.addColorStop(.2,'#fc8e38');glow.addColorStop(1,'rgba(185,67,14,0)');
+        ctx.globalAlpha=a;ctx.fillStyle=glow;ctx.fillRect(ox-18,y-18,36,36);
+        ctx.beginPath();ctx.moveTo(ox,y);ctx.lineTo(ox+10*a,y+12*a);
+        ctx.lineWidth=1.6;ctx.strokeStyle='#87402b';ctx.stroke();
+        ctx.fillStyle='#ffcf76';ctx.beginPath();ctx.arc(ox,y,2.8,0,Math.PI*2);ctx.fill();
+        ctx.globalAlpha=1;
+      }
+      const sprite=toDark?sprites.violet:sprites.blue;
+      const rise=Math.min(1,Math.max(0,(p-.11)*6));
+      const stride=Math.max(1,Math.ceil(visible/(lite?105:constrained?165:380)));
+      for(let i=0;i<visible;i+=stride) {
+        const x=paper.xs[i], y=paper.ys[i];
+        const wave=Math.sin(x*.025+y*.011+t*4)+.68*Math.sin(y*.046-x*.018-t*3.5);
+        const heat=Math.max(0,(wave+.16)*.55)*rise;
+        if(heat<.06) continue;
+        const h=5+(lite?48:83)*heat*heat*(.72+.28*Math.sin(t*17+x*.19+y*.27));
+        const w=6+h*.38, wind=-.24+.29*Math.sin(y*.031+x*.037+t*5)+.09*Math.sin(x*.12-y*.24+t*9);
+        ctx.save();
+        ctx.translate(x,y);ctx.transform(1,0,-wind,1,0,0);
+        ctx.globalAlpha=.42+.44*heat;
+        ctx.drawImage(sprite,-w/2,-h*.96,w,h);
+        ctx.restore();
+      }
+      if(visible && p>.18 && p<.93 && Math.random()<dt*(lite?8:23)) {
+        const i=Math.floor(Math.random()*visible);
+        spawnAsh(paper.xs[i],paper.ys[i],-1.9,toDark,Math.random()<.32,maxPool);
+      }
+      return visible;
     }
 
     function ensureCanvas() {
@@ -2873,6 +3021,11 @@
       if (!session || session.finished) return;
       session.finished = true;
       detachInteractGuard(session);
+      session.trails?.release();
+      if(session.clipAnim){
+        try{session.clipAnim.cancel()}catch{}
+        session.clipAnim=null;
+      }
       if (session.holdAnim) {
         try { session.holdAnim.cancel(); } catch (e) {}
         session.holdAnim = null;
@@ -2905,7 +3058,7 @@
       const s = activeSession;
       activeSession = null;
       ashPool.length = 0;
-      if (s) {
+      if (s && !s.finished) {
         finishSession(s, true);
       } else {
         clearCanvasDom();
@@ -2923,7 +3076,7 @@
         ashPool.push({
           spark: true,
           x, y, vx, vy,
-          life: rand(0.40, 0.85),
+          life: rand(0.22, 0.48),
           t: 0,
           size: rand(1.0, 2.1),
           col: toDark
@@ -2935,7 +3088,7 @@
         ashPool.push({
           spark: false,
           x, y, vx, vy,
-          life: rand(0.55, 1.15),
+          life: rand(0.33, 0.60),
           t: 0,
           w: rand(2.6, 6.2),
           h: rand(1.6, 4.0),
@@ -2960,7 +3113,7 @@
         }
         const p = pt.t / pt.life;
         pt.vx += Math.sin(pt.t * 6.5 + pt.phase) * 32 * dt;
-        pt.vy += (pt.spark ? -26 : -14) * dt;
+        pt.vy += (pt.spark ? -26 : 120) * dt;
         const damp = Math.pow(0.96, dt * 60);
         pt.vx *= damp;
         pt.vy *= damp;
@@ -2996,204 +3149,6 @@
       }
     }
 
-    function computeContour(ox, oy, baseR, p, tSec, phases, count) {
-      if (!xs || xs.length !== count) {
-        xs = new Float32Array(count);
-        ys = new Float32Array(count);
-      }
-      const nAmp = Math.min(1, p * 3.8);
-      const p1 = phases[0], p2 = phases[1], p3 = phases[2], p4 = phases[3], p5 = phases[4];
-      for (let i = 0; i < count; i++) {
-        const theta = (i / count) * Math.PI * 2;
-        const phi = theta + 0.06 * Math.sin(2 * theta + p1);
-        const raw =
-          0.115 * Math.sin(3 * phi + p1) +
-          0.068 * Math.cos(5 * phi - p2 + tSec * 0.85) +
-          0.042 * Math.sin(9 * phi + p3 - tSec * 1.25) +
-          0.024 * Math.cos(15 * phi + p4 + tSec * 1.75) +
-          0.015 * Math.sin(23 * phi + p5 - tSec * 2.1) +
-          0.009 * Math.cos(35 * phi + p1 * 1.7) -
-          Math.sin(theta) * 0.055;
-        const rFactor = 1 + nAmp * (0.28 * Math.tanh(raw / 0.28));
-        const r = Math.max(2, baseR * rFactor);
-        xs[i] = ox + Math.cos(theta) * r;
-        ys[i] = oy + Math.sin(theta) * r;
-      }
-    }
-
-    function buildEvenOddPath(W, H, count) {
-      let s = `path(evenodd, "M-2 -2H${W + 4}V${H + 4}H-2ZM${xs[0].toFixed(1)} ${ys[0].toFixed(1)}`;
-      for (let i = 1; i < count; i++) {
-        s += `L${xs[i].toFixed(1)} ${ys[i].toFixed(1)}`;
-      }
-      s += 'Z")';
-      return s;
-    }
-
-    function drawBurningEdge(W, H, count, p, tSec, phases, toDark, maxPool) {
-      const fadeOut = p > 0.88 ? Math.max(0, 1 - (p - 0.88) / 0.12) : 1;
-      const flameVis = Math.min(1, p * 4.8) * fadeOut;
-      const sp = ensureSprites();
-
-      const holePath = new Path2D();
-      holePath.moveTo(xs[0], ys[0]);
-      for (let i = 1; i < count; i++) holePath.lineTo(xs[i], ys[i]);
-      holePath.closePath();
-
-      const outerPath = new Path2D();
-      outerPath.rect(-2, -2, W + 4, H + 4);
-      outerPath.moveTo(xs[0], ys[0]);
-      for (let i = 1; i < count; i++) outerPath.lineTo(xs[i], ys[i]);
-      outerPath.closePath();
-
-      // Layer 1: Outer-only scorched paper halo (clipped strictly outside the hole)
-      ctx.save();
-      ctx.clip(outerPath, 'evenodd');
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      if (toDark) {
-        ctx.strokeStyle = `rgba(178,128,76,${(0.15 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 28;
-        ctx.stroke(holePath);
-        ctx.strokeStyle = `rgba(124,68,34,${(0.26 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 13;
-        ctx.stroke(holePath);
-        ctx.strokeStyle = `rgba(58,30,16,${(0.54 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 4.6;
-        ctx.stroke(holePath);
-      } else {
-        ctx.strokeStyle = `rgba(186,134,82,${(0.15 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 24;
-        ctx.stroke(holePath);
-        ctx.strokeStyle = `rgba(218,162,98,${(0.22 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 10;
-        ctx.stroke(holePath);
-        ctx.strokeStyle = `rgba(16,12,10,${(0.62 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 4.2;
-        ctx.stroke(holePath);
-      }
-      ctx.restore();
-
-      // Layer 2: Inner-only floating paper drop shadow (clipped strictly inside the hole)
-      ctx.save();
-      ctx.clip(holePath);
-      ctx.translate(0, 2);
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      if (toDark) {
-        ctx.strokeStyle = `rgba(0,0,0,${(0.28 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 11;
-        ctx.stroke(holePath);
-        ctx.strokeStyle = `rgba(0,0,0,${(0.42 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 4.2;
-        ctx.stroke(holePath);
-      } else {
-        ctx.strokeStyle = `rgba(38,28,20,${(0.11 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 12;
-        ctx.stroke(holePath);
-        ctx.strokeStyle = `rgba(32,22,14,${(0.22 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 4.6;
-        ctx.stroke(holePath);
-      }
-      ctx.restore();
-
-      // Layer 3: Razor-thin charred paper curl edge
-      ctx.save();
-      ctx.lineJoin = 'round';
-      ctx.lineCap = 'round';
-      ctx.strokeStyle = toDark
-        ? `rgba(36,20,12,${(0.90 * fadeOut).toFixed(3)})`
-        : `rgba(34,28,26,${(0.86 * fadeOut).toFixed(3)})`;
-      ctx.lineWidth = toDark ? 2.0 : 1.8;
-      ctx.stroke(holePath);
-
-      // Layer 4: Intermittent breathing incandescent ember filaments (2 batched strokes)
-      const emberMid = new Path2D();
-      const emberHot = new Path2D();
-      let hasMid = false, hasHot = false;
-      for (let i = 0; i < count; i++) {
-        const j = (i + 1) % count;
-        const x0 = xs[i], y0 = ys[i];
-        const x1 = xs[j], y1 = ys[j];
-        if ((x0 < -36 && x1 < -36) || (x0 > W + 36 && x1 > W + 36) ||
-            (y0 < -36 && y1 < -36) || (y0 > H + 36 && y1 > H + 36)) {
-          continue;
-        }
-        const hot = 0.5 + 0.5 * Math.sin(i * 0.34 + tSec * 6.8 + phases[1]) * Math.cos(i * 0.17 - tSec * 3.9 + phases[3]);
-        if (hot > 0.44) {
-          emberMid.moveTo(x0, y0);
-          emberMid.lineTo(x1, y1);
-          hasMid = true;
-          if (hot > 0.64) {
-            emberHot.moveTo(x0, y0);
-            emberHot.lineTo(x1, y1);
-            hasHot = true;
-          }
-        }
-      }
-      if (hasMid) {
-        ctx.strokeStyle = toDark
-          ? `rgba(226,112,56,${(0.78 * fadeOut).toFixed(3)})`
-          : `rgba(104,144,224,${(0.62 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = toDark ? 2.6 : 2.4;
-        ctx.stroke(emberMid);
-      }
-      if (hasHot) {
-        ctx.strokeStyle = toDark
-          ? `rgba(255,228,160,${(0.92 * fadeOut).toFixed(3)})`
-          : `rgba(255,240,202,${(0.90 * fadeOut).toFixed(3)})`;
-        ctx.lineWidth = 1.3;
-        ctx.stroke(emberHot);
-      }
-      ctx.restore();
-
-      // Layer 5: Feathered wispy smoke & flame sprites (ZERO triangles, ZERO shadowBlur)
-      let visibleVerts = 0;
-      const stride = W < 680 ? 5 : 4;
-      const mainFlame = toDark ? sp.warmFlame : sp.blueFlame;
-      const accentFlame = toDark ? sp.blueFlame : sp.warmFlame;
-      const smokeImg = toDark ? sp.smokeDark : sp.smokeLight;
-      ctx.save();
-      for (let i = 0; i < count; i++) {
-        const px = xs[i], py = ys[i];
-        if (px < -32 || px > W + 32 || py < -36 || py > H + 36) continue;
-        visibleVerts++;
-        if (flameVis <= 0.04 || (i % stride) !== 0) continue;
-        const cluster = 0.5 + 0.5 * Math.sin(i * 0.48 + tSec * 4.2 + phases[2]) * Math.cos(i * 0.21 - tSec * 2.8 + phases[0]);
-        if (cluster <= 0.30) continue;
-        const theta = (i / count) * Math.PI * 2;
-        const upBias = 0.84 + 0.30 * Math.max(0, -Math.sin(theta));
-        const flk = 0.5 + 0.5 * Math.sin(i * 1.9 + tSec * 12.5 + phases[4]);
-        const sway = Math.sin(i * 1.3 + tSec * 8.4 + phases[1]) * 4.5 * upBias;
-
-        // Rising wispy smoke puff behind the flame
-        const smW = (24 + 22 * cluster) * upBias;
-        const smH = (28 + 26 * cluster) * upBias;
-        ctx.globalAlpha = (0.14 + 0.10 * flk) * flameVis;
-        ctx.drawImage(smokeImg, px + sway * 1.2 - smW * 0.5, py - smH * 0.82 - 8 * upBias, smW, smH);
-
-        // Main soft feathered flame plume
-        const fw = (16 + 18 * cluster) * upBias;
-        const fh = (24 + 26 * cluster) * (0.85 + 0.3 * flk) * upBias;
-        ctx.globalAlpha = (0.44 + 0.34 * flk) * flameVis;
-        ctx.drawImage(mainFlame, px + sway * 0.5 - fw * 0.5, py - fh * 0.78, fw, fh);
-
-        // Subtle dual-tone hot core accent on peak licks
-        if (flk > 0.62) {
-          const cw = fw * 0.58;
-          const ch = fh * 0.62;
-          ctx.globalAlpha = (toDark ? 0.22 : 0.34) * flameVis;
-          ctx.drawImage(accentFlame, px + sway * 0.25 - cw * 0.5, py - ch * 0.74, cw, ch);
-        }
-
-        if (Math.random() < 0.055 * flameVis) {
-          spawnAsh(px, py - 2, -Math.PI * 0.5 + rand(-0.6, 0.6), toDark, Math.random() < 0.50, maxPool);
-        }
-      }
-      ctx.restore();
-      return visibleVerts;
-    }
-
     function play(opts) {
       cancel();
       const o = opts || {};
@@ -3201,23 +3156,58 @@
       const onCommit = o.onCommit || (() => {});
       const onBeforeStart = o.onBeforeStart || (() => {});
       const onFinish = o.onFinish || (() => {});
-      const W = Math.max(240, global.innerWidth || 1024);
-      const H = Math.max(320, global.innerHeight || 768);
-      const ox = Number.isFinite(o.ox) ? o.ox : W - 48;
-      const oy = Number.isFinite(o.oy) ? o.oy : 28;
+      const W = global.innerWidth || 1024, H = global.innerHeight || 768;
+      // Protect bursts on software renderers. Never hide the effect when the
+      // user explicitly selects Lite. A later tap retries at reduced density.
+      const recovering = !o.lite && performance.now() < recoverAt;
+      if (recovering || prefersReduced() || typeof document.startViewTransition !== 'function' ||
+          !global.Path2D || !global.CSS?.supports('clip-path','path(evenodd, "M0 0H1V1Z")')) {
+        lastMetrics = {active:false, usedVT:false, quality:'instant', reason:recovering?'budget':'unsupported', frames:0, lastDir:toDark?'day->night':'night->day'};
+        try { onCommit(); } finally { onFinish(); }
+        return;
+      }
+      const seed=ignition++ % origins.length;
+      const [cx,cy]=origins[seed], ox=W*cx, oy=H*cy;
       const isMob = W < 680;
-      const count = isMob ? 120 : 180;
-      const maxPool = isMob ? 26 : 44;
-      const maxCorner = Math.hypot(Math.max(ox, W - ox), Math.max(oy, H - oy));
-      const maxR = maxCorner / 0.70 + 72;
-      const burnDurMs = 1420;
-      const phases = [rand(0, 6.28), rand(0, 6.28), rand(0, 6.28), rand(0, 6.28), rand(0, 6.28)];
-
-      const dpr = W >= 1024 ? 1 : Math.min(global.devicePixelRatio || 1, 1.25);
+      const startMs=performance.now();
+      const lite=!!o.lite||easeBudget>0||navigator.deviceMemory<=2;
+      const samples=[];
+      function record(session){
+        samples.sort((a,b)=>a-b);
+        lastMetrics.p95=+(samples[Math.floor(samples.length*.95)]||0).toFixed(1);
+        lastMetrics.overBudget=samples.filter(n=>n>33.34).length;
+        if(!o.lite && (samples.length < 12 || lastMetrics.firstMs > 135)) easeBudget=2;
+        else if(!o.lite){
+          if(lastMetrics.p95>25||lastMetrics.overBudget>Math.max(2,samples.length*.035))easeBudget=2;
+          else if(lastMetrics.p95<=20&&easeBudget>0)easeBudget--;
+        }
+        if (!o.lite) {
+          const avg = session.frameSum / Math.max(1,samples.length);
+          const overloaded = samples.length < 8 ||
+            (avg > 42 && lastMetrics.overBudget > samples.length * .35);
+          const now = performance.now();
+          if (overloaded && lite && now-lastOverload < 10000) {
+            recoverAt = now + 12000;
+            lastMetrics.recoveryMs = 12000;
+            easeBudget = 2;
+          }
+          lastOverload = overloaded ? now : -Infinity;
+        }
+        lastMetrics.quality=lite?'lite':'normal';
+        lastMetrics.clipMode=session.clipAnim?'snapshot':session.clipFallback?'css':'canvas';
+        lastMetrics.frames=session.frameCnt;
+      }
+      const maxPool = lite ? 6 : isMob ? 10 : 18;
+      const burnDurMs = Math.max(360, Math.min(Number(o.duration) || 1420, 2200));
+      const dpr = lite ? 0.70 : W >= 1024 ? 1 : Math.min(global.devicePixelRatio || 1, 1.25);
       ensureCanvas();
+      if (!ctx) {
+        try { onCommit(); } finally { onFinish(); }
+        return;
+      }
       ensureSprites();
-      cv.width = Math.round(W * dpr);
-      cv.height = Math.round(H * dpr);
+      if(cv.width!==Math.round(W*dpr)) cv.width = Math.round(W*dpr);
+      if(cv.height!==Math.round(H*dpr)) cv.height = Math.round(H*dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, W, H);
       ashPool.length = 0;
@@ -3229,10 +3219,11 @@
         maxFrameMs: 0,
         peakNonEmpty: 0,
         usedVT: false,
+        origin: [cx,cy], maxLoops:0, duration:burnDurMs,
         lastDir: toDark ? 'day->night' : 'night->day'
       };
 
-      const canVT = typeof document.startViewTransition === 'function';
+      let paper;
       const session = {
         vt: null,
         holdAnim: null,
@@ -3250,12 +3241,17 @@
         if (activeSession !== session) return;
         const limitMs = maxTailMs || 620;
         const tailStart = performance.now();
+        let dirty=null;
         function tailTick(now) {
           if (activeSession !== session) return;
           const dt = Math.min(0.05, Math.max(0.004, (now - lastTs) / 1000));
           lastTs = now;
-          ctx.clearRect(0, 0, W, H);
+          if(dirty)ctx.clearRect(dirty.x,dirty.y,dirty.w,dirty.h);
+          else ctx.clearRect(0,0,W,H);
           stepAsh(dt, W, H);
+          let left=W,top=H,right=0,bottom=0;
+          for(const a of ashPool){left=Math.min(left,a.x);top=Math.min(top,a.y);right=Math.max(right,a.x);bottom=Math.max(bottom,a.y)}
+          dirty=Number.isFinite(left)&&right>=left&&bottom>=top?{x:left-36,y:top-36,w:right-left+72,h:bottom-top+72}:null;
           if (ashPool.length > 0 && (now - tailStart) < limitMs) {
             raf = requestAnimationFrame(tailTick);
           } else {
@@ -3333,9 +3329,10 @@
             clearPendingReplay();
             const rec = { x: e.clientX, y: e.clientY, target: under, handled: false, timer: 0, cleanup: null };
             const fireTarget = (cx, cy) => {
+              if(!rec.target?.isConnected || rec.target.closest('[data-act*=delete],[data-act*=reset]'))return;
               const hit = document.elementFromPoint(cx, cy) || rec.target;
               const actEl = (hit && hit.closest) ? (hit.closest(ACT_SEL) || hit) : hit;
-              if (actEl && !isRootTarget(actEl) && typeof actEl.click === 'function') {
+              if (rec.target?.isConnected && (rec.target.closest(ACT_SEL)||rec.target)===actEl && actEl && !isRootTarget(actEl) && typeof actEl.click === 'function') {
                 actEl.click();
               }
             };
@@ -3369,10 +3366,12 @@
             }, 350);
             rec.cleanup = () => {
               clearTimeout(expireTimer);
+              global.removeEventListener('pointercancel',clearPendingReplay,true);
               global.removeEventListener('click', onCapClick, true);
               global.removeEventListener('pointerup', onUp, true);
             };
             pendingReplay = rec;
+            global.addEventListener('pointercancel',clearPendingReplay,true);
             global.addEventListener('click', onCapClick, true);
             global.addEventListener('pointerup', onUp, { capture: true, once: true });
           }
@@ -3398,47 +3397,6 @@
         };
       }
 
-      if (!canVT) {
-        // Graceful fallback without View Transitions: instant theme commit + gentle color morph + ember wave
-        document.documentElement.classList.add('is-theme-morph');
-        try { onBeforeStart(); } catch (e) {}
-        try { onCommit(); } catch (e) {}
-        cv.classList.add('is-active');
-        const t0 = performance.now();
-        let last = t0;
-        const fbDur = 780;
-        function fbTick(now) {
-          if (activeSession !== session) return;
-          const dt = Math.min(0.05, Math.max(0.004, (now - last) / 1000));
-          const fMs = now - last;
-          last = now;
-          if (session.frameCnt > 0) {
-            session.frameSum += fMs;
-            if (fMs > session.frameMax) session.frameMax = fMs;
-          }
-          session.frameCnt++;
-          const p = Math.min(1, (now - t0) / fbDur);
-          const baseR = 24 + (maxCorner + 40) * (1 - Math.pow(1 - p, 2.4));
-          ctx.clearRect(0, 0, W, H);
-          computeContour(ox, oy, baseR, p, (now - t0) / 1000, phases, count);
-          const vis = drawBurningEdge(W, H, count, p, (now - t0) / 1000, phases, toDark, maxPool);
-          if (vis > lastMetrics.peakNonEmpty) lastMetrics.peakNonEmpty = vis;
-          stepAsh(dt, W, H);
-          if (p < 1) {
-            raf = requestAnimationFrame(fbTick);
-          } else {
-            lastMetrics.frames = session.frameCnt;
-            lastMetrics.avgFrameMs = +(session.frameSum / Math.max(1, session.frameCnt - 1)).toFixed(2);
-            lastMetrics.maxFrameMs = +session.frameMax.toFixed(2);
-            document.documentElement.classList.remove('is-theme-morph');
-            finishSession(session, false);
-            runAshTailLoop(now, 620);
-          }
-        }
-        raf = requestAnimationFrame(fbTick);
-        return;
-      }
-
       // Full View Transitions Dual-Layer Paper Burn
       lastMetrics.usedVT = true;
       try { onBeforeStart(); } catch (e) {}
@@ -3447,11 +3405,17 @@
       document.documentElement.classList.add('is-theme-switching');
       document.documentElement.style.setProperty('--burn-clip', `path(evenodd, "M-2 -2H${W + 4}V${H + 4}H-2Z")`);
       attachInteractGuard(session);
+      const detach = session.guardOff;
+      const endEarly=()=>{if(activeSession===session) cancel()};
+      global.addEventListener('resize',endEarly);
+      document.addEventListener('visibilitychange',endEarly);
+      session.guardOff=()=>{detach();global.removeEventListener('resize',endEarly);document.removeEventListener('visibilitychange',endEarly)};
 
       let vt = null;
       try {
+        session.trails = ambientBackdrop.shareTrails(ctx);
         vt = document.startViewTransition(() => {
-          onCommit();
+          if (activeSession===session && !session.finished) onCommit();
         });
       } catch (e) {
         document.documentElement.classList.remove('is-theme-switching');
@@ -3464,8 +3428,9 @@
 
       session.vt = vt;
       vt.ready.then(() => {
-        document.documentElement.classList.remove('is-theme-switching');
         if (activeSession !== session || session.finished) return;
+        // Keep the snapshot's transition guard until finishSession (including cancellation).
+        // Re-enabling backdrop filters here invalidates the entire page at ignition.
         try {
           session.holdAnim = document.documentElement.animate(
             { opacity: [1, 1] },
@@ -3474,6 +3439,18 @@
         } catch (e) {}
 
         const t0 = performance.now();
+        // Reuse the lightweight burn mesh on a slow snapshot, without skipping ignition or shortening the effect.
+        const strained=t0-startMs>105;
+        // Only the transparent flame overlay is rasterized at reduced density.
+        // Text, reader pages, paper mask and the application snapshot stay native.
+        if (strained && !lite && W*H>1500000) {
+          const scale=Math.sqrt(1200000/(W*H));
+          cv.width=Math.round(W*scale);cv.height=Math.round(H*scale);
+          ctx.setTransform(cv.width/W,0,0,cv.height/H,0,0);
+        }
+        paper=makePaper(W,H,ox,oy,seed,lite||strained);
+        lastMetrics.readyMs=+(t0-startMs).toFixed(1);
+        let constrained = strained, missed=0;
         let last = t0;
         function tick(now) {
           if (activeSession !== session || session.finished) return;
@@ -3481,38 +3458,56 @@
           const fMs = now - last;
           last = now;
           if (session.frameCnt > 0) {
-            session.frameSum += fMs;
+            samples.push(fMs);session.frameSum += fMs;
             if (fMs > session.frameMax) session.frameMax = fMs;
           }
           session.frameCnt++;
 
-          const elapsed = now - t0;
-          const p = Math.min(1, elapsed / burnDurMs);
-          let baseR;
-          if (p <= 0.13) {
-            const q = p / 0.13;
-            baseR = 36 * (q * q * (3 - 2 * q));
-          } else {
-            const u = (p - 0.13) / 0.87;
-            const ease = u < 0.5 ? 2.0 * u * u : 1 - Math.pow(-2 * u + 2, 2.15) / 2;
-            baseR = 36 + (maxR - 36) * ease;
+          const elapsed = Math.max(0,now - t0);
+          // Absorb a slow snapshot progressively without skipping the match.
+          const budget = Math.max(burnDurMs*.76, burnDurMs-(t0-startMs));
+          const p = session.frameCnt===1 ? 0 : Math.min(1, elapsed / budget);
+          if(session.frameCnt===1) lastMetrics.firstMs=+(performance.now()-startMs).toFixed(1);
+          if (session.frameCnt>1 && fMs>34 && ++missed>=3) constrained=true;
+          lastMetrics.constrained=constrained;
+          const front=paper.trace(p);
+          lastMetrics.maxLoops=Math.max(lastMetrics.maxLoops,front.loops);
+          const clip='path(evenodd, "M-2 -2H'+(W+4)+'V'+(H+4)+'H-2Z'+front.path+'")';
+          if(session.prevClip!==clip){
+            // Limit the changing path to the outgoing snapshot. A root variable update
+            // on every frame otherwise invalidates styles throughout the question list.
+            if(!session.clipFallback){
+              try{
+                if(!session.clipAnim){
+                  if(!global.KeyframeEffect||!('pseudoElement' in KeyframeEffect.prototype))throw Error();
+                  const target='::view-transition-old(root)';
+                  const fx=new KeyframeEffect(document.documentElement,[{clipPath:clip},{clipPath:clip}],
+                    {duration:burnDurMs+500,pseudoElement:target});
+                  if(fx.pseudoElement!==target)throw Error();
+                  session.clipAnim=new Animation(fx,document.timeline);
+                  session.clipAnim.play();
+                }else session.clipAnim.effect.setKeyframes([{clipPath:clip},{clipPath:clip}]);
+              }catch{
+                session.clipAnim?.cancel();session.clipAnim=null;session.clipFallback=true;
+              }
+            }
+            if(session.clipFallback)document.documentElement.style.setProperty('--burn-clip',clip);
+            session.prevClip=clip;
           }
-
-          computeContour(ox, oy, baseR, p, elapsed / 1000, phases, count);
-          document.documentElement.style.setProperty('--burn-clip', buildEvenOddPath(W, H, count));
           ctx.clearRect(0, 0, W, H);
-          const vis = drawBurningEdge(W, H, count, p, elapsed / 1000, phases, toDark, maxPool);
+          session.trails?.draw(dt, now);
+          const vis = paintPaper(paper,front,ox,oy,p,elapsed/1000,toDark,lite,maxPool,dt,constrained);
           if (vis > lastMetrics.peakNonEmpty) lastMetrics.peakNonEmpty = vis;
           stepAsh(dt, W, H);
 
           if (p < 1) {
             raf = requestAnimationFrame(tick);
           } else {
-            lastMetrics.frames = session.frameCnt;
+            record(session);
             lastMetrics.avgFrameMs = +(session.frameSum / Math.max(1, session.frameCnt - 1)).toFixed(2);
             lastMetrics.maxFrameMs = +session.frameMax.toFixed(2);
             finishSession(session, false);
-            runAshTailLoop(now, 620);
+            runAshTailLoop(now, 480);
           }
         }
         raf = requestAnimationFrame(tick);
@@ -3535,6 +3530,16 @@
       if (document.hidden && activeSession) cancel();
     });
 
+    if(global.requestIdleCallback)global.requestIdleCallback(()=>{
+      if(prefersReducedMotionSafe()||document.hidden||activeSession)return;
+      ensureSprites();ensureCanvas();
+      const w=global.innerWidth,h=global.innerHeight;
+      if(w>=1024&&w*h<=2400000){
+        cv.width=w;cv.height=h;
+        ctx.drawImage(sprites.violet,0,0);ctx.clearRect(0,0,64,64);
+      }
+    },{timeout:1400});
+    function prefersReducedMotionSafe(){return global.matchMedia?.('(prefers-reduced-motion: reduce)').matches}
     return {
       play,
       cancel,

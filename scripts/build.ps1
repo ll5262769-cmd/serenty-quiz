@@ -14,6 +14,8 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 $projRoot = Split-Path -Parent $PSScriptRoot
 $css = [System.IO.File]::ReadAllText((Join-Path $projRoot 'src\styles\app.css'), $utf8NoBom)
 
+$css += [IO.File]::ReadAllText((Join-Path $projRoot 'src/styles/reader.css'),$utf8NoBom)
+$css += [IO.File]::ReadAllText((Join-Path $projRoot 'src/styles/controls.css'),$utf8NoBom)
 $courseIds = @('hvi-2026', 'ps-2026', 'em-2026')
 $courseJsons = $courseIds | ForEach-Object {
   $raw = [System.IO.File]::ReadAllText((Join-Path $projRoot "courses\$_\course.json"), $utf8NoBom)
@@ -37,12 +39,23 @@ $jsFiles = @(
   'src\core\particles.js',
   'src\core\hrbust-model.js',
   'src\core\typing-trail.js',
+  'src\ui\controls.js',
+  'src\core\library.js',
+  'src\core\passages.js',
+  'src\ui\reader.js',
+  'src\ui\ink.js',
+  'src\ui\library-view.js',
+  'src\ui\course-menu.js',
   'src\ui\app.js'
 )
 $jsBundle = ($jsFiles | ForEach-Object {
   "// === $_ ===`n" + [System.IO.File]::ReadAllText((Join-Path $projRoot $_), $utf8NoBom)
 }) -join "`n`n"
 
+$archiveJs = [IO.File]::ReadAllText((Join-Path $projRoot 'assets/reader/fflate.js'), $utf8NoBom)
+$pdfModule = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $projRoot 'assets/reader/pdf.min.mjs')))
+$pdfWorker = [Convert]::ToBase64String([IO.File]::ReadAllBytes((Join-Path $projRoot 'assets/reader/pdf.worker.min.mjs')))
+$readerLicenses = (Get-Content (Join-Path $projRoot 'assets/reader/fflate-LICENSE.txt') -Encoding UTF8 -Raw) + (Get-Content (Join-Path $projRoot 'assets/reader/pdfjs-LICENSE.txt') -Encoding UTF8 -Raw)
 $faviconSvg = [System.IO.File]::ReadAllText((Join-Path $projRoot 'assets\icons\favicon-adaptive.svg'), $utf8NoBom).Trim()
 $faviconUri = 'data:image/svg+xml;charset=utf-8,' + [Uri]::EscapeDataString($faviconSvg)
 
@@ -216,7 +229,7 @@ $css
         <input id="global-search-input" type="search" enterkeyhint="search" placeholder="输入关键词搜索当前课程题库与口诀…" autocomplete="off" />
         <button type="submit" class="search-go-btn" id="global-search-go" aria-label="直达首条结果">直达 ↵</button>
       </form>
-      <div id="search-results"></div>
+      <div id="search-files"></div><div id="search-results"></div>
     </div>
   </div>
 </div>
@@ -435,15 +448,20 @@ $css
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div id="print-root"></div>
 
+<script type="application/json" id="embedded-courses-json">$embedJs</script>
 <script>
 window.__errs = [];
 window.addEventListener('error', function(e) { window.__errs.push(e.message || String(e)); });
 window.__APP_MODE__ = 'multi';
-window.__APP_VERSION__ = '3.2.0';
+window.__APP_VERSION__ = '3.2.1';
 window.__UPDATE_REPO__ = 'll5262769-cmd/serenty-quiz';
 window.__DEFAULT_CAMPUS_MODE__ = '$defaultCampusMode';
-window.__EMBEDDED_COURSES__ = $embedJs;
+(function(){var _c;Object.defineProperty(window,'__EMBEDDED_COURSES__',{configurable:true,enumerable:true,get:function(){if(_c===undefined){var el=document.getElementById('embedded-courses-json');_c=el?JSON.parse(el.textContent||'[]'):[];if(el)el.textContent='';}return _c;},set:function(v){_c=v;}});})();
 </script>
+<script id="archive-code">$archiveJs</script>
+<script type="text/plain" id="pdf-code">$pdfModule</script>
+<script type="text/plain" id="pdf-worker">$pdfWorker</script>
+<script type="text/plain" id="reader-licenses">$readerLicenses</script>
 <script>
 $jsBundle
 </script>
@@ -480,7 +498,7 @@ function New-PosixZip([string]$sourceDir, [string]$zipPath, [scriptblock]$exclud
 
 # 1. Single-file offline HTML (local dist\ only by default; NEVER overwrite Google Drive unless -SyncDrive is passed)
 $driveDir = 'G:\我的云端硬盘'
-$hasDrive = Test-Path -LiteralPath $driveDir
+$hasDrive = $SyncDrive -and (Test-Path -LiteralPath $driveDir)
 $distDir = Join-Path $projRoot 'dist'
 New-Item -ItemType Directory -Force $distDir | Out-Null
 
@@ -530,6 +548,7 @@ foreach ($legacyZip in @('Serenty_iPhone_PWA离线包.zip', 'Serenty_三端源�
 $srcZipLocal = Join-Path $distDir 'Serenty_源码与云端打包工程.zip'
 New-PosixZip $projRoot $srcZipLocal {
   param($rel)
+  if ($rel -match '^shells/desktop-tauri/src-tauri/gen/') { return $true }
   if ($rel -match '^\.git/') { return $true }
   if ($rel -match '^dist/release/') { return $true }
   if ($rel -match '^dist/pwa/') { return $true }
